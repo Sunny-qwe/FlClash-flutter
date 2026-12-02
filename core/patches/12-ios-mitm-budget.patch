@@ -1,0 +1,119 @@
+diff --git a/crates/mitm/src/facade.rs b/crates/mitm/src/facade.rs
+index 0326dc8f..fe3e6522 100644
+--- a/crates/mitm/src/facade.rs
++++ b/crates/mitm/src/facade.rs
+@@ -131,7 +131,8 @@ pub struct MitmEnv {
+     pub events: Arc<dyn EventSink>,
+     /// Where the engines of the sections committed before the next `commit` run.
+     pub tasks: Tasks,
+-    /// Selects the platform default MITM memory profile (`Android` vs `Desktop`).
++    /// Selects the platform default MITM memory profile (`Android` vs `Desktop`;
++    /// iOS builds always use the iOS profile, see `LimitsProfile::from_android`).
+     pub android: bool,
+ }
+ 
+diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
+index 386b5ae8..8e4dd770 100644
+--- a/crates/mitm/src/limits.rs
++++ b/crates/mitm/src/limits.rs
+@@ -17,6 +17,16 @@ pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
+ pub(crate) const DESKTOP_CAPTURE_ENTRIES: i64 = 2000;
+ pub(crate) const ANDROID_CAPTURE_ENTRIES: i64 = 500;
+ 
++/// iOS (app + Network Extension) profile: the extension lives under a ~50 MiB
++/// memory cap, so the MITM budget is 32 MiB — small enough to leave headroom
++/// for the rest of the core, large enough to keep bodies/scripts/capture usable.
++pub(crate) const IOS_MEMORY_BUDGET: i64 = 32 << 20;
++pub(crate) const IOS_MAX_BODY_SIZE: i64 = 512 << 10;
++pub(crate) const IOS_SCRIPT_CONCURRENCY: i64 = 1;
++pub(crate) const IOS_CERTIFICATE_CACHE: i64 = 128;
++pub(crate) const IOS_MAX_SESSIONS: i64 = 64;
++pub(crate) const IOS_CAPTURE_ENTRIES: i64 = 128;
++
+ const BODY_PERMITS_PER_SCRIPT: i64 = 2;
+ const BODY_REWRITE_PEAK_FACTOR: i64 = 3;
+ const SCRIPT_HEAP_PER_BODY: i64 = 12;
+@@ -36,19 +46,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
+ pub enum LimitsProfile {
+     Desktop,
+     Android,
++    /// iOS (app + Network Extension): 32 MiB budget for the ~50 MiB extension cap.
++    Ios,
+ }
+ 
+ impl LimitsProfile {
+     pub const fn current() -> Self {
+         if cfg!(target_os = "android") {
+             LimitsProfile::Android
++        } else if cfg!(target_os = "ios") {
++            LimitsProfile::Ios
+         } else {
+             LimitsProfile::Desktop
+         }
+     }
+ 
++    /// Profile for the engine's `android` host flag. On iOS the flag is always
++    /// false (bins/ios passes `android: false`), so without this arm iOS would
++    /// take the 486 MiB Desktop budget — far above the ~50 MiB extension cap.
++    /// The iOS profile therefore wins on iOS builds regardless of the flag;
++    /// on every other target the flag selects Android vs Desktop as before.
+     pub const fn from_android(android: bool) -> Self {
+-        if android {
++        if cfg!(target_os = "ios") {
++            LimitsProfile::Ios
++        } else if android {
+             LimitsProfile::Android
+         } else {
+             LimitsProfile::Desktop
+@@ -59,6 +80,7 @@ impl LimitsProfile {
+         match self {
+             LimitsProfile::Desktop => DESKTOP_MEMORY_BUDGET,
+             LimitsProfile::Android => ANDROID_MEMORY_BUDGET,
++            LimitsProfile::Ios => IOS_MEMORY_BUDGET,
+         }
+     }
+ }
+@@ -169,8 +191,18 @@ impl Limits {
+                     ANDROID_MAX_SESSIONS,
+                     ANDROID_CAPTURE_ENTRIES,
+                 ),
++                LimitsProfile::Ios => (
++                    IOS_MEMORY_BUDGET,
++                    IOS_MAX_BODY_SIZE,
++                    IOS_MAX_SESSIONS,
++                    IOS_CERTIFICATE_CACHE,
++                    IOS_CAPTURE_ENTRIES,
++                ),
+             };
+-        let c = DEFAULT_SCRIPT_CONCURRENCY;
++        let c = match profile {
++            LimitsProfile::Ios => IOS_SCRIPT_CONCURRENCY,
++            _ => DEFAULT_SCRIPT_CONCURRENCY,
++        };
+         let body_buffer = BODY_PERMITS_PER_SCRIPT * c * max_body_size;
+         let script_memory = (SCRIPT_HEAP_PER_BODY * c * max_body_size) as u64;
+         let fixed = match fixed_footprint_checked(
+@@ -724,6 +756,23 @@ mod tests {
+         assert_eq!(limits.capture_bytes, 16 << 20);
+     }
+ 
++    #[test]
++    fn ios_defaults_fit_32_mib_and_keep_capture_headroom() {
++        // 32 MiB budget, fixed footprint 25.28 MiB, capture residual ~6.73 MiB.
++        let limits = RawLimits::default()
++            .resolve_for(LimitsProfile::Ios)
++            .unwrap();
++        assert_eq!(limits.max_body_size, 512 << 10);
++        assert_eq!(limits.script_concurrency, 1);
++        assert_eq!(limits.body_buffer, 1 << 20);
++        assert_eq!(limits.script_memory, 6 << 20);
++        assert_eq!(limits.script_memory_per_slot(), 6 << 20);
++        assert_eq!(limits.certificate_cache, 128);
++        assert_eq!(limits.max_sessions, 64);
++        assert_eq!(limits.capture_entries, 128);
++        assert_eq!(limits.capture_bytes, 7_051_648);
++    }
++
+     #[test]
+     fn capture_residual_uses_effective_overrides_and_rejects_invalid_or_insufficient_budget() {
+         for budget in [None, Some(ANDROID_MEMORY_BUDGET)] {

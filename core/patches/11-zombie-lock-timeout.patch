@@ -1,0 +1,483 @@
+From 6f4022145589c9b56be1b118cc5e328ee5251141 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Wed, 2 Dec 2026 08:10:01 +0000
+Subject: [PATCH] ios: bound engine.state/intent lock waits (zombie fix)
+
+---
+ crates/api/src/control/config.rs      |  1 +
+ crates/api/src/control/lifecycle.rs   |  5 +++
+ crates/api/tests/behaviour.rs         |  2 +-
+ crates/engine/src/engine.rs           | 19 +++++++-
+ crates/engine/src/engine/reconcile.rs | 37 ++++++++++++++--
+ crates/engine/src/engine/update.rs    | 23 +++++++++-
+ crates/engine/src/engine/views.rs     | 62 ++++++++++++++++++++++++---
+ crates/engine/tests/e2e.rs            |  6 +--
+ crates/engine/tests/state_changes.rs  | 14 ++++--
+ crates/proto/src/types/config.rs      |  4 ++
+ crates/rpc/tests/rpc.rs               |  5 ++-
+ schema/api.json                       |  9 +++-
+ 12 files changed, 165 insertions(+), 22 deletions(-)
+
+diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
+index 890361f7..af8f8ad5 100644
+--- a/crates/api/src/control/config.rs
++++ b/crates/api/src/control/config.rs
+@@ -282,6 +282,7 @@ impl Control {
+         self.engine
+             .general()
+             .await
++            .map_err(data_error)?
+             .map(convert::general_state)
+             .ok_or_else(|| ApiError::conflict("initialized", "config.apply has not run"))
+     }
+diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
+index 462bd2b1..306c0676 100644
+--- a/crates/api/src/control/lifecycle.rs
++++ b/crates/api/src/control/lifecycle.rs
+@@ -65,6 +65,11 @@ impl Control {
+     pub(super) async fn core_stats(&self, _params: Empty) -> Result<CoreStats, ApiError> {
+         Ok(CoreStats {
+             rss: self.engine.memory_stats().rss,
++            tun_rx_packets: self
++                .engine
++                .tun_stats()
++                .map(|stats| stats.rx_packets)
++                .unwrap_or(0),
+         })
+     }
+ 
+diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
+index f7cb11da..5c330bdd 100644
+--- a/crates/api/tests/behaviour.rs
++++ b/crates/api/tests/behaviour.rs
+@@ -213,7 +213,7 @@ async fn config_general_is_not_fell_back_before_first_apply_or_after_valid_apply
+             state: Some("initialized".into())
+         }
+     );
+-    assert!(rig.engine.general().await.is_none());
++    assert!(rig.engine.general().await.unwrap().is_none());
+ 
+     rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
+     rig.apply().await.unwrap();
+diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
+index 45c9cb76..4bb51786 100644
+--- a/crates/engine/src/engine.rs
++++ b/crates/engine/src/engine.rs
+@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
+ use std::net::SocketAddr;
+ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex as StdMutex, Weak};
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ use arc_swap::{ArcSwap, ArcSwapOption};
+ use concord_common::mesh::MeshClaims;
+@@ -415,6 +415,10 @@ impl Engine {
+             return Err(Failure::core(NOT_INITIALIZED));
+         }
+         let state = self.state.clone().lock_owned().await;
++        // The guard moves into the commit task below, so it is held until
++        // that task finishes; time it here, since a slow apply starves
++        // every `config.*` read (the zombie).
++        let state_held_since = Instant::now();
+         let (home, mitm_term) = self.snapshot_setup_target()?;
+         let loaded = apply::load_profile_checked(&self.shared, &home, request.base, |section| {
+             self.mitm.resolve_limits(section)
+@@ -518,6 +522,12 @@ impl Engine {
+         done_rx
+             .await
+             .map_err(|_| Failure::core("config apply commit task aborted"))??;
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "setup_as held engine.state for {held:?} (slow profile apply?); config.general waits behind it"
++            );
++        }
+         match rejected {
+             Some(err) => Err(Failure::config_rejected(err)),
+             None => Ok(()),
+@@ -689,6 +699,7 @@ impl Engine {
+         };
+         self.watchdog.seal_discard();
+         let mut state = self.state.lock().await;
++        let state_held_since = Instant::now();
+         self.shared.mesh.halt();
+         self.set_running(false);
+         self.pressure.wait_drained().await;
+@@ -708,6 +719,12 @@ impl Engine {
+         self.shared.mesh.drained().await;
+         self.shared.geo.close();
+         self.shared.rule_providers.store(None);
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "shutdown held engine.state for {held:?}; a slow listener/TUN stop can starve config.general"
++            );
++        }
+         if let Some(applied) = state.take() {
+             applied.stop.cancel();
+         }
+diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
+index b4b362d4..f99d431e 100644
+--- a/crates/engine/src/engine/reconcile.rs
++++ b/crates/engine/src/engine/reconcile.rs
+@@ -1,6 +1,6 @@
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ use concord_common::sync::lock;
+ use concord_group::Outbounds;
+@@ -109,6 +109,10 @@ impl Engine {
+ 
+     pub async fn start_listeners(&self) {
+         let state = self.state.lock().await;
++        // Same bound as update_as: the lock is held across the listener
++        // and DNS reconciles, so a reconcile that never returns would
++        // hold `state` forever and starve every `config.*` read.
++        let state_held_since = Instant::now();
+         self.set_running(true);
+         if let Some(applied) = state.as_ref() {
+             if applied.mesh.is_some() {
+@@ -122,16 +126,37 @@ impl Engine {
+                     .mesh
+                     .reconcile(concord_mesh::ReconcileGoal::Clear);
+             }
+-            self.reconcile_listeners(applied).await;
+-            self.sync_dns_server(applied).await;
++            if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
++                .await
++                .is_err()
++            {
++                tracing::error!(
++                    "start_listeners: reconcile_listeners timed out after 30s while holding engine.state; releasing the lock — listeners will be reconciled on the next apply/patch"
++                );
++            }
++            if tokio::time::timeout(Duration::from_secs(30), self.sync_dns_server(applied))
++                .await
++                .is_err()
++            {
++                tracing::error!(
++                    "start_listeners: sync_dns_server timed out after 30s while holding engine.state; releasing the lock"
++                );
++            }
+             self.sync_watchdog(applied);
+         }
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "start_listeners held engine.state for {held:?}; a slow listener/TUN reconcile can starve config.general"
++            );
++        }
+         self.reset_resolver_connections();
+         self.route.reset(self.is_running());
+     }
+ 
+     pub async fn stop_listeners(&self) {
+         let _state = self.state.lock().await;
++        let state_held_since = Instant::now();
+         self.watchdog.stop_for_listeners();
+         self.shared.mesh.halt();
+         self.set_running(false);
+@@ -146,6 +171,12 @@ impl Engine {
+             self.close_tun(&mut slot).await;
+             self.faults.set_tun(None);
+         }
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "stop_listeners held engine.state for {held:?}; a slow listener/TUN stop can starve config.general"
++            );
++        }
+         self.reset_resolver_connections();
+         self.route.reset(self.is_running());
+         self.shared.mesh.drained().await;
+diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
+index 5e01cfd3..35982235 100644
+--- a/crates/engine/src/engine/update.rs
++++ b/crates/engine/src/engine/update.rs
+@@ -1,6 +1,7 @@
+ use std::collections::BTreeMap;
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
++use std::time::{Duration, Instant};
+ 
+ use concord_common::sync::lock;
+ use concord_common::{
+@@ -280,6 +281,13 @@ impl Engine {
+     /// Returns the change it made, or the last change when it made none.
+     pub async fn update_as(&self, origin: Origin, request: UpdateRequest) -> Result<u64, Failure> {
+         let mut state = self.state.lock().await;
++        // The lock is held across the listener reconcile below, so time
++        // both: a reconcile that never returns would otherwise hold
++        // `state` forever and starve every `config.*` read (the zombie).
++        // 30 s is a generous bound for a slow-but-legit reconcile
++        // (listener / TUN start); on expiry the reconcile is dropped,
++        // the lock is released, and the next apply/patch reconciles.
++        let state_held_since = Instant::now();
+         let Some(applied) = state.as_mut() else {
+             return Err(Failure::core("config is not applied"));
+         };
+@@ -354,7 +362,14 @@ impl Engine {
+             self.apply_options(options);
+         }
+         self.sync_watchdog(applied);
+-        self.reconcile_listeners(applied).await;
++        if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
++            .await
++            .is_err()
++        {
++            tracing::error!(
++                "update_as: reconcile_listeners timed out after 30s while holding engine.state; releasing the lock — listeners will be reconciled on the next apply/patch"
++            );
++        }
+         let general = &mut applied.general;
+         let mut urls = (**self.shared.geo.urls.load()).clone();
+         for (kind, link) in request.geox_url {
+@@ -384,6 +399,12 @@ impl Engine {
+             self.route.moved();
+         }
+         let change = before.change_to(&Settled::of(applied, &self.shared.geo.urls.load()));
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "update_as held engine.state for {held:?}; a slow reconcile can starve config.general"
++            );
++        }
+         let mut seq = self.intent.lock().await;
+         if !change.is_empty() {
+             self.publish_change(&mut seq, origin, Change::General(change));
+diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
+index 2c846670..f840bc47 100644
+--- a/crates/engine/src/engine/views.rs
++++ b/crates/engine/src/engine/views.rs
+@@ -1,10 +1,13 @@
++use std::time::Duration;
++
+ use concord_common::sync::lock;
+ use concord_common::{LogLevel, RouteStamp, RouteView};
+ use concord_config::general::ControllerCors;
+-use concord_tun::Congestion;
++use concord_tun::{Congestion, StatsSnapshot};
+ 
+ use super::{Engine, MitmService};
+ use crate::apply;
++use crate::error::Failure;
+ use crate::faults::ServiceFault;
+ use crate::lan;
+ use crate::probe::{OutboundIpResult, RouteHit, ServiceItem};
+@@ -20,6 +23,20 @@ impl Engine {
+         }
+     }
+ 
++    /// TUN stack packet counters, if a runner is up. Lock-free: a
++    /// `try_lock` on the runner slot, so a reconcile holding the slot
++    /// makes this read `None` instead of queuing behind it — `core.stats`
++    /// must keep answering while the control plane is stuck. Only the
++    /// receive direction is counted: the stack counts every packet it
++    /// reads from the device (`rx_packets`); the transmit direction
++    /// has no counter.
++    pub fn tun_stats(&self) -> Option<StatsSnapshot> {
++        self.tun
++            .try_lock()
++            .ok()
++            .and_then(|slot| slot.as_ref().map(|runner| runner.stats().snapshot()))
++    }
++
+     pub fn capabilities(&self) -> Capabilities {
+         let config = apply::capabilities();
+         Capabilities {
+@@ -66,13 +83,44 @@ impl Engine {
+             .unwrap_or_default()
+     }
+ 
+-    pub async fn general(&self) -> Option<GeneralView> {
+-        let state = self.state.lock().await;
+-        let applied = state.as_ref()?;
+-        let seq = *self.intent.lock().await;
++    /// `config.general` with a bounded wait on the `state` / `intent` locks.
++    /// Those locks are held across awaits by apply / update / listener
++    /// reconcile, so an unbounded wait here turns a stuck holder into a
++    /// permanently unresponsive control plane: the core keeps proxying
++    /// while every `config.*` call hangs (the zombie). A wait that
++    /// expires after 5 s returns a distinct error naming the stuck lock,
++    /// and logs it, so the holder can be found from the log. 5 s is the
++    /// bound for a read that normally takes milliseconds; a slow profile
++    /// apply holds `state` longer, and the host retries around that.
++    pub async fn general(&self) -> Result<Option<GeneralView>, Failure> {
++        let state = match tokio::time::timeout(Duration::from_secs(5), self.state.lock()).await {
++            Ok(state) => state,
++            Err(_) => {
++                tracing::warn!(
++                    "config.general: engine.state lock wait exceeded 5s — a task is holding state (apply / update / listener reconcile); control plane stuck"
++                );
++                return Err(Failure::core(
++                    "config.general: engine state lock held > 5s (control plane stuck)",
++                ));
++            }
++        };
++        let Some(applied) = state.as_ref() else {
++            return Ok(None);
++        };
++        let seq = match tokio::time::timeout(Duration::from_secs(5), self.intent.lock()).await {
++            Ok(seq) => *seq,
++            Err(_) => {
++                tracing::warn!(
++                    "config.general: engine.intent lock wait exceeded 5s — a task is holding intent; control plane stuck"
++                );
++                return Err(Failure::core(
++                    "config.general: engine intent lock held > 5s (control plane stuck)",
++                ));
++            }
++        };
+         let general = &applied.general;
+         let urls = self.shared.geo.urls.load();
+-        Some(GeneralView {
++        Ok(Some(GeneralView {
+             seq,
+             port: general.port,
+             socks_port: general.socks_port,
+@@ -121,7 +169,7 @@ impl Engine {
+                 .map(|outbounds| outbounds.selections())
+                 .unwrap_or_default(),
+             fell_back: applied.fell_back,
+-        })
++        }))
+     }
+ 
+     pub fn rules(&self) -> Vec<RuleView> {
+diff --git a/crates/engine/tests/e2e.rs b/crates/engine/tests/e2e.rs
+index 1465d7ae..30de9661 100644
+--- a/crates/engine/tests/e2e.rs
++++ b/crates/engine/tests/e2e.rs
+@@ -569,7 +569,7 @@ async fn the_selected_map_is_honoured_when_a_config_applies() {
+ async fn a_rejected_config_falls_back_to_direct_and_says_so() {
+     let echo = tcp_echo().await;
+     let rig = Rig::new();
+-    assert!(rig.engine.general().await.is_none());
++    assert!(rig.engine.general().await.unwrap().is_none());
+     let failure = rig
+         .apply("rules:\n  - NOT-A-RULE,x,DIRECT\n")
+         .await
+@@ -578,7 +578,7 @@ async fn a_rejected_config_falls_back_to_direct_and_says_so() {
+         panic!("{failure:?}");
+     };
+     assert!(message.contains("NOT-A-RULE"), "{message}");
+-    assert!(rig.engine.general().await.unwrap().fell_back);
++    assert!(rig.engine.general().await.unwrap().unwrap().fell_back);
+     rig.engine.start_listeners().await;
+     assert!(
+         socks_connect(rig.mixed, echo).await.is_err(),
+@@ -1261,7 +1261,7 @@ async fn the_lan_keys_bind_and_filter_the_listeners() {
+         matches!(failure, Failure::InvalidArguments(_)),
+         "{failure:?}"
+     );
+-    let general = rig.engine.general().await.unwrap();
++    let general = rig.engine.general().await.unwrap().unwrap();
+     assert_eq!(general.lan_allowed_ips, ["127.0.0.0/8"]);
+     assert_eq!(general.bind_address, "192.0.2.1");
+     rig.engine.shutdown().await;
+diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
+index 99537d0f..e0395673 100644
+--- a/crates/engine/tests/state_changes.rs
++++ b/crates/engine/tests/state_changes.rs
+@@ -163,7 +163,7 @@ async fn changes_carry_their_origin_and_are_numbered_in_the_order_they_took_effe
+     );
+     assert!(rig.taken().is_empty());
+ 
+-    let general = rig.engine.general().await.unwrap();
++    let general = rig.engine.general().await.unwrap().unwrap();
+     assert_eq!(general.seq, start + 2);
+     assert_eq!(general.mode, TunnelMode::Global);
+     assert_eq!(
+@@ -284,7 +284,7 @@ rules:
+     assert_eq!(changes.len(), 1);
+     assert_eq!(changes[0].origin, Origin::Host);
+     assert_eq!(
+-        rig.engine.general().await.unwrap().selections,
++        rig.engine.general().await.unwrap().unwrap().selections,
+         [("F".to_string(), "slow".to_string())],
+         "a pick whose probe succeeds survives the probe"
+     );
+@@ -292,7 +292,7 @@ rules:
+ }
+ 
+ async fn picked_seq(rig: &Rig) -> u64 {
+-    rig.engine.general().await.unwrap().seq
++    rig.engine.general().await.unwrap().unwrap().seq
+ }
+ 
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+@@ -343,7 +343,13 @@ rules:
+         ]
+     );
+     assert!(
+-        rig.engine.general().await.unwrap().selections.is_empty(),
++        rig.engine
++            .general()
++            .await
++            .unwrap()
++            .unwrap()
++            .selections
++            .is_empty(),
+         "a host that mirrors the picks must not put the dead one back"
+     );
+     rig.engine.shutdown().await;
+diff --git a/crates/proto/src/types/config.rs b/crates/proto/src/types/config.rs
+index 0c49a6f9..f7d714be 100644
+--- a/crates/proto/src/types/config.rs
++++ b/crates/proto/src/types/config.rs
+@@ -64,6 +64,10 @@ dto! {
+ 
+     pub struct CoreStats {
+         pub rss: u64,
++        /// Packets the TUN stack has read from the device (app ->
++        /// tunnel). The transmit direction has no counter in the
++        /// stack; this is the packet-rate signal for the host.
++        pub tun_rx_packets: u64,
+     }
+ 
+     pub struct SetPressureParams {
+diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
+index 02c33f0b..cf5e41e2 100644
+--- a/crates/rpc/tests/rpc.rs
++++ b/crates/rpc/tests/rpc.rs
+@@ -118,7 +118,10 @@ impl ControlService for Mock {
+     }
+ 
+     async fn core_stats(&self, _params: Empty) -> Result<CoreStats, ApiError> {
+-        Ok(CoreStats { rss: 42 })
++        Ok(CoreStats {
++            rss: 42,
++            tun_rx_packets: 0,
++        })
+     }
+ 
+     async fn core_init(&self, params: CoreInitParams) -> Result<Empty, ApiError> {
+diff --git a/schema/api.json b/schema/api.json
+index 24c89680..69ac886c 100644
+--- a/schema/api.json
++++ b/schema/api.json
+@@ -1207,10 +1207,17 @@
+           "type": "integer",
+           "format": "uint64",
+           "minimum": 0
++        },
++        "tunRxPackets": {
++          "type": "integer",
++          "format": "uint64",
++          "minimum": 0,
++          "description": "Packets the TUN stack has read from the device (app ->\ntunnel). The transmit direction has no counter in the\nstack; this is the packet-rate signal for the host."
+         }
+       },
+       "required": [
+-        "rss"
++        "rss",
++        "tunRxPackets"
+       ]
+     },
+     "Capabilities": {
+-- 
+2.43.0
+

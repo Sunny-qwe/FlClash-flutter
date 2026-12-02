@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Add the PacketTunnel app-extension target to the Flutter Runner project.
+
+Usage:
+    python3 tools/add-packet-tunnel-target.py [path/to/project.pbxproj]
+
+Default path is ios/Runner.xcodeproj/project.pbxproj relative to the repo root.
+Re-runnable: a second run on an already-patched project is a no-op.
+
+Adds, modelled on the SwiftUI project's pbxproj (ConcordiOS.xcodeproj):
+- File refs + build files for the 5 PacketTunnel Swift sources, ConcordFFI.h,
+  PacketTunnel Info.plist + entitlements, Runner.entitlements and
+  ConcordTunnelPlugin.swift (Runner target).
+- File ref for build/Frameworks/ConcordCore.framework (produced by CI before
+  xcodebuild; see core/README.md), linked by the extension, embedded by the
+  Runner so the extension can load it at @executable_path/../../Frameworks.
+- A PacketTunnel group, a PBXNativeTarget "PacketTunnel" (app-extension) with
+  Sources + Frameworks phases and Debug/Release/Profile configs mirroring the
+  SwiftUI extension target (bundle com.lumen.ios.PacketTunnel, deployment
+  target 17.0, bridging header PacketTunnel/ConcordFFI.h).
+- "Embed App Extensions" on the Runner target with PacketTunnel.appex, and
+  the framework build file into the existing "Embed Frameworks" phase.
+- CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements on the Runner configs.
+- A PBXTargetDependency Runner -> PacketTunnel.
+
+Only structural validation runs here (brace/paren balance, every referenced
+ID defined exactly once, all referenced files exist on disk). The real proof
+is xcodebuild on macOS CI.
+"""
+import re
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PBXPROJ = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else REPO_ROOT / "ios" / "Runner.xcodeproj" / "project.pbxproj"
+)
+IOS_DIR = PBXPROJ.parent.parent
+
+# Files that must exist on disk before patching (relative to ios/).
+REQUIRED = [
+    "Runner/ConcordTunnelPlugin.swift",
+    "Runner/Runner.entitlements",
+    "PacketTunnel/PacketTunnelProvider.swift",
+    "PacketTunnel/SsidDirectController.swift",
+    "PacketTunnel/GeoSeed.swift",
+    "PacketTunnel/MinimalConfig.swift",
+    "PacketTunnel/ConfigStore.swift",
+    "PacketTunnel/ConcordFFI.h",
+    "PacketTunnel/Info.plist",
+    "PacketTunnel/PacketTunnel.entitlements",
+]
+
+# Anchors of existing objects in the generated Flutter project.
+RUNNER_TARGET = "97C146ED1CF9000F007C117D"
+RUNNER_SOURCES = "97C146EA1CF9000F007C117D"
+RUNNER_EMBED_FRAMEWORKS = "9705A1C41CF9048500538489"
+RUNNER_CONFIG_LIST = "97C147051CF9000F007C117D"
+MAIN_GROUP = "97C146E51CF9000F007C117D"
+RUNNER_GROUP = "97C146F01CF9000F007C117D"
+PRODUCTS_GROUP = "97C146EF1CF9000F007C117D"
+PROJECT_OBJECT = "97C146E61CF9000F007C117D"
+
+ID_RE = re.compile(r"\b[0-9A-F]{24}\b")
+
+
+class IdGen:
+    def __init__(self, text: str) -> None:
+        self.used = set(ID_RE.findall(text))
+        self.n = 0
+
+    def new(self) -> str:
+        while True:
+            self.n += 1
+            # 6-char hex prefix + 18 hex digits = 24 chars, the Xcode ID
+            # length. The prefix must be hex-only (0-9A-F).
+            cand = "C0C0DE" + f"{self.n:018X}"
+            if cand not in self.used:
+                self.used.add(cand)
+                return cand
+
+
+def insert_before_section(text: str, section: str, block: str) -> str:
+    marker = f"/* End {section} section */"
+    assert marker in text, f"missing section marker: {marker}"
+    return text.replace(marker, block + marker, 1)
+
+
+def insert_into_list(text: str, anchor_id: str, new_line: str) -> str:
+    """Append new_line to the `files`/`children`/`targets` list of the object
+    with anchor_id. The list is the first `= (\n ... \n\t\t);` after the id."""
+    pattern = re.compile(
+        r"(\t\t" + re.escape(anchor_id) + r"[^\n]*\n(?:.*?\n)*?\t\t\t"
+        r"(?:files|children|targets|dependencies|buildConfigurations) = \(\n)"
+        r"((?:.*?\n)*?)(\t\t\t\);)",
+        re.MULTILINE,
+    )
+    match = pattern.search(text)
+    assert match, f"list not found for {anchor_id}"
+    body = match.group(2)
+    if new_line.strip() in body:
+        return text
+    return text[: match.end(2)] + new_line + text[match.end(2):]
+
+
+def main() -> int:
+    text = PBXPROJ.read_text()
+    for rel in REQUIRED:
+        assert (IOS_DIR / rel).is_file(), f"missing file on disk: ios/{rel}"
+    if re.search(r"/\* PacketTunnel \*/ = \{\n\t\t\tisa = PBXNativeTarget;", text):
+        print("already patched: PacketTunnel target exists, nothing to do")
+        return 0
+
+    ids = IdGen(text)
+    ref = {}
+    for key in (
+        "plugin_swift", "runner_ent", "pt_provider", "pt_ssid", "pt_geoseed",
+        "pt_minimal", "pt_configstore", "pt_header", "pt_plist", "pt_ent",
+        "framework", "appex",
+    ):
+        ref[key] = ids.new()
+    bf = {}
+    for key in (
+        "plugin", "provider", "ssid", "geoseed", "minimal", "configstore",
+        "framework_link", "framework_embed", "appex_embed",
+    ):
+        bf[key] = ids.new()
+    pt_group = ids.new()
+    pt_sources = ids.new()
+    pt_frameworks = ids.new()
+    pt_embed_appext = ids.new()
+    pt_target = ids.new()
+    pt_configlist = ids.new()
+    pt_cfg = {name: ids.new() for name in ("Debug", "Release", "Profile")}
+    pt_proxy = ids.new()
+    pt_dep = ids.new()
+
+    # --- PBXBuildFile ---
+    buildfiles = [
+        (bf["plugin"], "ConcordTunnelPlugin.swift in Sources",
+         f"fileRef = {ref['plugin_swift']}"),
+        (bf["provider"], "PacketTunnelProvider.swift in Sources",
+         f"fileRef = {ref['pt_provider']}"),
+        (bf["ssid"], "SsidDirectController.swift in Sources",
+         f"fileRef = {ref['pt_ssid']}"),
+        (bf["geoseed"], "GeoSeed.swift in Sources",
+         f"fileRef = {ref['pt_geoseed']}"),
+        (bf["minimal"], "MinimalConfig.swift in Sources",
+         f"fileRef = {ref['pt_minimal']}"),
+        (bf["configstore"], "ConfigStore.swift in Sources",
+         f"fileRef = {ref['pt_configstore']}"),
+        (bf["framework_link"], "ConcordCore.framework in Frameworks",
+         f"fileRef = {ref['framework']}"),
+        (bf["framework_embed"], "ConcordCore.framework in Embed Frameworks",
+         f"fileRef = {ref['framework']}; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}"),
+        (bf["appex_embed"], "PacketTunnel.appex in Embed App Extensions",
+         f"fileRef = {ref['appex']}; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}"),
+    ]
+    block = "".join(
+        f"\t\t{bid} /* {comment} */ = {{isa = PBXBuildFile; {attrs}; }};\n"
+        for bid, comment, attrs in buildfiles
+    )
+    text = insert_before_section(text, "PBXBuildFile", block)
+
+    # --- PBXContainerItemProxy ---
+    block = (
+        f"\t\t{pt_proxy} /* PBXContainerItemProxy */ = {{\n"
+        f"\t\t\tisa = PBXContainerItemProxy;\n"
+        f"\t\t\tcontainerPortal = {PROJECT_OBJECT} /* Project object */;\n"
+        f"\t\t\tproxyType = 1;\n"
+        f"\t\t\tremoteGlobalIDString = {pt_target};\n"
+        f"\t\t\tremoteInfo = PacketTunnel;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXContainerItemProxy", block)
+
+    # --- PBXCopyFilesBuildPhase: Embed App Extensions ---
+    block = (
+        f"\t\t{pt_embed_appext} /* Embed App Extensions */ = {{\n"
+        f"\t\t\tisa = PBXCopyFilesBuildPhase;\n"
+        f"\t\t\tbuildActionMask = 2147483647;\n"
+        f"\t\t\tdstPath = \"\";\n"
+        f"\t\t\tdstSubfolderSpec = 13;\n"
+        f"\t\t\tfiles = (\n"
+        f"\t\t\t\t{bf['appex_embed']} /* PacketTunnel.appex in Embed App Extensions */,\n"
+        f"\t\t\t);\n"
+        f"\t\t\tname = \"Embed App Extensions\";\n"
+        f"\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXCopyFilesBuildPhase", block)
+
+    # --- PBXFileReference ---
+    filerefs = [
+        (ref["plugin_swift"], "ConcordTunnelPlugin.swift",
+         "lastKnownFileType = sourcecode.swift; path = ConcordTunnelPlugin.swift"),
+        (ref["runner_ent"], "Runner.entitlements",
+         "lastKnownFileType = text.plist.entitlements; path = Runner.entitlements"),
+        (ref["pt_provider"], "PacketTunnelProvider.swift",
+         "lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift"),
+        (ref["pt_ssid"], "SsidDirectController.swift",
+         "lastKnownFileType = sourcecode.swift; path = SsidDirectController.swift"),
+        (ref["pt_geoseed"], "GeoSeed.swift",
+         "lastKnownFileType = sourcecode.swift; path = GeoSeed.swift"),
+        (ref["pt_minimal"], "MinimalConfig.swift",
+         "lastKnownFileType = sourcecode.swift; path = MinimalConfig.swift"),
+        (ref["pt_configstore"], "ConfigStore.swift",
+         "lastKnownFileType = sourcecode.swift; path = ConfigStore.swift"),
+        (ref["pt_header"], "ConcordFFI.h",
+         "lastKnownFileType = sourcecode.c.h; path = ConcordFFI.h"),
+        (ref["pt_plist"], "Info.plist",
+         "lastKnownFileType = text.plist.xml; path = Info.plist"),
+        (ref["pt_ent"], "PacketTunnel.entitlements",
+         "lastKnownFileType = text.plist.entitlements; path = PacketTunnel.entitlements"),
+        (ref["framework"], "ConcordCore.framework",
+         "explicitFileType = wrapper.framework; path = build/Frameworks/ConcordCore.framework"),
+        (ref["appex"], "PacketTunnel.appex",
+         "explicitFileType = wrapper.app-extension; includeInIndex = 0; path = PacketTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR"),
+    ]
+    block = "".join(
+        f"\t\t{rid} /* {name} */ = {{isa = PBXFileReference; {attrs}; sourceTree = \"<group>\"; }};\n"
+        if "sourceTree = BUILT_PRODUCTS_DIR" not in attrs
+        else f"\t\t{rid} /* {name} */ = {{isa = PBXFileReference; {attrs}; }};\n"
+        for rid, name, attrs in filerefs
+    )
+    text = insert_before_section(text, "PBXFileReference", block)
+
+    # --- PBXFrameworksBuildPhase: the extension's link phase ---
+    block = (
+        f"\t\t{pt_frameworks} /* Frameworks */ = {{\n"
+        f"\t\t\tisa = PBXFrameworksBuildPhase;\n"
+        f"\t\t\tbuildActionMask = 2147483647;\n"
+        f"\t\t\tfiles = (\n"
+        f"\t\t\t\t{bf['framework_link']} /* ConcordCore.framework in Frameworks */,\n"
+        f"\t\t\t);\n"
+        f"\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXFrameworksBuildPhase", block)
+
+    # --- PBXGroup: PacketTunnel ---
+    block = (
+        f"\t\t{pt_group} /* PacketTunnel */ = {{\n"
+        f"\t\t\tisa = PBXGroup;\n"
+        f"\t\t\tchildren = (\n"
+        f"\t\t\t\t{ref['pt_provider']} /* PacketTunnelProvider.swift */,\n"
+        f"\t\t\t\t{ref['pt_ssid']} /* SsidDirectController.swift */,\n"
+        f"\t\t\t\t{ref['pt_geoseed']} /* GeoSeed.swift */,\n"
+        f"\t\t\t\t{ref['pt_minimal']} /* MinimalConfig.swift */,\n"
+        f"\t\t\t\t{ref['pt_configstore']} /* ConfigStore.swift */,\n"
+        f"\t\t\t\t{ref['pt_header']} /* ConcordFFI.h */,\n"
+        f"\t\t\t\t{ref['pt_plist']} /* Info.plist */,\n"
+        f"\t\t\t\t{ref['pt_ent']} /* PacketTunnel.entitlements */,\n"
+        f"\t\t\t);\n"
+        f"\t\t\tpath = PacketTunnel;\n"
+        f"\t\t\tsourceTree = \"<group>\";\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXGroup", block)
+
+    # --- PBXNativeTarget: PacketTunnel ---
+    block = (
+        f"\t\t{pt_target} /* PacketTunnel */ = {{\n"
+        f"\t\t\tisa = PBXNativeTarget;\n"
+        f"\t\t\tbuildConfigurationList = {pt_configlist} /* Build configuration list for PBXNativeTarget \"PacketTunnel\" */;\n"
+        f"\t\t\tbuildPhases = (\n"
+        f"\t\t\t\t{pt_sources} /* Sources */,\n"
+        f"\t\t\t\t{pt_frameworks} /* Frameworks */,\n"
+        f"\t\t\t);\n"
+        f"\t\t\tbuildRules = (\n"
+        f"\t\t\t);\n"
+        f"\t\t\tdependencies = (\n"
+        f"\t\t\t);\n"
+        f"\t\t\tname = PacketTunnel;\n"
+        f"\t\t\tproductName = PacketTunnel;\n"
+        f"\t\t\tproductReference = {ref['appex']} /* PacketTunnel.appex */;\n"
+        f"\t\t\tproductType = \"com.apple.product-type.app-extension\";\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXNativeTarget", block)
+
+    # --- PBXSourcesBuildPhase: the extension's 5 Swift files ---
+    sources_lines = "".join(
+        f"\t\t\t\t{bf[key]} /* {name} in Sources */,\n"
+        for key, name in (
+            ("provider", "PacketTunnelProvider.swift"),
+            ("ssid", "SsidDirectController.swift"),
+            ("geoseed", "GeoSeed.swift"),
+            ("minimal", "MinimalConfig.swift"),
+            ("configstore", "ConfigStore.swift"),
+        )
+    )
+    block = (
+        f"\t\t{pt_sources} /* Sources */ = {{\n"
+        f"\t\t\tisa = PBXSourcesBuildPhase;\n"
+        f"\t\t\tbuildActionMask = 2147483647;\n"
+        f"\t\t\tfiles = (\n"
+        f"{sources_lines}"
+        f"\t\t\t);\n"
+        f"\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXSourcesBuildPhase", block)
+
+    # --- PBXTargetDependency: Runner -> PacketTunnel ---
+    block = (
+        f"\t\t{pt_dep} /* PBXTargetDependency */ = {{\n"
+        f"\t\t\tisa = PBXTargetDependency;\n"
+        f"\t\t\ttarget = {pt_target} /* PacketTunnel */;\n"
+        f"\t\t\ttargetProxy = {pt_proxy} /* PBXContainerItemProxy */;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "PBXTargetDependency", block)
+
+    # --- XCBuildConfiguration: extension configs (SwiftUI-minimal set) ---
+    ext_settings = (
+        "CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; "
+        "CODE_SIGN_STYLE = Automatic; "
+        "CURRENT_PROJECT_VERSION = \"$(FLUTTER_BUILD_NUMBER)\"; "
+        "FRAMEWORK_SEARCH_PATHS = (\"$(inherited)\", \"$(SRCROOT)/build/Frameworks\"); "
+        "INFOPLIST_FILE = PacketTunnel/Info.plist; "
+        "IPHONEOS_DEPLOYMENT_TARGET = 17.0; "
+        "LD_RUNPATH_SEARCH_PATHS = (\"$(inherited)\", \"@executable_path/../../Frameworks\", \"@loader_path/../../Frameworks\"); "
+        "LIBRARY_SEARCH_PATHS = (\"$(inherited)\", \"$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios/release\"); "
+        "MARKETING_VERSION = \"$(FLUTTER_BUILD_NAME)\"; "
+        "OTHER_LDFLAGS = (\"$(inherited)\", \"-lconcord_ios_ffi\", \"-lc++\"); "
+        "PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; "
+        "PRODUCT_NAME = \"$(TARGET_NAME)\"; "
+        "SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; "
+        "SWIFT_VERSION = 5.0; "
+        "TARGETED_DEVICE_FAMILY = \"1,2\";"
+    )
+    block = "".join(
+        f"\t\t{pt_cfg[name]} /* {name} */ = {{isa = XCBuildConfiguration; buildSettings = {{ {ext_settings} }}; name = {name}; }};\n"
+        for name in ("Debug", "Release", "Profile")
+    )
+    text = insert_before_section(text, "XCBuildConfiguration", block)
+
+    # --- XCConfigurationList: extension ---
+    block = (
+        f"\t\t{pt_configlist} /* Build configuration list for PBXNativeTarget \"PacketTunnel\" */ = {{\n"
+        f"\t\t\tisa = XCConfigurationList;\n"
+        f"\t\t\tbuildConfigurations = (\n"
+        f"\t\t\t\t{pt_cfg['Debug']} /* Debug */,\n"
+        f"\t\t\t\t{pt_cfg['Release']} /* Release */,\n"
+        f"\t\t\t\t{pt_cfg['Profile']} /* Profile */,\n"
+        f"\t\t\t);\n"
+        f"\t\t\tdefaultConfigurationIsVisible = 0;\n"
+        f"\t\t\tdefaultConfigurationName = Release;\n"
+        f"\t\t}};\n"
+    )
+    text = insert_before_section(text, "XCConfigurationList", block)
+
+    # --- Surgeries on existing objects ---
+    # Runner Sources: add the plugin.
+    text = insert_into_list(
+        text, RUNNER_SOURCES,
+        f"\t\t\t\t{bf['plugin']} /* ConcordTunnelPlugin.swift in Sources */,\n",
+    )
+    # Runner Embed Frameworks: add the framework (CodeSignOnCopy).
+    text = insert_into_list(
+        text, RUNNER_EMBED_FRAMEWORKS,
+        f"\t\t\t\t{bf['framework_embed']} /* ConcordCore.framework in Embed Frameworks */,\n",
+    )
+    # Runner target: add "Embed App Extensions" phase + dependency.
+    pattern = re.compile(
+        r"(\t\t" + RUNNER_TARGET + r" /\* Runner \*/ = \{\n"
+        r"\t\t\tisa = PBXNativeTarget;\n"
+        r"\t\t\tbuildConfigurationList = [^\n]+\n"
+        r"\t\t\tbuildPhases = \(\n)"
+        r"((?:.*?\n)*?)(\t\t\t\);)",
+        re.MULTILINE,
+    )
+    match = pattern.search(text)
+    assert match, "Runner target buildPhases not found"
+    phases = match.group(2)
+    assert "Embed App Extensions" not in phases
+    text = (
+        text[: match.end(2)]
+        + f"\t\t\t\t{pt_embed_appext} /* Embed App Extensions */,\n"
+        + text[match.end(2):]
+    )
+    pattern = re.compile(
+        r"(\t\t" + RUNNER_TARGET + r" /\* Runner \*/ = \{\n(?:.*?\n)*?"
+        r"\t\t\tdependencies = \(\n)(\t\t\t\);)",
+        re.MULTILINE,
+    )
+    match = pattern.search(text)
+    assert match, "Runner target dependencies not found"
+    text = (
+        text[: match.end(1)]
+        + f"\t\t\t\t{pt_dep} /* PBXTargetDependency */,\n"
+        + text[match.end(1):]
+    )
+    # Project: add PacketTunnel to targets, and its TargetAttributes.
+    text = insert_into_list(
+        text, PROJECT_OBJECT,
+        f"\t\t\t\t{pt_target} /* PacketTunnel */,\n",
+    )
+    anchor = "\t\t\t\t\t97C146ED1CF9000F007C117D = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 7.3.1;\n\t\t\t\t\t\tLastSwiftMigration = 1100;\n\t\t\t\t\t};\n"
+    assert anchor in text, "Runner TargetAttributes entry not found"
+    text = text.replace(
+        anchor,
+        anchor
+        + f"\t\t\t\t\t{pt_target} = {{\n"
+        f"\t\t\t\t\t\tCreatedOnToolsVersion = 14.0;\n"
+        f"\t\t\t\t\t}};\n",
+        1,
+    )
+    # Groups: main group gets PacketTunnel group + framework ref;
+    # Runner group gets plugin + entitlements; Products gets the appex.
+    text = insert_into_list(
+        text, MAIN_GROUP,
+        f"\t\t\t\t{pt_group} /* PacketTunnel */,\n"
+        f"\t\t\t\t{ref['framework']} /* ConcordCore.framework */,\n",
+    )
+    text = insert_into_list(
+        text, RUNNER_GROUP,
+        f"\t\t\t\t{ref['plugin_swift']} /* ConcordTunnelPlugin.swift */,\n"
+        f"\t\t\t\t{ref['runner_ent']} /* Runner.entitlements */,\n",
+    )
+    text = insert_into_list(
+        text, PRODUCTS_GROUP,
+        f"\t\t\t\t{ref['appex']} /* PacketTunnel.appex */,\n",
+    )
+    # Runner configs: CODE_SIGN_ENTITLEMENTS.
+    list_match = re.search(
+        re.escape(RUNNER_CONFIG_LIST)
+        + r" /\* Build configuration list for PBXNativeTarget \"Runner\" \*/ = \{\n"
+        r"\t\t\tisa = XCConfigurationList;\n"
+        r"\t\t\tbuildConfigurations = \(\n((?:.*?\n)*?)\t\t\t\);",
+        text,
+    )
+    assert list_match, "Runner config list not found"
+    runner_cfg_ids = ID_RE.findall(list_match.group(1))
+    assert len(runner_cfg_ids) == 3, f"expected 3 Runner configs, got {runner_cfg_ids}"
+    for cfg_id in runner_cfg_ids:
+        pattern = re.compile(
+            r"(\t\t" + cfg_id + r" /\* (?:Debug|Release|Profile) \*/ = \{\n"
+            r"\t\t\tisa = XCBuildConfiguration;\n"
+            r"(?:.*?\n)*?"
+            r"\t\t\tbuildSettings = \{\n)",
+        )
+        match = pattern.search(text)
+        assert match, f"Runner config {cfg_id} not found"
+        text = (
+            text[: match.end(1)]
+            + "\t\t\t\tCODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;\n"
+            + text[match.end(1):]
+        )
+
+    # --- Validation ---
+    before = PBXPROJ.read_text()
+    assert text.count("{") - before.count("{") == text.count("}") - before.count("}"), "brace imbalance in patch"
+    assert text.count("(") - before.count("(") == text.count(")") - before.count(")"), "paren imbalance in patch"
+    defined = re.findall(r"^\t\t([0-9A-F]{24}) ", text, re.MULTILINE)
+    assert len(defined) == len(set(defined)), "duplicate object IDs"
+    defined_set = set(defined)
+    missing = sorted(
+        {m for m in ID_RE.findall(text) if m not in defined_set}
+    )
+    assert not missing, f"referenced but undefined IDs: {missing}"
+    new_count = len(defined) - len(
+        re.findall(r"^\t\t([0-9A-F]{24}) ", before, re.MULTILINE)
+    )
+    assert new_count == ids.n, (
+        f"expected {ids.n} new objects, got {new_count}"
+    )
+
+    backup = PBXPROJ.with_suffix(".pbxproj.bak")
+    if not backup.exists():
+        backup.write_text(before)
+        print(f"backup written to {backup}")
+    PBXPROJ.write_text(text)
+    print(f"patched {PBXPROJ}")
+    print(f"PacketTunnel target {pt_target}; config list {pt_configlist}")
+    print(f"new objects: {new_count}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,234 @@
+diff --git a/crates/tsnet/Cargo.toml b/crates/tsnet/Cargo.toml
+index 967a7d6..0542709 100644
+--- a/crates/tsnet/Cargo.toml
++++ b/crates/tsnet/Cargo.toml
+@@ -16,11 +16,15 @@ test-support = ["dep:tempfile"]
+ 
+ [dependencies]
+ concord-common = { workspace = true, features = ["io"] }
+-concord-platform = { workspace = true }
+ libloading = { workspace = true }
+-sha2 = { workspace = true }
+ tempfile = { workspace = true, optional = true }
+ thiserror = { workspace = true }
++
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++# The dlopen path only: iOS links the archive statically, so neither the
++# staging hash, the elevation check, nor the load-failure log is compiled there.
++concord-platform = { workspace = true }
++sha2 = { workspace = true }
+ tracing = { workspace = true }
+ 
+ [target.'cfg(unix)'.dependencies]
+diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
+new file mode 100644
+index 0000000..bd26416
+--- /dev/null
++++ b/crates/tsnet/build.rs
+@@ -0,0 +1,37 @@
++//! iOS links the Go Tailscale library from a static archive built beforehand
++//! (`tools/build-tsnet-ios.sh` in the host repository): a dynamic library cannot
++//! load outside the signed bundle, and the staged temp-dir copy the dlopen path
++//! uses is unsigned code. Other targets ignore this file.
++
++use std::env;
++use std::path::PathBuf;
++
++fn main() {
++    println!("cargo:rerun-if-env-changed=CONCORD_TSNET_LIB_DIR");
++    if env::var("TARGET").as_deref() != Ok("aarch64-apple-ios") {
++        return;
++    }
++    let dir = env::var("CONCORD_TSNET_LIB_DIR")
++        .map(PathBuf::from)
++        .unwrap_or_else(|_| {
++            PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
++                .join("../../target/tsnet-ios")
++        });
++    let lib = dir.join("libconcord_tsnet.a");
++    if !lib.exists() {
++        panic!(
++            "concord-tsnet: iOS static archive not found at {}; build it first with tools/build-tsnet-ios.sh (or set CONCORD_TSNET_LIB_DIR to the directory holding libconcord_tsnet.a)",
++            lib.display()
++        );
++    }
++    println!("cargo:rerun-if-changed={}", lib.display());
++    println!("cargo:rustc-link-search=native={}", dir.display());
++    println!("cargo:rustc-link-lib=static=concord_tsnet");
++    // The archive's certstore dependency calls into these frameworks (its `#cgo LDFLAGS`:
++    // `-framework CoreFoundation -framework Security`); the cdylib link does not add
++    // them on its own.
++    println!("cargo:rustc-link-arg=-framework");
++    println!("cargo:rustc-link-arg=CoreFoundation");
++    println!("cargo:rustc-link-arg=-framework");
++    println!("cargo:rustc-link-arg=Security");
++}
+diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
+index f81280a..ca4fc64 100644
+--- a/crates/tsnet/src/lib.rs
++++ b/crates/tsnet/src/lib.rs
+@@ -10,6 +10,7 @@
+ 
+ use std::ffi::{c_char, c_void};
+ use std::panic::{AssertUnwindSafe, catch_unwind};
++#[cfg(not(target_os = "ios"))]
+ use std::path::PathBuf;
+ use std::sync::{Arc, OnceLock};
+ use std::time::Duration;
+@@ -18,15 +19,18 @@ use concord_common::RawSocket;
+ 
+ mod host;
+ mod rx_ring;
++#[cfg(not(target_os = "ios"))]
+ mod stage;
+-#[cfg(feature = "test-support")]
++#[cfg(target_os = "ios")]
++mod static_link;
++#[cfg(all(feature = "test-support", not(target_os = "ios")))]
+ mod test_support;
+ 
+ pub use host::{Conns, Event, Host, Io, LoadError};
+ #[cfg(any(test, feature = "test-support"))]
+ pub use rx_ring::testing as rx_ring_testing;
+ pub use rx_ring::{RX_SLOTS, RX_STRIDE, RxRing};
+-#[cfg(feature = "test-support")]
++#[cfg(all(feature = "test-support", not(target_os = "ios")))]
+ pub use test_support::{StubFfiHooks, clear_stub_library_hooks, install_stub_library};
+ 
+ const ABI_VERSION: i32 = 6;
+@@ -48,6 +52,8 @@ const IO_WRITE: i32 = 2;
+ 
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ pub const LIBRARY_NAME: &str = "libconcord_tsnet.so";
++#[cfg(target_os = "ios")]
++pub const LIBRARY_NAME: &str = "libconcord_tsnet.a";
+ #[cfg(target_os = "macos")]
+ pub const LIBRARY_NAME: &str = "libconcord_tsnet.dylib";
+ #[cfg(windows)]
+@@ -55,6 +61,7 @@ pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
+ #[cfg(not(any(
+     target_os = "linux",
+     target_os = "android",
++    target_os = "ios",
+     target_os = "macos",
+     windows
+ )))]
+@@ -110,6 +117,7 @@ pub struct Library {
+ static LOADED: OnceLock<Result<Library, LoadError>> = OnceLock::new();
+ 
+ /// Elevated, only paths beside the core remain, which on macOS its caller can still redirect.
++#[cfg(not(target_os = "ios"))]
+ fn candidates(elevated: bool) -> Vec<PathBuf> {
+     let mut out = Vec::new();
+     if let Some(path) = std::env::var_os("CONCORD_TSNET_LIB").filter(|_| !elevated) {
+@@ -144,6 +152,22 @@ impl Library {
+ 
+     /// Runs once; a library that fails its check is not replaced by another candidate.
+     fn load() -> Result<Library, LoadError> {
++        #[cfg(target_os = "ios")]
++        return Self::load_static();
++        #[cfg(not(target_os = "ios"))]
++        Self::load_dynamic()
++    }
++
++    /// iOS links the library as a static archive, so there is no file to find or stage and no
++    /// dlopen, which cannot load unsigned code outside the signed bundle.
++    #[cfg(target_os = "ios")]
++    fn load_static() -> Result<Library, LoadError> {
++        let bound = Self::bind_with(static_link::resolve)?;
++        Ok(bound.with_optional_lib(None))
++    }
++
++    #[cfg(not(target_os = "ios"))]
++    fn load_dynamic() -> Result<Library, LoadError> {
+         let mut causes = Vec::new();
+         let elevated = concord_platform::is_setuid_elevated();
+         let loaded =
+@@ -171,6 +195,7 @@ impl Library {
+         result
+     }
+ 
++    #[cfg(not(target_os = "ios"))]
+     fn bind(lib: &libloading::Library) -> Result<Bound, LoadError> {
+         // SAFETY: each symbol is looked up with the signature `go/cts.h` and `go/main.go`
+         // export it with, checked against the ABI version and RX ring layout below.
+@@ -251,6 +276,7 @@ struct Bound {
+ }
+ 
+ impl Bound {
++    #[cfg(not(target_os = "ios"))]
+     fn into_library(self, lib: libloading::Library) -> Library {
+         self.with_optional_lib(Some(lib))
+     }
+@@ -274,6 +300,7 @@ impl Bound {
+ /// Binds a loaded library, and keeps it loaded when it does not fit: loading started its Go
+ /// runtime, whose threads run its code from then on. Go marks an ELF c-shared library nodelete,
+ /// but a DLL or dylib would be unmapped under them.
++#[cfg(not(target_os = "ios"))]
+ fn kept_on_error<L, T>(
+     lib: L,
+     bind: impl FnOnce(&L) -> Result<T, LoadError>,
+diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
+new file mode 100644
+index 0000000..4366a65
+--- /dev/null
++++ b/crates/tsnet/src/static_link.rs
+@@ -0,0 +1,58 @@
++//! iOS links the Go library as a static archive, so the `cts_*` entry points are ordinary
++//! external symbols from `libconcord_tsnet.a` (`build.rs` fails the build when it is absent).
++//! Their signatures are `go/cts.h`'s; `Library::bind_with` still checks the ABI version and
++//! the RX ring layout before any of them can run.
++
++use std::ffi::{c_char, c_void};
++
++use crate::rx_ring::{RawRxLayout, RawRxRing};
++use crate::{Callbacks, LIBRARY_NAME, LoadError};
++
++unsafe extern "C" {
++    fn cts_abi_version() -> i32;
++    fn cts_rx_ring_layout(out: *mut RawRxLayout);
++    fn cts_start(
++        config: *const c_char,
++        config_len: usize,
++        callbacks: *const Callbacks,
++        why: *mut c_char,
++        why_len: *mut usize,
++    ) -> i64;
++    fn cts_rx_ring_acquire(handle: i64) -> *mut RawRxRing;
++    fn cts_rx_ring_release(ring: *mut RawRxRing);
++    fn cts_rx_space(handle: i64);
++    fn cts_send(
++        handle: i64,
++        packets: *const *const u8,
++        lens: *const usize,
++        gso_sizes: *const u16,
++        count: usize,
++    ) -> usize;
++    fn cts_query_dns(handle: i64, id: u64, msg: *const u8, len: usize) -> i32;
++    fn cts_control(handle: i64, id: u64, request: *const c_char, len: usize) -> i32;
++    fn cts_link_changed(handle: i64);
++    fn cts_stop(handle: i64);
++}
++
++/// Resolves a `cts_*` name to its statically linked function, mirroring the stub resolver
++/// in `test_support.rs`, so `bind_with` stays the one place that validates the ABI.
++pub(crate) fn resolve(name: &'static str) -> Result<*const c_void, LoadError> {
++    match name {
++        "cts_abi_version" => Ok(cts_abi_version as *const c_void),
++        "cts_rx_ring_layout" => Ok(cts_rx_ring_layout as *const c_void),
++        "cts_start" => Ok(cts_start as *const c_void),
++        "cts_rx_ring_acquire" => Ok(cts_rx_ring_acquire as *const c_void),
++        "cts_rx_ring_release" => Ok(cts_rx_ring_release as *const c_void),
++        "cts_rx_space" => Ok(cts_rx_space as *const c_void),
++        "cts_send" => Ok(cts_send as *const c_void),
++        "cts_query_dns" => Ok(cts_query_dns as *const c_void),
++        "cts_control" => Ok(cts_control as *const c_void),
++        "cts_link_changed" => Ok(cts_link_changed as *const c_void),
++        "cts_stop" => Ok(cts_stop as *const c_void),
++        other => Err(LoadError::Symbol {
++            name: LIBRARY_NAME.to_string(),
++            symbol: other,
++            cause: "unexpected symbol".to_string(),
++        }),
++    }
++}

@@ -1,0 +1,58 @@
+From 44b9219e1371f99b6d96fa0cf74c19b5e8657ce2 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Wed, 2 Dec 2026 08:08:45 +0000
+Subject: [PATCH] ios: gate TunDevice::create off iOS with Unsupported stub
+
+---
+ crates/tun/src/device/mod.rs | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
+index 1d9484ab..8975e2a1 100644
+--- a/crates/tun/src/device/mod.rs
++++ b/crates/tun/src/device/mod.rs
+@@ -234,7 +234,13 @@ impl TunDevice {
+     /// `:112`). On Linux an address already there is skipped (`tun_linux.go:185`, `:194`). A
+     /// failure drops the device, and the interface with the addresses already added
+     /// goes with it.
+-    #[cfg(not(target_os = "android"))]
++    ///
++    /// Not available on Android or iOS: the host owns the interface there
++    /// and hands the core packets or a descriptor instead (see the stub
++    /// below). `tun-rs` has no device-creation path on those targets at
++    /// all — its `DeviceBuilder` is not compiled for them — so there is
++    /// nothing `build` could call.
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     pub fn create(options: &TunOptions) -> io::Result<Self> {
+         #[cfg(target_os = "linux")]
+         match Self::build(options, true) {
+@@ -246,7 +252,7 @@ impl TunDevice {
+         Self::build(options, false)
+     }
+ 
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     #[cfg_attr(
+         not(target_os = "linux"),
+         allow(unused_variables, reason = "offload is Linux-only")
+@@ -338,6 +344,17 @@ impl TunDevice {
+         ))
+     }
+ 
++    /// The NetworkExtension owns the interface; the core gets packets
++    /// through the packet channel or an adopted descriptor, never by
++    /// creating a device.
++    #[cfg(target_os = "ios")]
++    pub fn create(_options: &TunOptions) -> io::Result<Self> {
++        Err(io::Error::new(
++            io::ErrorKind::Unsupported,
++            "the NetworkExtension owns the interface; use the packet channel or adopt its descriptor",
++        ))
++    }
++
+     /// Adopts the descriptor of a `VpnService` interface. The descriptor is closed on every
+     /// failure path, including the ones before tun-rs takes it over.
+     #[cfg(unix)]
+-- 
+2.43.0
+

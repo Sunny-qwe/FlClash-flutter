@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ExportOptions.plist — TEMPLATE for the signed-ipa job. UNVERIFIED:
+  the SwiftUI app's signed job was never proven on a Mac either, and its
+  template still names the old bundle IDs (app.forest5669.sapodilla72)
+  while this project builds com.lumen.ios. The unsigned job + SideKite
+  re-sign is the proven release path (v0.2.235–237); use the signed job
+  only after fixing this file:
+    - Team ID 65ZBN43KNV (from the JUMJJ8 profile).
+    - Replace YOUR_APP_PROVISIONING_PROFILE_NAME and
+      YOUR_TUNNEL_PROVISIONING_PROFILE_NAME with the profile *names* as
+      shown in the Developer portal (not the file names). Both profiles
+      must contain packet-tunnel-provider + the App Group
+      group.434fff4c253add77.1, and the tunnel profile must exist for
+      com.lumen.ios.PacketTunnel.
+    - Method "ad-hoc": the JUMJJ8 profile is an Ad Hoc distribution
+      profile, so it matches an Apple Distribution certificate, not a
+      Development one. Do NOT switch this to "development" unless the
+      profiles are re-created as Development profiles.
+  Do NOT put a certificate, password, or .mobileprovision file in this
+  repo. The signed-ipa job reads them from GitHub Secrets only.
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>ad-hoc</string>
+	<key>teamID</key>
+	<string>65ZBN43KNV</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>com.lumen.ios</key>
+		<string>YOUR_APP_PROVISIONING_PROFILE_NAME</string>
+		<key>com.lumen.ios.PacketTunnel</key>
+		<string>YOUR_TUNNEL_PROVISIONING_PROFILE_NAME</string>
+	</dict>
+</dict>
+</plist>
