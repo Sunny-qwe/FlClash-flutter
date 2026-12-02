@@ -1,0 +1,323 @@
+# Concord Flutter iOS — GitHub Actions build
+# Runs on macOS runners because iOS builds need Xcode / iOS SDK.
+# Builds the REAL Concord core (same pin + 13 patches as the SwiftUI app,
+# see core/README.md), packages ConcordCore.framework, builds the FFI
+# wrapper, then `flutter build ios` (unsigned) -> ad-hoc sign -> unsigned
+# IPA for SideKite re-signing. The signed job mirrors the SwiftUI signed
+# job and is UNVERIFIED (see ExportOptions.plist); the unsigned job is
+# the proven release path.
+name: Flutter iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: 3.50.1
+  UPSTREAM_REPO: concord-net/concord
+  DYLIB: core/upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
+  FRAMEWORK_DIR: ios/build/Frameworks
+  FFI_LIB_DIR: rust/concord-ios-ffi/target/aarch64-apple-ios/release
+
+jobs:
+  dart-checks:
+    name: Dart checks (analyze + test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        # Native assets are off in pubspec (build_assets: false) so the
+        # suite runs without the Rust toolchain and GTK dev libs. 18 editor
+        # tests need librust_api.so and fail without it; install
+        # libgtk-3-dev + Rust 1.99.0 and flip the define back to run them.
+        run: flutter test
+
+  unsigned-ipa:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Read pinned core commit
+        run: echo "UPSTREAM_REF=$(cat core/UPSTREAM_REF)" >> "$GITHUB_ENV"
+
+      - name: Install Rust targets for iOS
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustc --version
+          cargo --version
+
+      - name: Checkout upstream Concord at pinned commit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: core/upstream
+
+      - name: Apply patches in order
+        run: |
+          cd core/upstream
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "${{ env.UPSTREAM_REF }}" || {
+            echo "upstream checkout is not at the pinned commit; patches are diffs against ${{ env.UPSTREAM_REF }}"
+            exit 1
+          }
+          for p in ../patches/*.patch; do
+            echo "=== applying $p ==="
+            git apply "$p" || exit 1
+          done
+          git status --short
+
+      - name: Fetch CA certificates
+        run: |
+          # Dart asset (lib/common/http.dart trusts it) + the core's own
+          # trust store in the upstream tree (empty upstream; without it
+          # every TLS handshake fails with UnknownIssuer).
+          sh tools/fetch-ca-bundle.sh
+          cp concord/assets/ca-certificates.crt core/upstream/assets/ca-certificates.crt
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.3
+
+      - name: Build Tailscale Go archive
+        run: bash core/tools/build-tsnet-ios.sh
+
+      - name: Build Concord dylib (full workspace, no trimming)
+        working-directory: core/upstream
+        run: |
+          # Upstream pins its toolchain (rust-toolchain.toml, channel
+          # 1.99.0) without aarch64-apple-ios in its targets; install
+          # the target for the pinned toolchain here.
+          rustup target add aarch64-apple-ios
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
+          # A cdylib is linked standalone (unlike the old staticlib,
+          # whose undefined symbols were resolved later by Xcode), so
+          # ___chkstk_darwin (needed by quickjs/boringssl) must come
+          # from compiler-rt explicitly. build.rs rustc-link-arg does
+          # NOT propagate to the cdylib link (v0.2.237 lesson), so the
+          # CoreFoundation + Security frameworks the Go archive needs
+          # are passed here too.
+          CLANG_RT="$(find "$(dirname "$(xcrun -f clang)")/../lib/clang" -name 'libclang_rt.ios.a' -print -quit)"
+          test -n "$CLANG_RT" || { echo "libclang_rt.ios.a not found"; exit 1; }
+          export RUSTFLAGS="-C link-arg=$CLANG_RT -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Security"
+          cargo build --release --target aarch64-apple-ios -p concord-ios
+
+      - name: Package ConcordCore.framework
+        run: bash core/tools/package-framework.sh
+
+      - name: Build Rust FFI wrapper
+        working-directory: rust/concord-ios-ffi
+        run: cargo build --release --target aarch64-apple-ios
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build unsigned app
+        # The Runner project carries the framework/lib search paths and
+        # the extension's OTHER_LDFLAGS in its pbxproj (see
+        # tools/add-packet-tunnel-target.py), so no extra xcodebuild
+        # flags are needed here. --no-codesign leaves signing to the
+        # ad-hoc step below.
+        run: flutter build ios --release --no-codesign
+
+      - name: Ad-hoc sign with entitlements (for re-signers like SideKite)
+        run: bash tools/adhoc-sign.sh build/ios/iphoneos/Runner.app
+
+      - name: Export unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -r build/ios/iphoneos/Runner.app build/Payload/
+          cd build && zip -r FlClash-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-unsigned
+          path: build/FlClash-unsigned.ipa
+          retention-days: 7
+
+      - name: Upload dSYM (for crash symbolication)
+        # The 237 launch crash could not be symbolicated: the release
+        # binary is stripped and CI uploaded no dSYM. Never again.
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-dSYM
+          path: build/ios/iphoneos/Runner.app.dSYM
+          retention-days: 30
+          if-no-files-found: warn
+
+  signed-ipa:
+    name: Build signed IPA
+    runs-on: macos-latest
+    steps:
+      - name: Check signing secrets
+        id: check
+        run: |
+          if [ -n "${{ secrets.IOS_P12_BASE64 }}" ] && [ -n "${{ secrets.IOS_P12_PASSWORD }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_APP }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_TUNNEL }}" ]; then
+            echo "has_secrets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_secrets=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        if: steps.check.outputs.has_secrets == 'true'
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Setup Flutter
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        if: steps.check.outputs.has_secrets == 'true'
+        run: flutter pub get
+
+      - name: Read pinned core commit
+        if: steps.check.outputs.has_secrets == 'true'
+        run: echo "UPSTREAM_REF=$(cat core/UPSTREAM_REF)" >> "$GITHUB_ENV"
+
+      - name: Install Rust targets for iOS
+        if: steps.check.outputs.has_secrets == 'true'
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustc --version
+          cargo --version
+
+      - name: Checkout upstream Concord at pinned commit
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: core/upstream
+
+      - name: Apply patches in order
+        if: steps.check.outputs.has_secrets == 'true'
+        run: |
+          cd core/upstream
+          test "$(git rev-parse HEAD)" = "${{ env.UPSTREAM_REF }}" || exit 1
+          for p in ../patches/*.patch; do
+            echo "=== applying $p ==="
+            git apply "$p" || exit 1
+          done
+
+      - name: Fetch CA certificates
+        if: steps.check.outputs.has_secrets == 'true'
+        run: |
+          sh tools/fetch-ca-bundle.sh
+          cp concord/assets/ca-certificates.crt core/upstream/assets/ca-certificates.crt
+
+      - name: Setup Go
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.3
+
+      - name: Build Tailscale Go archive
+        if: steps.check.outputs.has_secrets == 'true'
+        run: bash core/tools/build-tsnet-ios.sh
+
+      - name: Build Concord dylib (full workspace, no trimming)
+        if: steps.check.outputs.has_secrets == 'true'
+        working-directory: core/upstream
+        run: |
+          rustup target add aarch64-apple-ios
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
+          CLANG_RT="$(find "$(dirname "$(xcrun -f clang)")/../lib/clang" -name 'libclang_rt.ios.a' -print -quit)"
+          test -n "$CLANG_RT" || { echo "libclang_rt.ios.a not found"; exit 1; }
+          export RUSTFLAGS="-C link-arg=$CLANG_RT -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Security"
+          cargo build --release --target aarch64-apple-ios -p concord-ios
+
+      - name: Package ConcordCore.framework
+        if: steps.check.outputs.has_secrets == 'true'
+        run: bash core/tools/package-framework.sh
+
+      - name: Build Rust FFI wrapper
+        if: steps.check.outputs.has_secrets == 'true'
+        working-directory: rust/concord-ios-ffi
+        run: cargo build --release --target aarch64-apple-ios
+
+      - name: Import signing certificate and profiles
+        if: steps.check.outputs.has_secrets == 'true'
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_MOBILEPROVISION_APP: ${{ secrets.IOS_MOBILEPROVISION_APP }}
+          IOS_MOBILEPROVISION_TUNNEL: ${{ secrets.IOS_MOBILEPROVISION_TUNNEL }}
+        run: |
+          # Do NOT print secrets to logs.
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$IOS_P12_BASE64" | base64 --decode > /tmp/cert.p12
+          echo "$IOS_MOBILEPROVISION_APP" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/app.mobileprovision
+          echo "$IOS_MOBILEPROVISION_TUNNEL" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/tunnel.mobileprovision
+          security create-keychain -p actions build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p actions build.keychain
+          security import /tmp/cert.p12 -k build.keychain -P "$IOS_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions build.keychain
+          rm /tmp/cert.p12
+
+      - name: Build signed IPA
+        # UNVERIFIED: ExportOptions.plist is a template (see its header).
+        # Fill in the real profile names before this job can succeed.
+        if: steps.check.outputs.has_secrets == 'true'
+        run: flutter build ipa --release --export-options-plist=ExportOptions.plist
+
+      - name: Upload signed IPA
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-signed
+          path: build/ios/ipa/*.ipa
+          retention-days: 7
+
+      - name: Upload dSYM (for crash symbolication)
+        if: steps.check.outputs.has_secrets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-dSYM-signed
+          path: build/ios/iphoneos/Runner.app.dSYM
+          retention-days: 30
+          if-no-files-found: warn
