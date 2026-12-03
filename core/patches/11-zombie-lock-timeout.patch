@@ -1,22 +1,23 @@
-From bddc79b06260f0627d1d2712195d5abd232d580e Mon Sep 17 00:00:00 2001
+From a682db3eb59cb7280c117509e2811989f84c72d4 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 02:12:03 +0000
+Date: Thu, 3 Dec 2026 02:37:12 +0000
 Subject: [PATCH] 11 zombie lock timeout
 
 ---
  crates/api/src/control/config.rs      |  1 +
  crates/api/src/control/lifecycle.rs   |  5 +++
  crates/api/tests/behaviour.rs         |  2 +-
- crates/engine/src/engine.rs           | 19 +++++++-
- crates/engine/src/engine/reconcile.rs | 37 ++++++++++++++--
- crates/engine/src/engine/update.rs    | 23 +++++++++-
- crates/engine/src/engine/views.rs     | 62 ++++++++++++++++++++++++---
+ crates/engine/src/engine.rs           | 19 ++++++++-
+ crates/engine/src/engine/reconcile.rs | 37 +++++++++++++++--
+ crates/engine/src/engine/tun.rs       |  9 +++-
+ crates/engine/src/engine/update.rs    | 23 ++++++++++-
+ crates/engine/src/engine/views.rs     | 59 +++++++++++++++++++++++----
  crates/engine/tests/e2e.rs            |  6 +--
- crates/engine/tests/state_changes.rs  | 14 ++++--
+ crates/engine/tests/state_changes.rs  | 14 +++++--
  crates/proto/src/types/config.rs      |  4 ++
  crates/rpc/tests/rpc.rs               |  5 ++-
  schema/api.json                       |  9 +++-
- 12 files changed, 165 insertions(+), 22 deletions(-)
+ 13 files changed, 170 insertions(+), 23 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
 index 890361f7..af8f8ad5 100644
@@ -187,6 +188,33 @@ index 467475a9..ca4f0ca4 100644
      }
  
      /// The caller holds `state`.
+diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
+index c370580f..1a1f99d8 100644
+--- a/crates/engine/src/engine/tun.rs
++++ b/crates/engine/src/engine/tun.rs
+@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
+ use concord_common::sync::lock;
+ use concord_tun::{
+     ChannelDevice, Congestion, DeviceSource, Finished, SelfExclusion, StartError, Starting,
+-    TunOptions, TunRunner,
++    StatsSnapshot, TunOptions, TunRunner,
+ };
+ 
+ use super::Engine;
+@@ -30,6 +30,13 @@ impl TunSlot {
+             .is_some_and(|runner| !runner.is_finished())
+     }
+ 
++    /// Packet counters of the running TUN stack, if any. Used by the
++    /// lock-free `core.stats` probe (`Engine::tun_stats`): it only holds
++    /// a `try_lock` on the slot, so this must not await or lock.
++    pub(crate) fn stats(&self) -> Option<StatsSnapshot> {
++        self.runner.as_ref().map(|runner| runner.stats().snapshot())
++    }
++
+     pub(crate) async fn close(&mut self) {
+         if let Some(runner) = self.runner.take() {
+             runner.stop().await;
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
 index e5f9a701..01e2b141 100644
 --- a/crates/engine/src/engine/update.rs
@@ -243,7 +271,7 @@ index e5f9a701..01e2b141 100644
          if !change.is_empty() {
              self.publish_change(&mut seq, origin, Change::General(change));
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 2c846670..f840bc47 100644
+index 2c846670..30ea670c 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
 @@ -1,10 +1,13 @@
@@ -261,7 +289,7 @@ index 2c846670..f840bc47 100644
  use crate::faults::ServiceFault;
  use crate::lan;
  use crate::probe::{OutboundIpResult, RouteHit, ServiceItem};
-@@ -20,6 +23,20 @@ impl Engine {
+@@ -20,6 +23,17 @@ impl Engine {
          }
      }
  
@@ -273,16 +301,13 @@ index 2c846670..f840bc47 100644
 +    /// reads from the device (`rx_packets`); the transmit direction
 +    /// has no counter.
 +    pub fn tun_stats(&self) -> Option<StatsSnapshot> {
-+        self.tun
-+            .try_lock()
-+            .ok()
-+            .and_then(|slot| slot.as_ref().map(|runner| runner.stats().snapshot()))
++        self.tun.try_lock().ok().and_then(|slot| slot.stats())
 +    }
 +
      pub fn capabilities(&self) -> Capabilities {
          let config = apply::capabilities();
          Capabilities {
-@@ -66,13 +83,44 @@ impl Engine {
+@@ -66,13 +80,44 @@ impl Engine {
              .unwrap_or_default()
      }
  
@@ -332,7 +357,7 @@ index 2c846670..f840bc47 100644
              seq,
              port: general.port,
              socks_port: general.socks_port,
-@@ -121,7 +169,7 @@ impl Engine {
+@@ -121,7 +166,7 @@ impl Engine {
                  .map(|outbounds| outbounds.selections())
                  .unwrap_or_default(),
              fell_back: applied.fell_back,
@@ -472,3 +497,6 @@ index 24c89680..69ac886c 100644
        ]
      },
      "Capabilities": {
+-- 
+2.43.0
+
