@@ -1,4 +1,5 @@
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/config.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,6 +86,33 @@ void main() {
       expect(ItemPosition.get(0, 3), ItemPosition.start);
       expect(ItemPosition.get(1, 3), ItemPosition.middle);
       expect(ItemPosition.get(2, 3), ItemPosition.end);
+    });
+  });
+
+  group('SupportPlatform', () {
+    test('covers iOS', () {
+      expect(SupportPlatform.values, contains(SupportPlatform.IOS));
+    });
+
+    test('keeps every default Dashboard card available on iOS', () {
+      // v0.1.5: SupportPlatform had no iOS case, so currentPlatform threw
+      // UnsupportedError on iOS and the Dashboard rendered a blank gray
+      // page (release mode shows an empty box for a failed build). The
+      // mobile Dashboard filters the saved widgets by platform, so every
+      // card in the non-Android default list must list iOS, except the
+      // Android-only VPN button and the desktop-only takeover card.
+      for (final widget in defaultDashboardWidgets) {
+        if (widget == DashboardWidget.vpnButton ||
+            widget == DashboardWidget.networkTakeover) {
+          expect(widget.platforms, isNot(contains(SupportPlatform.IOS)));
+        } else {
+          expect(
+            widget.platforms,
+            contains(SupportPlatform.IOS),
+            reason: widget.name,
+          );
+        }
+      }
     });
   });
 }
