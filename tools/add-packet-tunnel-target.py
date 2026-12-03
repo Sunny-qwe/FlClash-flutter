@@ -149,6 +149,31 @@ def insert_into_named_list(text: str, anchor_id: str, key: str,
     return _insert_before_list_close(text, anchor_id, re.escape(key), new_line)
 
 
+def insert_before_in_named_list(text: str, anchor_id: str, key: str,
+                                entry_marker: str, new_line: str) -> str:
+    """Insert new_line into the named list `key` of the object DEFINITION
+    for anchor_id, immediately BEFORE the entry whose line contains
+    entry_marker. Definition-anchored and object-bounded, like
+    insert_into_named_list. Used for the Runner buildPhases: the
+    "Embed App Extensions" phase must come BEFORE Flutter's "Thin Binary"
+    script phase, or Xcode reports a dependency cycle (CI run 47006858695).
+    """
+    start, end = object_span(text, anchor_id)
+    span = text[start:end]
+    m = re.search(r"(?m)^\t\t\t" + re.escape(key) + r" = \(\n", span)
+    assert m, f"list {key!r} not found in object {anchor_id}"
+    close = re.search(r"(?m)^\t\t\t\);", span[m.end():])
+    assert close, f"list close not found in object {anchor_id}"
+    body = span[m.end():m.end() + close.start()]
+    if new_line.strip() in body:
+        return text
+    em = re.search(r"(?m)^\t\t\t\t[^\n]*" + re.escape(entry_marker) + r"[^\n]*\n",
+                   body)
+    assert em, f"entry {entry_marker!r} not found in {key} of {anchor_id}"
+    ins = start + m.end() + em.start()
+    return text[:ins] + new_line + text[ins:]
+
+
 def main() -> int:
     text = PBXPROJ.read_text()
     for rel in REQUIRED:
@@ -407,8 +432,10 @@ def main() -> int:
         f"\t\t\t\t{bf['framework_embed']} /* ConcordCore.framework in Embed Frameworks */,\n",
     )
     # Runner target: add "Embed App Extensions" phase + dependency.
-    text = insert_into_named_list(
-        text, RUNNER_TARGET, "buildPhases",
+    # Embed App Extensions MUST come before Flutter's "Thin Binary" script
+    # phase, or Xcode reports a dependency cycle (CI run 47006858695).
+    text = insert_before_in_named_list(
+        text, RUNNER_TARGET, "buildPhases", "Thin Binary",
         f"\t\t\t\t{pt_embed_appext} /* Embed App Extensions */,\n",
     )
     text = insert_into_named_list(
