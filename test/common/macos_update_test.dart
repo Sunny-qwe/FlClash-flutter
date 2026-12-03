@@ -4,7 +4,6 @@ import 'package:fl_clash/common/macos_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-@TestOn('mac-os')
 void main() {
   late Directory temp;
 
@@ -189,7 +188,10 @@ void main() {
     expect(markerOf(bundle), 'new');
   });
 
-  group('swap script', () {
+  // The swap script is a shell script written for macOS; under /bin/sh on
+  // Linux it swaps the wrong way. `flutter test` ignores @TestOn, so the
+  // group itself is skipped off macOS instead of the file.
+  group('swap script', skip: !Platform.isMacOS, () {
     late String folder;
     late String app;
     late String staged;

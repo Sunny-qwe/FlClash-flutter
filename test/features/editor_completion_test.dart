@@ -373,7 +373,8 @@ void main() {
       expect(_labels(script("({ type: 'vm|")), ['vmess']);
       expect(
         _labels(script("proxy.type === 'hyst|")),
-        unorderedEquals(['hysteria2', 'hysteria']),
+        // Concord 742e309e added the hysteria2-realm proxy type.
+        unorderedEquals(['hysteria2', 'hysteria', 'hysteria2-realm']),
       );
     });
 
