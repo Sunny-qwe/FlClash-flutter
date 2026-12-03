@@ -4,6 +4,7 @@ import 'package:fl_clash/common/macos_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+@TestOn('mac-os')
 void main() {
   late Directory temp;
 

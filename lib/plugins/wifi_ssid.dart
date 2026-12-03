@@ -13,6 +13,21 @@ abstract interface class WifiSsidHost {
   Future<rust.WifiSsidPermission> requestPermission();
 }
 
+/// The native plugin answers 0 for granted, 1 for denied and 2 for
+/// permanently denied; anything else is a plugin bug.
+rust.WifiSsidPermission _decodeWifiSsidPermission(int? value) {
+  return switch (value) {
+    0 => rust.WifiSsidPermission.granted,
+    2 => rust.WifiSsidPermission.permanentlyDenied,
+    null || 1 => rust.WifiSsidPermission.denied,
+    _ => throw PlatformException(
+      code: 'INVALID_PERMISSION_STATE',
+      message: 'WifiSsidPlugin returned an invalid permission state.',
+      details: value,
+    ),
+  };
+}
+
 class AndroidWifiSsidHost implements WifiSsidHost {
   final MethodChannel _channel;
 
@@ -25,25 +40,44 @@ class AndroidWifiSsidHost implements WifiSsidHost {
 
   @override
   Future<rust.WifiSsidPermission> checkPermission() async {
-    return _decode(await _channel.invokeMethod<int>('checkPermission'));
+    return _decodeWifiSsidPermission(
+      await _channel.invokeMethod<int>('checkPermission'),
+    );
   }
 
   @override
   Future<rust.WifiSsidPermission> requestPermission() async {
-    return _decode(await _channel.invokeMethod<int>('requestPermission'));
+    return _decodeWifiSsidPermission(
+      await _channel.invokeMethod<int>('requestPermission'),
+    );
+  }
+}
+
+/// iOS answers over the same channel name from the Runner plugin, which
+/// reads the SSID with NEHotspotNetwork (the Runner keeps the wifi-info
+/// entitlement) and the location permission with CoreLocation.
+class IosWifiSsidHost implements WifiSsidHost {
+  final MethodChannel _channel;
+
+  const IosWifiSsidHost([
+    this._channel = const MethodChannel('$packageName/wifi_ssid'),
+  ]);
+
+  @override
+  Future<String?> getSsid() => _channel.invokeMethod<String>('getSsid');
+
+  @override
+  Future<rust.WifiSsidPermission> checkPermission() async {
+    return _decodeWifiSsidPermission(
+      await _channel.invokeMethod<int>('checkPermission'),
+    );
   }
 
-  rust.WifiSsidPermission _decode(int? value) {
-    return switch (value) {
-      0 => rust.WifiSsidPermission.granted,
-      2 => rust.WifiSsidPermission.permanentlyDenied,
-      null || 1 => rust.WifiSsidPermission.denied,
-      _ => throw PlatformException(
-        code: 'INVALID_PERMISSION_STATE',
-        message: 'WifiSsidPlugin returned an invalid permission state.',
-        details: value,
-      ),
-    };
+  @override
+  Future<rust.WifiSsidPermission> requestPermission() async {
+    return _decodeWifiSsidPermission(
+      await _channel.invokeMethod<int>('requestPermission'),
+    );
   }
 }
 
@@ -64,7 +98,7 @@ class _RustWifiSsidHost implements WifiSsidHost {
   }
 }
 
-/// Android answers from the app's `WifiSsidPlugin`, the desktop from
+/// Android and iOS answer from the app's `WifiSsidPlugin`, the desktop from
 /// rust_api's `wifi` module.
 class WifiSsidManager {
   WifiSsidManager._();
@@ -73,7 +107,9 @@ class WifiSsidManager {
 
   WifiSsidHost _host = system.isAndroid
       ? const AndroidWifiSsidHost()
-      : const _RustWifiSsidHost();
+      : system.isIOS
+          ? const IosWifiSsidHost()
+          : const _RustWifiSsidHost();
 
   @visibleForTesting
   void resetForTesting(WifiSsidHost host) {

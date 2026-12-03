@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import CoreLocation
 import NetworkExtension
 
 /// Bridges Dart's `Service` (lib/plugins/service.dart) to iOS.
@@ -10,6 +11,9 @@ import NetworkExtension
 ///   itself runs in the PacketTunnel extension.
 /// - `com.follow.clash/core`: `send` carries one JSON-RPC frame to the
 ///   extension via `sendProviderMessage` and returns the reply bytes.
+/// - `com.follow.clash/wifi_ssid`: `getSsid` reads the current Wi-Fi name
+///   with NEHotspotNetwork; `checkPermission`/`requestPermission` answer
+///   the location permission the SSID read needs.
 ///
 /// Pushed Core frames travel the other way through an App Group queue:
 /// the extension appends server-pushed frames (JSON-RPC notifications only;
@@ -19,6 +23,7 @@ import NetworkExtension
 public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private static let serviceChannelName = "com.follow.clash/service"
   private static let coreChannelName = "com.follow.clash/core"
+  private static let wifiSsidChannelName = "com.follow.clash/wifi_ssid"
   private static let appGroupID = "group.434fff4c253add77.1"
   private static let providerBundleID = "com.lumen.ios.PacketTunnel"
   private static let serverAddress = "Lumen"
@@ -31,6 +36,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var connectedAt: Date?
   private var frameTimer: DispatchSourceTimer?
   private var lastFrameSeq = -1
+  private var locationManager: CLLocationManager?
+  private var wifiPermissionResult: FlutterResult?
 
   private init(serviceChannel: FlutterMethodChannel) {
     self.serviceChannel = serviceChannel
@@ -45,9 +52,14 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       name: coreChannelName,
       binaryMessenger: registrar.messenger()
     )
+    let wifiSsid = FlutterMethodChannel(
+      name: wifiSsidChannelName,
+      binaryMessenger: registrar.messenger()
+    )
     let instance = ConcordTunnelPlugin(serviceChannel: service)
     registrar.addMethodCallDelegate(instance, channel: service)
     registrar.addMethodCallDelegate(instance, channel: core)
+    registrar.addMethodCallDelegate(instance, channel: wifiSsid)
   }
 
   public func handle(
@@ -93,6 +105,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
           )
         )
       }
+    case "getSsid":
+      handleGetSsid(result: result)
+    case "checkPermission":
+      result(wifiPermissionCode())
+    case "requestPermission":
+      handleRequestWifiPermission(result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -360,5 +378,68 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         arguments: FlutterStandardTypedData(bytes: data)
       )
     }
+  }
+
+  private func handleGetSsid(result: @escaping FlutterResult) {
+    NEHotspotNetwork.fetchCurrent { network in
+      DispatchQueue.main.async {
+        result(network?.ssid)
+      }
+    }
+  }
+
+  /// 0 granted, 1 denied (or not yet decided), 2 permanently denied: the
+  /// codes Dart's WifiSsid plugin answers with.
+  private func wifiPermissionCode() -> Int {
+    switch CLLocationManager.authorizationStatus() {
+    case .authorizedWhenInUse, .authorizedAlways:
+      return 0
+    case .denied, .restricted:
+      return 2
+    case .notDetermined:
+      return 1
+    @unknown default:
+      return 1
+    }
+  }
+
+  private func handleRequestWifiPermission(result: @escaping FlutterResult) {
+    switch CLLocationManager.authorizationStatus() {
+    case .authorizedWhenInUse, .authorizedAlways:
+      result(0)
+    case .denied, .restricted:
+      result(2)
+    case .notDetermined:
+      // Ask once; the delegate completes the call with the answer.
+      wifiPermissionResult = result
+      let manager = CLLocationManager()
+      manager.delegate = self
+      locationManager = manager
+      manager.requestWhenInUseAuthorization()
+    @unknown default:
+      result(1)
+    }
+  }
+
+  private func completeWifiPermissionRequest() {
+    guard let result = wifiPermissionResult else { return }
+    wifiPermissionResult = nil
+    locationManager = nil
+    result(wifiPermissionCode())
+  }
+}
+
+extension ConcordTunnelPlugin: CLLocationManagerDelegate {
+  public func locationManagerDidChangeAuthorization(
+    _ manager: CLLocationManager
+  ) {
+    completeWifiPermissionRequest()
+  }
+
+  public func locationManager(
+    _ manager: CLLocationManager,
+    didChangeAuthorization status: CLAuthorizationStatus
+  ) {
+    completeWifiPermissionRequest()
   }
 }

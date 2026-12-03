@@ -690,7 +690,7 @@ class _PlainTextEditor extends StatelessWidget {
         ],
       ),
       decoration: const InputDecoration(
-        border: InputBorder.none,
+        border: const NoInputBorder(),
         contentPadding: EdgeInsets.fromLTRB(16, 8, 16, 16),
       ),
     );

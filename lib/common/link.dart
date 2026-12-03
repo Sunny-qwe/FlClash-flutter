@@ -80,7 +80,13 @@ class LinkManager {
 
   @visibleForTesting
   Stream<Uri> Function() uriLinkStream = () =>
-      Platform.isAndroid ? androidLinks() : desktopLinks();
+      Platform.isAndroid
+          ? androidLinks()
+          : Platform.isIOS
+              // iOS declares no URL schemes, and RustLib is never
+              // initialised there, so desktopLinks() would throw.
+              ? const Stream<Uri>.empty()
+              : desktopLinks();
 
   Future<void> initAppLinksListen(
     Function(String url) installConfigCallBack,

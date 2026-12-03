@@ -59,12 +59,17 @@ void main() {
       expect(_inserted(completion, 'mixed-port'), 'mixed-port: ');
     });
 
-    test('omits disabled controllers and the listeners Concord ignores', () {
+    test('omits disabled controllers', () {
       final controllers = _labels(_complete('external-controller-|'));
       expect(controllers, isNot(contains('external-controller-tls')));
       expect(controllers, isNot(contains('external-controller-unix')));
       expect(controllers, isNot(contains('external-controller-pipe')));
-      expect(_labels(_complete('listen|')), isNot(contains('listeners')));
+    });
+
+    test('offers the listeners Concord applies', () {
+      // The Concord 742e309e schema puts `listeners` at t1 (applied);
+      // upstream's older pin had it at t2, which this test used to assert.
+      expect(_labels(_complete('listen|')), contains('listeners'));
     });
 
     test('keeps dashes in the prefix and opens a sequence', () {

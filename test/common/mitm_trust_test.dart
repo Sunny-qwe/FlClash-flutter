@@ -239,6 +239,21 @@ void main() {
     });
   });
 
+  group('iOS', () {
+    test('check cannot verify a CA installed in Settings', () async {
+      final check = await const IosMitmTrustStore().check(_ca, issueLeaf);
+
+      expect(check.trust, MitmTrust.notInstalled);
+    });
+
+    test('removing leaves the CA in the user store', () async {
+      expect(
+        await const IosMitmTrustStore().remove(_ca),
+        MitmRemoveOutcome.userStore,
+      );
+    });
+  });
+
   group('macOS', () {
     MacOSMitmTrustStore store() => MacOSMitmTrustStore(
       home: '/Users/someone',

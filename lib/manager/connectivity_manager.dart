@@ -50,7 +50,7 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
         (system.isAndroid
             ? app!.networkChanges
             : system.isIOS
-                ? const Stream<NetworkState>.never()
+                ? Stream<NetworkState>.never()
                 : networkChanges());
     subscription = stream.listen(_handleResults);
     ref.listenManual(excludeSSIDsProvider.select((state) => state.isNotEmpty), (
@@ -83,8 +83,10 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
     final requestId = ++_ssidRequestId;
     // The SSID costs a blocking platform call and a location permission on
     // Android, macOS and Windows, and nothing reads it until a network is
-    // excluded.
-    if (!_onWifi ||
+    // excluded. iOS never learns _onWifi (no network observer yet), so ask
+    // whenever exclusion is configured: NEHotspotNetwork answers nil off
+    // Wi-Fi or without location permission, and the SSID on Wi-Fi.
+    if ((!_onWifi && !system.isIOS) ||
         ref.read(safeModeProvider) ||
         ref.read(excludeSSIDsProvider).isEmpty) {
       _publishSsid(requestId, null);

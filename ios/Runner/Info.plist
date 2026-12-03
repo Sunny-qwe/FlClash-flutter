@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>按需连接需要读取当前 Wi-Fi 名称（SSID），以便在指定 Wi-Fi 下切换直连或断开 VPN；仅用于识别 Wi-Fi，不会上传位置信息。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

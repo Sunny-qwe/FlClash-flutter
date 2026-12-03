@@ -80,6 +80,9 @@ MitmTrustStore? mitmTrustStoreForPlatform() {
   if (system.isAndroid && app != null) {
     return AndroidMitmTrustStore(app!);
   }
+  if (system.isIOS) {
+    return const IosMitmTrustStore();
+  }
   return null;
 }
 
@@ -722,5 +725,37 @@ class AndroidMitmTrustStore implements MitmTrustStore {
       return MitmRemoveOutcome.needsRoot;
     }
     return found.user ? MitmRemoveOutcome.userStore : MitmRemoveOutcome.removed;
+  }
+}
+
+/// iOS cannot install a CA into the system store, nor verify one
+/// programmatically: the user installs and trusts it in Settings themselves,
+/// the same as the Swift app. Install only saves the certificate file for
+/// that step, check always reports not installed, and remove leaves the
+/// certificate in the user store.
+class IosMitmTrustStore implements MitmTrustStore {
+  const IosMitmTrustStore();
+
+  @override
+  Future<MitmTrustCheck> check(
+    MitmCertificate ca,
+    Future<String> Function() issueLeaf,
+  ) async {
+    return const MitmTrustCheck(MitmTrust.notInstalled);
+  }
+
+  @override
+  Future<MitmInstallOutcome> install(MitmCertificate ca) async {
+    final uri = await picker.saveFile(
+      mitmSavedFileName(ca),
+      utf8.encode(ca.pem),
+    );
+    return uri == null ? MitmInstallOutcome.prompted : MitmInstallOutcome.saved;
+  }
+
+  /// An app cannot remove a user certificate.
+  @override
+  Future<MitmRemoveOutcome> remove(MitmCertificate ca) async {
+    return MitmRemoveOutcome.userStore;
   }
 }

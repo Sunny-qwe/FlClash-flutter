@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:fl_clash/core/core.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,7 +17,8 @@ import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' show join;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:rust_api/rust_api.dart' show transcodeCharset;
+import 'package:rust_api/rust_api.dart'
+    show isRustLibInitialized, transcodeCharset;
 
 import 'app.dart';
 import 'config.dart';
@@ -265,8 +267,23 @@ typedef MitmCharsetTranscoder =
       required bool lossy,
     });
 
+/// Transcodes [bytes] from [label] to UTF-8, or decodes them lossily when
+/// Rust is unavailable: iOS never initialises RustLib, so `transcodeCharset`
+/// would throw there and every non-UTF-8 body would read as binary. A body
+/// the user can read, with replacement characters, beats a binary view.
+Future<Uint8List?> _transcodeCharsetOrLossy({
+  required List<int> bytes,
+  required String label,
+  required bool lossy,
+}) async {
+  if (!isRustLibInitialized) {
+    return utf8.encode(utf8.decode(bytes, allowMalformed: true));
+  }
+  return transcodeCharset(bytes: bytes, label: label, lossy: lossy);
+}
+
 @visibleForTesting
-MitmCharsetTranscoder mitmCharsetTranscoder = transcodeCharset;
+MitmCharsetTranscoder mitmCharsetTranscoder = _transcodeCharsetOrLossy;
 
 /// Whether the user was told, this run, what a copied or exported request
 /// can carry.

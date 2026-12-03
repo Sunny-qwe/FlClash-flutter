@@ -34,6 +34,32 @@ void main() {
     expect(await wifiSsidManager.getSsid(), 'Office Wi-Fi');
   });
 
+  test('the iOS host reads the SSID over the same channel', () async {
+    const iosHost = IosWifiSsidHost();
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'getSsid');
+          return 'Office Wi-Fi';
+        });
+
+    expect(await iosHost.getSsid(), 'Office Wi-Fi');
+  });
+
+  test('the iOS host decodes the permission the same way', () async {
+    var nativeState = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async => nativeState);
+
+    const iosHost = IosWifiSsidHost();
+    expect(await iosHost.checkPermission(), WifiSsidPermission.granted);
+    nativeState = 2;
+    expect(
+      await iosHost.checkPermission(),
+      WifiSsidPermission.permanentlyDenied,
+    );
+  });
+
   test('getSsid preserves a null native value', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (_) async => null);
