@@ -44,13 +44,14 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
     super.initState();
     // iOS never initialises RustLib, so networkChanges() would throw
     // `StateError: flutter_rust_bridge has not been initialized` here.
-    // There is no iOS network observer yet; never emit instead.
+    // There is no iOS network observer yet; emit nothing instead
+    // (Stream has no never() constructor; empty() never calls the handler).
     final stream =
         widget.connectivityStream ??
         (system.isAndroid
             ? app!.networkChanges
             : system.isIOS
-                ? Stream<NetworkState>.never()
+                ? const Stream<NetworkState>.empty()
                 : networkChanges());
     subscription = stream.listen(_handleResults);
     ref.listenManual(excludeSSIDsProvider.select((state) => state.isNotEmpty), (
