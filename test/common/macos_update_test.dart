@@ -163,7 +163,12 @@ void main() {
     return opener;
   }
 
-  test('a second install while one is under way starts nothing', () async {
+  // The install itself runs the macOS swap script, so the marker check
+  // cannot pass off macOS (same reason as the swap-script group below).
+  test(
+    'a second install while one is under way starts nothing',
+    skip: !Platform.isMacOS,
+    () async {
     final bundle = await makeApp(
       p.join(temp.path, 'Apps', 'FlClash.app'),
       'old',
