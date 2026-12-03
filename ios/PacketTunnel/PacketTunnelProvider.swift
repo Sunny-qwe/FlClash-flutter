@@ -378,41 +378,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // recently); Jetsam kills the tunnel when it is exceeded.
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
-    // SSID direct override (v0.2.43 C1): watches the Wi-Fi SSID while
-    // the tunnel is up and switches the in-process core to direct on a
-    // direct SSID, restoring the previous mode on leaving. Port of the
-    // fork's SsidDirectController; the fork talks to its core over the
-    // 9090 HTTP controller, ours is in-process, so the mode read/write
-    // are closures over this provider's own sendCoreRequest
-    // (config.general / config.patch). Started at the end of bootCore
-    // (core + TUN up) and stopped in stopTunnel.
-    private lazy var ssidDirectController = SsidDirectController(
-        appGroupID: appGroupID,
-        fetchMode: { [weak self] completion in
-            Task { [weak self] in
-                guard let self else { completion(nil); return }
-                do {
-                    let result = try await self.sendCoreRequest(
-                        method: "config.general", params: [:], timeoutSeconds: 15)
-                    completion((result as? [String: Any])?["mode"] as? String)
-                } catch {
-                    completion(nil)
-                }
-            }
-        },
-        setMode: { [weak self] mode, completion in
-            Task { [weak self] in
-                guard let self else { completion(false); return }
-                do {
-                    _ = try await self.sendCoreRequest(
-                        method: "config.patch", params: ["mode": mode], timeoutSeconds: 15)
-                    completion(true)
-                } catch {
-                    completion(false)
-                }
-            }
-        })
-
     private struct PendingRequest {
         /// The app's original request id, if this request came from
         /// handleAppMessage (nil for the extension's own requests).
@@ -1492,11 +1457,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         runningCpuSnapshots = []
         writeVPNDiagnostics(stage: "running")
         Self.log.info("tunnel up: fd \(tunFd, privacy: .public), handle \(handle), stack \(tun.stack, privacy: .public), mtu \(tun.mtu)")
-        // The core (and its TUN) is up, so the SSID watcher can switch
-        // the mode to direct on a direct SSID and restore it on
-        // leaving, without the main app running (fork
-        // PacketTunnelProvider.startTunnel).
-        ssidDirectController.start()
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
@@ -1525,10 +1485,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         stopFastSampler()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        // The SSID watcher stops with the tunnel: its stop() clears
-        // the override state (restoreMode = nil), so the app never
-        // sees a stale "direct override active" flag from this run.
-        ssidDirectController.stop()
         coreQueue.async {
             // Await tun.stop so the old runner tears down and closes
             // its utun fd before the session closes: the old
@@ -2311,8 +2267,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// only, so re-asserting them on a network change cannot change
     /// routing or DNS; the re-apply itself perturbs the path (utun
     /// flap) and stalls traffic, which is what a network switch
-    /// must not add. SsidDirectController keeps its own independent
-    /// monitor for the SSID direct switch.
+    /// must not add.
     private func startStabilityGuards() {
         startWatchdog()
         startFastSampler()

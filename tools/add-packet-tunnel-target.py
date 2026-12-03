@@ -57,7 +57,6 @@ REQUIRED = [
     "Runner/ConcordTunnelPlugin.swift",
     "Runner/Runner.entitlements",
     "PacketTunnel/PacketTunnelProvider.swift",
-    "PacketTunnel/SsidDirectController.swift",
     "PacketTunnel/GeoSeed.swift",
     "PacketTunnel/MinimalConfig.swift",
     "PacketTunnel/ConfigStore.swift",
@@ -161,6 +160,8 @@ def main() -> int:
     ids = IdGen(text)
     ref = {}
     for key in (
+        # NOTE: "pt_ssid" id is still generated (keeps the C0C0DE numbering
+        # stable) but unused since SsidDirectController was deleted 2026-12-03.
         "plugin_swift", "runner_ent", "pt_provider", "pt_ssid", "pt_geoseed",
         "pt_minimal", "pt_configstore", "pt_header", "pt_plist", "pt_ent",
         "framework", "appex",
@@ -168,6 +169,8 @@ def main() -> int:
         ref[key] = ids.new()
     bf = {}
     for key in (
+        # NOTE: "ssid" id is still generated (keeps numbering stable) but
+        # unused since SsidDirectController was deleted 2026-12-03.
         "plugin", "provider", "ssid", "geoseed", "minimal", "configstore",
         "framework_link", "framework_embed", "appex_embed",
     ):
@@ -188,8 +191,6 @@ def main() -> int:
          f"fileRef = {ref['plugin_swift']}"),
         (bf["provider"], "PacketTunnelProvider.swift in Sources",
          f"fileRef = {ref['pt_provider']}"),
-        (bf["ssid"], "SsidDirectController.swift in Sources",
-         f"fileRef = {ref['pt_ssid']}"),
         (bf["geoseed"], "GeoSeed.swift in Sources",
          f"fileRef = {ref['pt_geoseed']}"),
         (bf["minimal"], "MinimalConfig.swift in Sources",
@@ -245,8 +246,6 @@ def main() -> int:
          "lastKnownFileType = text.plist.entitlements; path = Runner.entitlements"),
         (ref["pt_provider"], "PacketTunnelProvider.swift",
          "lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift"),
-        (ref["pt_ssid"], "SsidDirectController.swift",
-         "lastKnownFileType = sourcecode.swift; path = SsidDirectController.swift"),
         (ref["pt_geoseed"], "GeoSeed.swift",
          "lastKnownFileType = sourcecode.swift; path = GeoSeed.swift"),
         (ref["pt_minimal"], "MinimalConfig.swift",
@@ -291,7 +290,6 @@ def main() -> int:
         f"\t\t\tisa = PBXGroup;\n"
         f"\t\t\tchildren = (\n"
         f"\t\t\t\t{ref['pt_provider']} /* PacketTunnelProvider.swift */,\n"
-        f"\t\t\t\t{ref['pt_ssid']} /* SsidDirectController.swift */,\n"
         f"\t\t\t\t{ref['pt_geoseed']} /* GeoSeed.swift */,\n"
         f"\t\t\t\t{ref['pt_minimal']} /* MinimalConfig.swift */,\n"
         f"\t\t\t\t{ref['pt_configstore']} /* ConfigStore.swift */,\n"
@@ -331,7 +329,6 @@ def main() -> int:
         f"\t\t\t\t{bf[key]} /* {name} in Sources */,\n"
         for key, name in (
             ("provider", "PacketTunnelProvider.swift"),
-            ("ssid", "SsidDirectController.swift"),
             ("geoseed", "GeoSeed.swift"),
             ("minimal", "MinimalConfig.swift"),
             ("configstore", "ConfigStore.swift"),
@@ -368,7 +365,7 @@ def main() -> int:
         "INFOPLIST_FILE = PacketTunnel/Info.plist; "
         "IPHONEOS_DEPLOYMENT_TARGET = 17.0; "
         "LD_RUNPATH_SEARCH_PATHS = (\"$(inherited)\", \"@executable_path/../../Frameworks\", \"@loader_path/../../Frameworks\"); "
-        "LIBRARY_SEARCH_PATHS = (\"$(inherited)\", \"$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios/release\"); "
+        "LIBRARY_SEARCH_PATHS = (\"$(inherited)\", \"$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release\"); "
         "MARKETING_VERSION = \"$(FLUTTER_BUILD_NAME)\"; "
         "OTHER_LDFLAGS = (\"$(inherited)\", \"-lconcord_ios_ffi\", \"-lc++\"); "
         "PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; "
@@ -489,8 +486,11 @@ def main() -> int:
     new_count = len(defined) - len(
         re.findall(r"^\t\t([0-9A-F]{24}) ", before, re.MULTILINE)
     )
-    assert new_count == ids.n, (
-        f"expected {ids.n} new objects, got {new_count}"
+    # Two ids (pt_ssid, ssid) are generated but define no object since
+    # SsidDirectController was deleted 2026-12-03; they keep the C0C0DE
+    # numbering stable so a re-run reproduces this file byte-identically.
+    assert new_count == ids.n - 2, (
+        f"expected {ids.n - 2} new objects, got {new_count}"
     )
 
     backup = PBXPROJ.with_suffix(".pbxproj.bak")

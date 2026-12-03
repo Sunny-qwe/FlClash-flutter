@@ -8,7 +8,6 @@ They are the SwiftUI app's own tunnel implementation, not new code:
   core (ConcordCore.framework), opens a session, applies the baked config,
   pumps packets through `packet_channel_open`, polls snapshots into the
   App Group, 1-second fast sampler, 30-second health watchdog.
-- `SsidDirectController.swift` — SSID-based direct routing.
 - `GeoSeed.swift` — pre-seeds GeoIP/GeoSite files before `config.apply`.
 - `MinimalConfig.swift` — no-profile fallback config.
 - `ConfigStore.swift` — App Group paths and shared constants

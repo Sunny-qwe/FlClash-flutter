@@ -18,7 +18,6 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		C0C0DE00000000000000000D /* ConcordTunnelPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000001; };
 		C0C0DE00000000000000000E /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000003; };
-		C0C0DE00000000000000000F /* SsidDirectController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000004; };
 		C0C0DE000000000000000010 /* GeoSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000005; };
 		C0C0DE000000000000000011 /* MinimalConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000006; };
 		C0C0DE000000000000000012 /* ConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000007; };
@@ -90,7 +89,6 @@
 		C0C0DE000000000000000001 /* ConcordTunnelPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConcordTunnelPlugin.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000002 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		C0C0DE000000000000000003 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
-		C0C0DE000000000000000004 /* SsidDirectController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SsidDirectController.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000005 /* GeoSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoSeed.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000006 /* MinimalConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinimalConfig.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000007 /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
@@ -185,7 +183,6 @@
 			isa = PBXGroup;
 			children = (
 				C0C0DE000000000000000003 /* PacketTunnelProvider.swift */,
-				C0C0DE000000000000000004 /* SsidDirectController.swift */,
 				C0C0DE000000000000000005 /* GeoSeed.swift */,
 				C0C0DE000000000000000006 /* MinimalConfig.swift */,
 				C0C0DE000000000000000007 /* ConfigStore.swift */,
@@ -383,7 +380,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0C0DE00000000000000000E /* PacketTunnelProvider.swift in Sources */,
-				C0C0DE00000000000000000F /* SsidDirectController.swift in Sources */,
 				C0C0DE000000000000000010 /* GeoSeed.swift in Sources */,
 				C0C0DE000000000000000011 /* MinimalConfig.swift in Sources */,
 				C0C0DE000000000000000012 /* ConfigStore.swift in Sources */,
@@ -705,9 +701,9 @@
 			};
 			name = Release;
 		};
-		C0C0DE00000000000000001C /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
-		C0C0DE00000000000000001D /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
-		C0C0DE00000000000000001E /* Profile */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
+		C0C0DE00000000000000001C /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		C0C0DE00000000000000001D /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		C0C0DE00000000000000001E /* Profile */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/build/Frameworks"); INFOPLIST_FILE = PacketTunnel/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../../Frameworks", "@loader_path/../../Frameworks"); LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; OTHER_LDFLAGS = ("$(inherited)", "-lconcord_ios_ffi", "-lc++"); PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
