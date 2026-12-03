@@ -13,7 +13,9 @@ Adds, modelled on the SwiftUI project's pbxproj (ConcordiOS.xcodeproj):
   ConcordTunnelPlugin.swift (Runner target).
 - File ref for build/Frameworks/ConcordCore.framework (produced by CI before
   xcodebuild; see core/README.md), linked by the extension, embedded by the
-  Runner so the extension can load it at @executable_path/../../Frameworks.
+  Runner so the extension can load it at @executable_path/../../Frameworks,
+  and linked by the Runner itself (v0.1.4 link fix) so the in-app Core's
+  concord_* symbols resolve at Runner link time.
 - A PacketTunnel group, a PBXNativeTarget "PacketTunnel" (app-extension) with
   Sources + Frameworks phases and Debug/Release/Profile configs mirroring the
   SwiftUI extension target (bundle com.lumen.ios.PacketTunnel, deployment
@@ -68,8 +70,16 @@ REQUIRED = [
 # Anchors of existing objects in the generated Flutter project.
 RUNNER_TARGET = "97C146ED1CF9000F007C117D"
 RUNNER_SOURCES = "97C146EA1CF9000F007C117D"
+RUNNER_FRAMEWORKS = "97C146EB1CF9000F007C117D"
 RUNNER_EMBED_FRAMEWORKS = "9705A1C41CF9048500538489"
 RUNNER_CONFIG_LIST = "97C147051CF9000F007C117D"
+# PBXBuildFile id for the Runner's ConcordCore.framework link (v0.1.4 link
+# fix). Fixed, not allocated from IdGen: the main patch allocates C0C0DE
+# ...001-...020, so ...021 is next on BOTH the fresh path and the
+# already-patched path. A first-free-id scan would wrongly reuse ...004 /
+# ...00F, which the main patch generates for pt_ssid/ssid but never emits
+# as objects — the two paths would then disagree on the link file's id.
+RUNNER_FRAMEWORK_LINK = "C0C0DE000000000000000021"
 MAIN_GROUP = "97C146E51CF9000F007C117D"
 RUNNER_GROUP = "97C146F01CF9000F007C117D"
 PRODUCTS_GROUP = "97C146EF1CF9000F007C117D"
@@ -174,12 +184,132 @@ def insert_before_in_named_list(text: str, anchor_id: str, key: str,
     return text[:ins] + new_line + text[ins:]
 
 
+def validate_structure(text: str, before: str) -> None:
+    """Brace/paren balance, no duplicate object IDs, no dangling refs."""
+    assert text.count("{") - before.count("{") == text.count("}") - before.count("}"), "brace imbalance in patch"
+    assert text.count("(") - before.count("(") == text.count(")") - before.count(")"), "paren imbalance in patch"
+    defined = re.findall(r"^\t\t([0-9A-F]{24}) ", text, re.MULTILINE)
+    assert len(defined) == len(set(defined)), "duplicate object IDs"
+    defined_set = set(defined)
+    missing = sorted(
+        {m for m in ID_RE.findall(text) if m not in defined_set}
+    )
+    assert not missing, f"referenced but undefined IDs: {missing}"
+
+
+def find_framework_ref(text: str) -> str:
+    """PBXFileReference id of build/Frameworks/ConcordCore.framework."""
+    m = re.search(
+        r"([0-9A-F]{24}) /\* ConcordCore\.framework \*/ = \{[^}]*?"
+        r"path = build/Frameworks/ConcordCore\.framework;",
+        text,
+    )
+    assert m, "ConcordCore.framework file ref not found"
+    return m.group(1)
+
+
+def patch_runner_framework_link(text: str, framework_ref_id: str,
+                                ) -> tuple[str, int]:
+    """Link ConcordCore.framework into the Runner target (v0.1.4 link fix).
+
+    The v0.1.4 in-app Core made the Runner link libconcord_ios_ffi.a, but
+    that crate is only a thin wrapper: it declares the real `concord_*`
+    symbols as extern, and they live in ConcordCore.framework. The Runner
+    EMBEDDED the framework (so the extension can load it from the app
+    bundle) but never LINKED it, so the Runner link failed with undefined
+    _concord_start, _concord_open_callback, _concord_send, _concord_close
+    (CI run 47031932043). Fix: add the framework to the Runner's
+    Frameworks phase and FRAMEWORK_SEARCH_PATHS to its 3 configs. No
+    second embed — the framework stays embedded once in the app bundle,
+    so the IPA size does not grow.
+    Returns (text, added_object_count). Idempotent: a second call is a
+    no-op (added == 0).
+    """
+    added = 0
+    # 1. Is the framework already in the Runner's Frameworks phase?
+    start, end = object_span(text, RUNNER_FRAMEWORKS)
+    span = text[start:end]
+    linked = False
+    for bf_id in re.findall(r"([0-9A-F]{24}) /\* .*? in Frameworks \*/", span):
+        m = re.search(
+            re.escape(bf_id)
+            + r" /\* .*? \*/ = \{isa = PBXBuildFile; fileRef = "
+            + re.escape(framework_ref_id) + r"[^}]*\};",
+            text,
+        )
+        if m:
+            linked = True
+            break
+    if not linked:
+        assert RUNNER_FRAMEWORK_LINK not in text, (
+            f"{RUNNER_FRAMEWORK_LINK} already defined but not the Runner framework link")
+        block = (
+            f"\t\t{RUNNER_FRAMEWORK_LINK} /* ConcordCore.framework in Frameworks */ = "
+            f"{{isa = PBXBuildFile; fileRef = {framework_ref_id} "
+            f"/* ConcordCore.framework */; }};\n"
+        )
+        text = insert_before_section(text, "PBXBuildFile", block)
+        text = insert_into_list(
+            text, RUNNER_FRAMEWORKS,
+            f"\t\t\t\t{RUNNER_FRAMEWORK_LINK} /* ConcordCore.framework in Frameworks */,\n",
+        )
+        added += 1
+    # 2. FRAMEWORK_SEARCH_PATHS on the 3 Runner configs (alphabetical spot,
+    #    right before HEADER_SEARCH_PATHS; falls back to the top of
+    #    buildSettings when a config has no HEADER_SEARCH_PATHS yet).
+    list_match = re.search(
+        re.escape(RUNNER_CONFIG_LIST)
+        + r" /\* Build configuration list for PBXNativeTarget \"Runner\" \*/ = \{\n"
+        r"\t\t\tisa = XCConfigurationList;\n"
+        r"\t\t\tbuildConfigurations = \(\n((?:.*?\n)*?)\t\t\t\);",
+        text,
+    )
+    assert list_match, "Runner config list not found"
+    runner_cfg_ids = ID_RE.findall(list_match.group(1))
+    assert len(runner_cfg_ids) == 3, f"expected 3 Runner configs, got {runner_cfg_ids}"
+    fsp = (
+        "\t\t\t\tFRAMEWORK_SEARCH_PATHS = (\n"
+        "\t\t\t\t\t\"$(inherited)\",\n"
+        "\t\t\t\t\t\"$(SRCROOT)/build/Frameworks\",\n"
+        "\t\t\t\t);\n"
+    )
+    for cfg_id in runner_cfg_ids:
+        cstart, cend = object_span(text, cfg_id)
+        cspan = text[cstart:cend]
+        if "FRAMEWORK_SEARCH_PATHS" in cspan:
+            continue
+        anchor = re.search(r"(?m)^\t\t\t\tHEADER_SEARCH_PATHS = \(\n", cspan)
+        if anchor:
+            ins = cstart + anchor.start()
+        else:
+            bs = re.search(r"(?m)^\t\t\tbuildSettings = \{\n", cspan)
+            assert bs, f"buildSettings not found in Runner config {cfg_id}"
+            ins = cstart + bs.end()
+        text = text[:ins] + fsp + text[ins:]
+    return text, added
+
+
 def main() -> int:
     text = PBXPROJ.read_text()
     for rel in REQUIRED:
         assert (IOS_DIR / rel).is_file(), f"missing file on disk: ios/{rel}"
     if re.search(r"/\* PacketTunnel \*/ = \{\n\t\t\tisa = PBXNativeTarget;", text):
-        print("already patched: PacketTunnel target exists, nothing to do")
+        # PacketTunnel target exists: the full patch is already applied.
+        # Only the Runner framework-link follow-up (v0.1.4 link fix) may
+        # still be missing — apply it idempotently.
+        before = text
+        text, added = patch_runner_framework_link(
+            text, find_framework_ref(text))
+        if added:
+            validate_structure(text, before)
+            backup = PBXPROJ.with_suffix(".pbxproj.bak")
+            if not backup.exists():
+                backup.write_text(before)
+                print(f"backup written to {backup}")
+            PBXPROJ.write_text(text)
+            print(f"Runner framework link added ({added} new object); {PBXPROJ}")
+        else:
+            print("already patched: Runner already links ConcordCore.framework, nothing to do")
         return 0
 
     ids = IdGen(text)
@@ -475,8 +605,11 @@ def main() -> int:
     )
     # Runner configs: CODE_SIGN_ENTITLEMENTS, plus the FFI link settings
     # for the in-app Core (v0.1.4): the Runner links libconcord_ios_ffi.a
-    # (thin wrapper; the real symbols resolve from the ConcordCore.framework
-    # it already links+embeds) and finds ConcordFFI.h in ios/PacketTunnel.
+    # (thin wrapper) and finds ConcordFFI.h in ios/PacketTunnel. The real
+    # concord_* symbols resolve from ConcordCore.framework, which the
+    # Runner links via patch_runner_framework_link below (it only
+    # EMBEDDED the framework before, so the Runner link failed with
+    # undefined symbols — CI run 47031932043).
     # Inserted right after `buildSettings = {`, like the entitlements line;
     # Xcode re-sorts the keys on its next save.
     runner_ffi_settings = (
@@ -513,25 +646,29 @@ def main() -> int:
             + text[match.end(1):]
         )
 
+    # Runner framework link (v0.1.4 link fix): the Runner must link
+    # ConcordCore.framework itself — linking only the thin FFI wrapper
+    # leaves the concord_* symbols undefined (CI run 47031932043).
+    # The link build file uses the fixed id RUNNER_FRAMEWORK_LINK
+    # (...021), so the fresh path and the already-patched path produce
+    # the same file.
+    text, _runner_link_added = patch_runner_framework_link(
+        text, ref["framework"])
+
     # --- Validation ---
     before = PBXPROJ.read_text()
-    assert text.count("{") - before.count("{") == text.count("}") - before.count("}"), "brace imbalance in patch"
-    assert text.count("(") - before.count("(") == text.count(")") - before.count(")"), "paren imbalance in patch"
+    validate_structure(text, before)
     defined = re.findall(r"^\t\t([0-9A-F]{24}) ", text, re.MULTILINE)
-    assert len(defined) == len(set(defined)), "duplicate object IDs"
-    defined_set = set(defined)
-    missing = sorted(
-        {m for m in ID_RE.findall(text) if m not in defined_set}
-    )
-    assert not missing, f"referenced but undefined IDs: {missing}"
     new_count = len(defined) - len(
         re.findall(r"^\t\t([0-9A-F]{24}) ", before, re.MULTILINE)
     )
     # Two ids (pt_ssid, ssid) are generated but define no object since
     # SsidDirectController was deleted 2026-12-03; they keep the C0C0DE
     # numbering stable so a re-run reproduces this file byte-identically.
-    assert new_count == ids.n - 2, (
-        f"expected {ids.n - 2} new objects, got {new_count}"
+    # _runner_link_added is 1 on the fresh path (the Runner framework link
+    # build file uses the fixed id RUNNER_FRAMEWORK_LINK, not IdGen).
+    assert new_count == ids.n - 2 + _runner_link_added, (
+        f"expected {ids.n - 2 + _runner_link_added} new objects, got {new_count}"
     )
 
     backup = PBXPROJ.with_suffix(".pbxproj.bak")

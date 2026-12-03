@@ -24,6 +24,7 @@
 		C0C0DE000000000000000013 /* ConcordCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0C0DE00000000000000000B; };
 		C0C0DE000000000000000014 /* ConcordCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C0C0DE00000000000000000B; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		C0C0DE000000000000000015 /* PacketTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C0C0DE00000000000000000C; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C0C0DE000000000000000021 /* ConcordCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0C0DE00000000000000000B /* ConcordCore.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -105,6 +106,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				C0C0DE000000000000000021 /* ConcordCore.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -483,6 +485,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/Frameworks",
+				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/PacketTunnel",
@@ -678,6 +684,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/Frameworks",
+				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/PacketTunnel",
@@ -714,6 +724,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/Frameworks",
+				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/PacketTunnel",
