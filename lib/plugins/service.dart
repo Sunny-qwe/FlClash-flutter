@@ -140,6 +140,14 @@ class Service {
         '';
   }
 
+  Future<String> syncConfig(String configYaml) async {
+    return await methodChannel.invokeMethod<String>(
+          'syncConfig',
+          configYaml,
+        ) ??
+        '';
+  }
+
   Future<bool> shutdown() async {
     return await methodChannel.invokeMethod<bool>('shutdown') ?? true;
   }

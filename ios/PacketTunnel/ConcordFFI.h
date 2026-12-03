@@ -6,9 +6,10 @@
  * see patches/README.md). The PacketTunnel target links the
  * ConcordCore.framework and libconcord_ios_ffi.a (see project.pbxproj:
  * FRAMEWORK_SEARCH_PATHS / OTHER_LDFLAGS on the PacketTunnel target).
- * The app target does NOT link either library and never includes this
- * header — it talks to the extension via NEProviderManager /
- * sendProviderMessage, never to the core directly.
+ * Since v0.1.4 the app target links both as well and includes this header
+ * (Runner/Runner-Bridging-Header.h) for its in-app Core; while the tunnel
+ * is down Dart talks to that Core, and only once the tunnel is up does it
+ * talk to the extension via NEProviderManager / sendProviderMessage.
  *
  * Naming note: the wrappers are `concord_ios_packet_channel_open`,
  * `concord_ios_packet_write`, `concord_ios_packet_read` and

@@ -473,7 +473,20 @@ def main() -> int:
         text, PRODUCTS_GROUP,
         f"\t\t\t\t{ref['appex']} /* PacketTunnel.appex */,\n",
     )
-    # Runner configs: CODE_SIGN_ENTITLEMENTS.
+    # Runner configs: CODE_SIGN_ENTITLEMENTS, plus the FFI link settings
+    # for the in-app Core (v0.1.4): the Runner links libconcord_ios_ffi.a
+    # (thin wrapper; the real symbols resolve from the ConcordCore.framework
+    # it already links+embeds) and finds ConcordFFI.h in ios/PacketTunnel.
+    # Inserted right after `buildSettings = {`, like the entitlements line;
+    # Xcode re-sorts the keys on its next save.
+    runner_ffi_settings = (
+        "\\t\\t\\t\\tHEADER_SEARCH_PATHS = (\\\"$(inherited)\\\", "
+        "\\\"$(SRCROOT)/PacketTunnel\\\");\\n"
+        "\\t\\t\\t\\tLIBRARY_SEARCH_PATHS = (\\\"$(inherited)\\\", "
+        "\\\"$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release\\\");\\n"
+        "\\t\\t\\t\\tOTHER_LDFLAGS = (\\\"$(inherited)\\\", "
+        "\\\"-lconcord_ios_ffi\\\", \\\"-lc++\\\");\\n"
+    )
     list_match = re.search(
         re.escape(RUNNER_CONFIG_LIST)
         + r" /\* Build configuration list for PBXNativeTarget \"Runner\" \*/ = \{\n"
@@ -496,6 +509,7 @@ def main() -> int:
         text = (
             text[: match.end(1)]
             + "\t\t\t\tCODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;\n"
+            + runner_ffi_settings
             + text[match.end(1):]
         )
 

@@ -224,6 +224,26 @@ class SetupAction extends _$SetupAction {
   @protected
   Future<DateTime?> serviceStartTime() async => service?.getRunTime();
 
+  /// Writes the config the PacketTunnel extension boots from into the App
+  /// Group. Best-effort: a failure is logged, the in-app Core apply below
+  /// still runs, and the extension falls back to its minimal config.
+  Future<void> _syncExtensionConfig(String yamlString) async {
+    if (!system.isIOS) return;
+    String error = '';
+    try {
+      error =
+          await service?.syncConfig(extensionConfigYaml(yamlString)) ?? '';
+    } catch (e) {
+      error = e.toString();
+    }
+    if (error.isNotEmpty) {
+      commonPrint.log(
+        'sync extension config: $error',
+        logLevel: LogLevel.error,
+      );
+    }
+  }
+
   Future<void> initStatus() async {
     if (_initialRun == null) {
       await _restoreStatus();
@@ -980,6 +1000,9 @@ class SetupAction extends _$SetupAction {
     };
     final yamlString = realProfile?.yaml ?? '';
     final yamlMd5 = realProfile?.md5 ?? '';
+    // Before the apply (and its concurrent tunnel start): the extension
+    // boots from the shared file, so it must already hold this config.
+    await _syncExtensionConfig(yamlString);
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
       globalState.lastConfigCounts = realProfile.counts;

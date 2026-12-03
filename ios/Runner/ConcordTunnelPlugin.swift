@@ -7,19 +7,27 @@ import NetworkExtension
 ///
 /// Channels mirror Android's ServicePlugin:
 /// - `com.follow.clash/service`: init / session / shutdown / getRunTime /
-///   syncState / start / stop. `start`/`stop` drive NEVPNManager; the Core
-///   itself runs in the PacketTunnel extension.
-/// - `com.follow.clash/core`: `send` carries one JSON-RPC frame to the
-///   extension via `sendProviderMessage` and returns the reply bytes.
+///   syncState / syncConfig / start / stop. `start`/`stop` drive
+///   NEVPNManager; `syncConfig` writes the config the extension boots from.
+/// - `com.follow.clash/core`: `send` carries one JSON-RPC frame to the Core
+///   that owns the session right now — the in-app Core while the tunnel is
+///   down, the extension Core (via `sendProviderMessage`) once it is up.
 /// - `com.follow.clash/wifi_ssid`: `getSsid` reads the current Wi-Fi name
 ///   with NEHotspotNetwork; `checkPermission`/`requestPermission` answer
 ///   the location permission the SSID read needs.
+///
+/// The in-app Core (v0.1.4) is the same ConcordCore.framework the extension
+/// links, started at `init` in this process: with no tunnel running there
+/// would otherwise be no Core for Dart's handshake to reach. It never
+/// starts its engine (Dart sends no `engine.start`), so it binds no ports.
 ///
 /// Pushed Core frames travel the other way through an App Group queue:
 /// the extension appends server-pushed frames (JSON-RPC notifications only;
 /// request replies come back through `sendProviderMessage`) to
 /// `<group>/frames/<seq>.frame`, and this plugin polls the directory and
-/// forwards each file as an `event` call on the service channel.
+/// forwards each file as an `event` call on the service channel. Frames
+/// from the in-app Core take the same `event` path straight from its
+/// deliver callback, with no queue in between.
 public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private static let serviceChannelName = "com.follow.clash/service"
   private static let coreChannelName = "com.follow.clash/core"
@@ -36,6 +44,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var connectedAt: Date?
   private var frameTimer: DispatchSourceTimer?
   private var lastFrameSeq = -1
+  private var appCoreSession: UInt64 = 0
+  private var appCoreStarted = false
   private var locationManager: CLLocationManager?
   private var wifiPermissionResult: FlutterResult?
 
@@ -82,6 +92,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       }
     case "syncState":
       handleSyncState(call, result: result)
+    case "syncConfig":
+      handleSyncConfig(call, result: result)
     case "start":
       commandRevision = call.arguments as? Int ?? commandRevision + 1
       startRequested = true
@@ -122,6 +134,57 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     )
   }
 
+  /// The in-app Core delivers a frame on a Core thread; Dart reads it off
+  /// the same `event` stream the extension's replies arrive on.
+  private static let appCoreDeliver: @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafePointer<UInt8>?,
+    Int
+  ) -> Bool = { context, data, len in
+    guard let context, let data, len > 0 else { return false }
+    let plugin = Unmanaged<ConcordTunnelPlugin>.fromOpaque(context)
+      .takeUnretainedValue()
+    let bytes = Data(bytes: UnsafeRawPointer(data), count: len)
+    DispatchQueue.main.async {
+      plugin.serviceChannel.invokeMethod(
+        "event",
+        arguments: FlutterStandardTypedData(bytes: bytes)
+      )
+    }
+    return true
+  }
+
+  private static let appCoreRelease: @convention(c) (
+    UnsafeMutableRawPointer?
+  ) -> Void = { context in
+    guard let context else { return }
+    Unmanaged<ConcordTunnelPlugin>.fromOpaque(context).takeRetainedValue()
+  }
+
+  /// Starts the Concord Core in this process (once) and opens the session
+  /// Dart handshakes with while the tunnel is down. Best-effort: when it
+  /// fails the app keeps the old behaviour (the handshake times out) and
+  /// the failure is logged for diagnosis.
+  private func startAppCore() {
+    guard !appCoreStarted else { return }
+    appCoreStarted = true
+    guard concord_ios_start() == 0 else {
+      NSLog("[ConcordTunnelPlugin] in-app Core failed to start")
+      return
+    }
+    let context = Unmanaged.passRetained(self).toOpaque()
+    let session = concord_ios_open_session(
+      Self.appCoreDeliver, context, Self.appCoreRelease
+    )
+    guard session != 0 else {
+      // The Core calls the release callback right away when the open
+      // fails, so the retain above is already balanced; do not take it.
+      NSLog("[ConcordTunnelPlugin] in-app Core session failed to open")
+      return
+    }
+    appCoreSession = session
+  }
+
   private func handleInit(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
@@ -130,6 +193,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result("iOS supports method frames only")
       return
     }
+    startAppCore()
     withManager { managerResult in
       switch managerResult {
       case .success:
@@ -147,6 +211,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
 
   private func handleShutdown(result: @escaping FlutterResult) {
     stopFramePolling()
+    if appCoreSession != 0 {
+      concord_ios_close_session(appCoreSession)
+      appCoreSession = 0
+      appCoreStarted = false
+    }
     if let manager, manager.connection.status == .connected ||
       manager.connection.status == .connecting {
       manager.connection.stopVPNTunnel()
@@ -170,6 +239,33 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         atomically: true,
         encoding: .utf8
       )
+      result("")
+    } catch {
+      result(error.localizedDescription)
+    }
+  }
+
+  /// Writes the config the extension boots from into the App Group. An
+  /// empty YAML removes the shared file, so the extension falls back to
+  /// its minimal config when no profile remains.
+  private func handleSyncConfig(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard let container = appGroupContainer(),
+      let yaml = call.arguments as? String else {
+      result("App Group container unavailable")
+      return
+    }
+    let file = container.appendingPathComponent("config.yaml")
+    do {
+      if yaml.isEmpty {
+        if FileManager.default.fileExists(atPath: file.path) {
+          try FileManager.default.removeItem(at: file)
+        }
+      } else {
+        try yaml.write(to: file, atomically: true, encoding: .utf8)
+      }
       result("")
     } catch {
       result(error.localizedDescription)
@@ -226,7 +322,34 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     // the service channel when it arrives, and this call returns nil
     // at once. (Returning the reply as the method result would lose
     // it — Dart calls send as invokeMethod<void>.)
-    guard let session = manager?.connection as? NETunnelProviderSession else {
+    //
+    // Tunnel up: the extension Core answers. Otherwise the in-app Core
+    // answers; routing by status keeps every frame on a Core that is
+    // actually running, instead of dropping it into a tunnel that is down.
+    if manager?.connection.status == .connected,
+      let session = manager?.connection as? NETunnelProviderSession {
+      do {
+        try session.sendProviderMessage(data.data) { [weak self] reply in
+          guard let self, let reply else { return }
+          self.serviceChannel.invokeMethod(
+            "event",
+            arguments: FlutterStandardTypedData(bytes: reply)
+          )
+        }
+      } catch {
+        result(
+          FlutterError(
+            code: "send_failed",
+            message: error.localizedDescription,
+            details: nil
+          )
+        )
+        return
+      }
+      result(nil)
+      return
+    }
+    guard appCoreSession != 0 else {
       result(
         FlutterError(
           code: "not_connected",
@@ -236,19 +359,19 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       )
       return
     }
-    do {
-      try session.sendProviderMessage(data.data) { [weak self] reply in
-        guard let self, let reply else { return }
-        self.serviceChannel.invokeMethod(
-          "event",
-          arguments: FlutterStandardTypedData(bytes: reply)
-        )
-      }
-    } catch {
+    let sent = data.data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return Int32(0) }
+      return concord_ios_send(
+        appCoreSession,
+        base.assumingMemoryBound(to: UInt8.self),
+        data.data.count
+      )
+    }
+    guard sent != 0 else {
       result(
         FlutterError(
-          code: "send_failed",
-          message: error.localizedDescription,
+          code: "core_not_running",
+          message: "In-app Core session is closed",
           details: nil
         )
       )
