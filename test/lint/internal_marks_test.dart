@@ -59,6 +59,9 @@ String? _kind(String word) {
 
 bool _skipped(String path) =>
     path == _self ||
+    // Verbatim third-party module fixtures: real ad hostnames inside
+    // them trip the internal-mark patterns; not project code.
+    path.startsWith('test/fixtures/mitm_modules/') ||
     path.startsWith('core/patches/') ||
     path.contains('/vendor/') ||
     path.endsWith('.lock') ||
