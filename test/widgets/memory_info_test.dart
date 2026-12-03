@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -375,6 +376,73 @@ void main() {
     await tester.pump();
 
     verify(() => mocks.api.stats()).called(greaterThanOrEqualTo(1));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'the default reader treats a Core reporting the app RSS as in-process',
+    (tester) async {
+      // v0.1.6: on iOS the in-app Core shares the app process, so its
+      // `rss` is the same reading as the app's — it must not be added
+      // on top (the card showed 129.6 + 129.6 = 259.2 MB for a single
+      // 129.6 MB process).
+      final mocks = coreMocks();
+      final rss = ProcessInfo.currentRss;
+      when(
+        () => mocks.api.stats(),
+      ).thenAnswer((_) async => CoreStats(rss: rss));
+      final container = _containerWith(mocks.controller, CoreStatus.connected);
+      addTearDown(container.dispose);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TestApp(homeBuilder: _scaffoldBody, child: MemoryInfo()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // Only the classification is asserted here: the live RSS read
+      // inside the poll can drift a little from the captured `rss`,
+      // so the formatted figure is not pinned (the total arithmetic
+      // is covered by the resolve unit tests).
+      expect(find.text('App & shared'), findsOneWidget);
+      expect(find.text('Core'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('the default reader still adds a Core with a different RSS', (
+    tester,
+  ) async {
+    // The extension Core is a separate process: its RSS sits far from
+    // the app's, so it is still shown as its own segment on top.
+    final mocks = coreMocks();
+    when(
+      () => mocks.api.stats(),
+    ).thenAnswer((_) async => const CoreStats(rss: 4096));
+    final container = _containerWith(mocks.controller, CoreStatus.connected);
+    addTearDown(container.dispose);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(homeBuilder: _scaffoldBody, child: MemoryInfo()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('App'), findsOneWidget);
+    expect(find.text('Core'), findsOneWidget);
+    expect(find.text('App & shared'), findsNothing);
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

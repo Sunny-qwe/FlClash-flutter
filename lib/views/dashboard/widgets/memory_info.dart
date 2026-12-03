@@ -82,8 +82,29 @@ Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
   return MemorySnapshot.resolve(
     rss: rss,
     core: core,
-    coreInProcess: system.isAndroid,
+    // v0.1.6 (iOS): the Core that answers `core.stats` is whichever one
+    // the plugin routes to — the in-app Core while the tunnel is down,
+    // the extension Core once it is up. The in-app Core shares this
+    // process, so its `rss` is the same reading as the app's; adding it
+    // on top counted one process twice (the card showed 129.6 + 129.6 =
+    // 259.2 MB for a single 129.6 MB process). Upstream only marks
+    // Android as in-process, so on iOS detect it from the numbers
+    // instead: two separate processes essentially never report the
+    // same RSS, while the same process read twice in one tick agrees
+    // within a few MB (see _sharesProcess).
+    coreInProcess: system.isAndroid || _sharesProcess(rss, core),
   );
+}
+
+/// Whether [core]'s `rss` is a second reading of this process's RSS
+/// rather than a separate process's. Same-process readings taken
+/// milliseconds apart agree within a few MB; the extension Core's RSS
+/// sits tens of MB away from the app's, so a 5% / 8 MB band separates
+/// the two cases with room to spare.
+bool _sharesProcess(int rss, CoreMemoryStats? core) {
+  if (core == null) return false;
+  final tolerance = max(rss ~/ 20, 8 * 1024 * 1024);
+  return (rss - core.rss).abs() <= tolerance;
 }
 
 class MemoryInfo extends ConsumerStatefulWidget {
