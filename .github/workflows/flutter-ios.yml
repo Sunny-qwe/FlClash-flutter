@@ -152,7 +152,7 @@ jobs:
         # tools/add-packet-tunnel-target.py), so no extra xcodebuild
         # flags are needed here. --no-codesign leaves signing to the
         # ad-hoc step below.
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=APP_ENV=stable
 
       - name: Ad-hoc sign with entitlements (for re-signers like SideKite)
         run: bash tools/adhoc-sign.sh build/ios/iphoneos/Runner.app
@@ -182,6 +182,7 @@ jobs:
 
   signed-ipa:
     name: Build signed IPA
+    if: ${{ secrets.IOS_P12_BASE64 != '' && secrets.IOS_P12_PASSWORD != '' && secrets.IOS_MOBILEPROVISION_APP != '' && secrets.IOS_MOBILEPROVISION_TUNNEL != '' }}
     runs-on: macos-latest
     steps:
       - name: Check signing secrets
@@ -303,7 +304,7 @@ jobs:
         # UNVERIFIED: ExportOptions.plist is a template (see its header).
         # Fill in the real profile names before this job can succeed.
         if: steps.check.outputs.has_secrets == 'true'
-        run: flutter build ipa --release --export-options-plist=ExportOptions.plist
+        run: flutter build ipa --release --dart-define=APP_ENV=stable --export-options-plist=ExportOptions.plist
 
       - name: Upload signed IPA
         if: steps.check.outputs.has_secrets == 'true'
