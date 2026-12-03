@@ -51,7 +51,7 @@ jobs:
 
   unsigned-ipa:
     name: Build unsigned IPA
-    runs-on: macos-latest
+        runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -182,12 +182,13 @@ jobs:
 
   signed-ipa:
     name: Build signed IPA
-      runs-on: macos-latest
+        runs-on: macos-latest
     steps:
       - name: Check signing secrets
+      id: check
         run: |
           if [ -n "${{ secrets.IOS_P12_BASE64 }}" ] && [ -n "${{ secrets.IOS_P12_PASSWORD }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_APP }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_TUNNEL }}" ]; then
-              echo "has_secrets=true" >> "$GITHUB_OUTPUT"
+            echo "has_secrets=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_secrets=false" >> "$GITHUB_OUTPUT"
           fi
