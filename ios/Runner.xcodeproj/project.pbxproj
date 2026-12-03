@@ -158,8 +158,6 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
-				C0C0DE000000000000000001 /* ConcordTunnelPlugin.swift */,
-				C0C0DE000000000000000002 /* Runner.entitlements */,
 				C0C0DE00000000000000000C /* PacketTunnel.appex */,
 			);
 			name = Products;
@@ -177,6 +175,8 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				C0C0DE000000000000000001 /* ConcordTunnelPlugin.swift */,
+				C0C0DE000000000000000002 /* Runner.entitlements */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -231,7 +231,7 @@
 			buildRules = (
 			);
 			dependencies = (
-				C0C0DE00000000000000000D /* ConcordTunnelPlugin.swift in Sources */,
+				C0C0DE000000000000000020 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -251,7 +251,6 @@
 			buildRules = (
 			);
 			dependencies = (
-				C0C0DE000000000000000020 /* PBXTargetDependency */,
 			);
 			name = PacketTunnel;
 			productName = PacketTunnel;
@@ -375,6 +374,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				C0C0DE00000000000000000D /* ConcordTunnelPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

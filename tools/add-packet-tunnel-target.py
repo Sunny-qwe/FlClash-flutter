@@ -26,6 +26,19 @@ Adds, modelled on the SwiftUI project's pbxproj (ConcordiOS.xcodeproj):
 Only structural validation runs here (brace/paren balance, every referenced
 ID defined exactly once, all referenced files exist on disk). The real proof
 is xcodebuild on macOS CI.
+
+2026-12-03 fix: insert_into_list used to match the anchor id anywhere in
+the file (re.search, no ^ anchor), so for ids that are also *referenced*
+inside the Runner target's buildPhases (e.g. the Sources phase id) it
+matched the reference line and inserted into the Runner target's
+`dependencies` list instead of the phase's `files` list. That put a
+PBXBuildFile in a target's dependencies, which makes Xcode crash with
+-[PBXBuildFile setOwner:]: unrecognized selector (CI run 46933787976),
+and the dep then landed in the PacketTunnel target (self-dependency).
+insert_into_list is now anchored to the object DEFINITION line (^ + id +
+" = {") and bounded to that object's span, and the Runner buildPhases /
+dependencies surgeries use insert_into_named_list, which appends to a
+named list whether or not it is empty.
 """
 import re
 import sys
@@ -88,21 +101,53 @@ def insert_before_section(text: str, section: str, block: str) -> str:
     return text.replace(marker, block + marker, 1)
 
 
-def insert_into_list(text: str, anchor_id: str, new_line: str) -> str:
-    """Append new_line to the `files`/`children`/`targets` list of the object
-    with anchor_id. The list is the first `= (\n ... \n\t\t);` after the id."""
-    pattern = re.compile(
-        r"(\t\t" + re.escape(anchor_id) + r"[^\n]*\n(?:.*?\n)*?\t\t\t"
-        r"(?:files|children|targets|dependencies|buildConfigurations) = \(\n)"
-        r"((?:.*?\n)*?)(\t\t\t\);)",
-        re.MULTILINE,
-    )
-    match = pattern.search(text)
-    assert match, f"list not found for {anchor_id}"
-    body = match.group(2)
+def object_span(text: str, anchor_id: str) -> tuple[int, int]:
+    """Char offsets [start, end) of the object DEFINITION for anchor_id.
+
+    Matches only the definition line (2 tabs + id + " = {"), never a bare
+    reference to the id inside another object (those sit at 3-4 tabs, or
+    after a key name). The comment after the id is optional: the project
+    root group has none ("97C... = {").
+    """
+    m = re.search(
+        r"(?m)^\t\t" + re.escape(anchor_id) + r"[^\n]*? = \{\n", text)
+    assert m, f"object definition not found for {anchor_id}"
+    close = re.search(r"(?m)^\t\t\};", text[m.end():])
+    assert close, f"object close not found for {anchor_id}"
+    return m.start(), m.end() + close.end()
+
+
+def _insert_before_list_close(text: str, anchor_id: str, key_pat: str,
+                              new_line: str) -> str:
+    start, end = object_span(text, anchor_id)
+    span = text[start:end]
+    m = re.search(r"(?m)^\t\t\t" + key_pat + r" = \(\n", span)
+    assert m, f"list {key_pat!r} not found in object {anchor_id}"
+    close = re.search(r"(?m)^\t\t\t\);", span[m.end():])
+    assert close, f"list close not found in object {anchor_id}"
+    body = span[m.end():m.end() + close.start()]
     if new_line.strip() in body:
         return text
-    return text[: match.end(2)] + new_line + text[match.end(2):]
+    ins = start + m.end() + close.start()
+    return text[:ins] + new_line + text[ins:]
+
+
+def insert_into_list(text: str, anchor_id: str, new_line: str) -> str:
+    """Append new_line to the first list (files/children/targets/
+    dependencies/buildConfigurations) of the object DEFINITION for
+    anchor_id. Definition-anchored and object-bounded: a reference to the
+    id elsewhere in the file cannot hijack the insertion."""
+    return _insert_before_list_close(
+        text, anchor_id,
+        r"(?:files|children|targets|dependencies|buildConfigurations)",
+        new_line)
+
+
+def insert_into_named_list(text: str, anchor_id: str, key: str,
+                           new_line: str) -> str:
+    """Append new_line to the named list `key` of the object DEFINITION for
+    anchor_id. The list need not be empty."""
+    return _insert_before_list_close(text, anchor_id, re.escape(key), new_line)
 
 
 def main() -> int:
@@ -365,34 +410,13 @@ def main() -> int:
         f"\t\t\t\t{bf['framework_embed']} /* ConcordCore.framework in Embed Frameworks */,\n",
     )
     # Runner target: add "Embed App Extensions" phase + dependency.
-    pattern = re.compile(
-        r"(\t\t" + RUNNER_TARGET + r" /\* Runner \*/ = \{\n"
-        r"\t\t\tisa = PBXNativeTarget;\n"
-        r"\t\t\tbuildConfigurationList = [^\n]+\n"
-        r"\t\t\tbuildPhases = \(\n)"
-        r"((?:.*?\n)*?)(\t\t\t\);)",
-        re.MULTILINE,
+    text = insert_into_named_list(
+        text, RUNNER_TARGET, "buildPhases",
+        f"\t\t\t\t{pt_embed_appext} /* Embed App Extensions */,\n",
     )
-    match = pattern.search(text)
-    assert match, "Runner target buildPhases not found"
-    phases = match.group(2)
-    assert "Embed App Extensions" not in phases
-    text = (
-        text[: match.end(2)]
-        + f"\t\t\t\t{pt_embed_appext} /* Embed App Extensions */,\n"
-        + text[match.end(2):]
-    )
-    pattern = re.compile(
-        r"(\t\t" + RUNNER_TARGET + r" /\* Runner \*/ = \{\n(?:.*?\n)*?"
-        r"\t\t\tdependencies = \(\n)(\t\t\t\);)",
-        re.MULTILINE,
-    )
-    match = pattern.search(text)
-    assert match, "Runner target dependencies not found"
-    text = (
-        text[: match.end(1)]
-        + f"\t\t\t\t{pt_dep} /* PBXTargetDependency */,\n"
-        + text[match.end(1):]
+    text = insert_into_named_list(
+        text, RUNNER_TARGET, "dependencies",
+        f"\t\t\t\t{pt_dep} /* PBXTargetDependency */,\n",
     )
     # Project: add PacketTunnel to targets, and its TargetAttributes.
     text = insert_into_list(
