@@ -190,6 +190,11 @@ abstract interface class CoreApi {
 
   Future<void> stopEngine();
 
+  /// Drops the applied config, the DNS cache and the engine's other runtime
+  /// state, freeing the in-app Core's memory. The engine comes back through
+  /// a restart (session reopen + init + re-apply profile).
+  Future<void> shutdownEngine();
+
   /// A null [profilePath] applies the config.yaml already in the home directory.
   /// A null [host] keeps the host settings in force; [hostSettingsOf] makes one.
   Future<List<WarningInfo>> applyConfig({

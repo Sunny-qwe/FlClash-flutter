@@ -345,7 +345,7 @@ _Dns _$DnsFromJson(Map<String, dynamic> json) => _Dns(
         json['cache-algorithm'],
       ) ??
       DnsCacheAlgorithm.lru,
-  cacheMaxSize: (json['cache-max-size'] as num?)?.toInt() ?? 4096,
+  cacheMaxSize: (json['cache-max-size'] as num?)?.toInt() ?? 1024,
   defaultNameserver:
       (json['default-nameserver'] as List<dynamic>?)
           ?.map((e) => e as String)

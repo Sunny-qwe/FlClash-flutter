@@ -7,8 +7,107 @@ class CoreAction extends _$CoreAction {
   int _requestedRestartRevision = 0;
   Future<bool>? _restartOperation;
 
+  /// Idle in-app Core shutdown (v0.1.7, iOS memory): while the VPN is off
+  /// the in-app Core sits in the app process holding its applied config, DNS
+  /// cache and runtime state. After the app has been in the background for
+  /// the grace period, shut the engine down and close the session to free
+  /// that memory; restart transparently when the app foregrounds.
+  /// Never fires while the tunnel is up or traffic is flowing.
+  static const _idleShutdownGrace = Duration(minutes: 5);
+
+  Timer? _idleShutdownTimer;
+  bool _idleShutdown = false;
+
+  /// Overridden in tests: the idle shutdown only runs on iOS, where the
+  /// Core lives in the app process. Defaults to the real platform check.
+  @visibleForTesting
+  bool idleShutdownEnabled = system.isIOS;
+
+  /// Overridden in tests to shorten the wait: the production grace is 5 min.
+  @visibleForTesting
+  Duration idleShutdownGrace = _idleShutdownGrace;
+
   @override
-  void build() {}
+  void build() {
+    ref.listen(appVisibleProvider, (_, _) => _updateIdleShutdown());
+    ref.listen(isStartProvider, (_, _) => _updateIdleShutdown());
+    ref.listen(coreStatusProvider, (_, _) => _updateIdleShutdown());
+  }
+
+  void _updateIdleShutdown() {
+    // Only the in-app Core (iOS) is idle-shut-down: the desktop Core lives
+    // in its own process and the extension Core is owned by the tunnel.
+    if (!idleShutdownEnabled) return;
+    final visible = ref.read(appVisibleProvider);
+    final vpnOn = ref.read(isStartProvider);
+    final connected = ref.read(coreStatusProvider) == CoreStatus.connected;
+    if (!visible && !vpnOn && connected) {
+      // Backgrounded, VPN off, Core up: start (or keep) the grace timer.
+      _idleShutdownTimer ??= Timer(
+        idleShutdownGrace,
+        () => unawaited(_onIdleShutdownTimer()),
+      );
+      return;
+    }
+    // Foreground / VPN on / Core down: cancel the timer.
+    _idleShutdownTimer?.cancel();
+    _idleShutdownTimer = null;
+    if (visible && _idleShutdown) {
+      // Foreground after an idle shutdown: bring the Core back.
+      _idleShutdown = false;
+      unawaited(_restartAfterIdleShutdown());
+    }
+  }
+
+  Future<void> _onIdleShutdownTimer() async {
+    _idleShutdownTimer = null;
+    if (ref.read(appVisibleProvider) ||
+        ref.read(isStartProvider) ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return; // Conditions changed while the timer was pending.
+    }
+    final rssBefore = ProcessInfo.currentRss;
+    try {
+      // Best-effort: the session close below still frees the session even
+      // if the engine RPC is rejected on this Core pin.
+      await _core.api.shutdownEngine();
+    } catch (error) {
+      commonPrint.log(
+        'idle core shutdown: engine.shutdown failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
+    try {
+      await _core.stop();
+    } catch (error) {
+      commonPrint.log(
+        'idle core shutdown: stop failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+      return;
+    }
+    _idleShutdown = true;
+    ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+    final rssAfter = ProcessInfo.currentRss;
+    // Mirrors the Swift app's idle-shutdown record: the exported diagnostics
+    // carry the before/after so the user can compare on their device.
+    commonPrint.log(
+      'idle core shutdown: RSS ${(rssBefore / 1048576).toStringAsFixed(1)} MB'
+      ' -> ${(rssAfter / 1048576).toStringAsFixed(1)} MB',
+    );
+  }
+
+  Future<void> _restartAfterIdleShutdown() async {
+    try {
+      await restartCore();
+    } catch (error) {
+      // restartCore already marks the Core stopped and shows a banner.
+      commonPrint.log(
+        'idle core restart failed: ${compactError(error)}',
+        logLevel: coreFailureLogLevel(error),
+      );
+    }
+  }
 
   Future<void> initCore() async {
     final isInit =

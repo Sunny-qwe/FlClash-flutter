@@ -262,4 +262,30 @@ void main() {
       isNotEmpty,
     );
   });
+
+  // engine.shutdown is a control call the Core accepts (the Swift app sends
+  // it on the same pin) but the Core's published api.json does not list, so
+  // it cannot go through the schema contract above. Test it directly: the
+  // call sends the method name and completes on an empty result, exactly
+  // like engine.stop.
+  test('engine.shutdown is sent outside the schema contract', () async {
+    final channel = FakeFrameChannel();
+    final client = CoreClient(channel, debug: true);
+    final api = RpcCoreApi(client);
+    channel.connect();
+    addTearDown(() async {
+      await client.close();
+      await channel.close();
+    });
+    channel.sentListener = (message) {
+      switch (message['method']) {
+        case 'core.hello':
+          channel.answerHello();
+        case 'engine.shutdown':
+          channel.answer(message['id'], <String, Object?>{});
+      }
+    };
+    await api.shutdownEngine().timeout(const Duration(seconds: 5));
+    expect(channel.calls('engine.shutdown'), hasLength(1));
+  });
 }

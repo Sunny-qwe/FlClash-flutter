@@ -158,7 +158,7 @@ dns:
   respect-rules: true
   prefer-h3: true
   cache-algorithm: "lru"
-  cache-max-size: 4096
+  cache-max-size: 1024
   fake-ip-range: "198.18.0.1/16"
   fake-ip-range6: ""
   fake-ip-filter:

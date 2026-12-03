@@ -1235,7 +1235,7 @@ abstract class Dns with _$Dns {
     @Default(DnsCacheAlgorithm.lru)
     @JsonKey(name: 'cache-algorithm')
     DnsCacheAlgorithm cacheAlgorithm,
-    @Default(4096) @JsonKey(name: 'cache-max-size') int cacheMaxSize,
+    @Default(1024) @JsonKey(name: 'cache-max-size') int cacheMaxSize,
     @Default(['114.114.114.114', '223.5.5.5', '8.8.8.8', '1.0.0.1'])
     @JsonKey(name: 'default-nameserver')
     List<String> defaultNameserver,
@@ -2257,22 +2257,45 @@ const _androidMitmLimits = {
   'capture-bytes': 16 << 20,
 };
 
+/// iOS uses the desktop limits except for capture: the in-app Core shares
+/// the app process, so captured HTTP bodies count against the app's memory.
+/// v0.1.7: 2000 -> 128, matching the Swift app.
+const _iosMitmLimits = {
+  'max-body-size': 4 << 20,
+  'body-buffer': 32 << 20,
+  'certificate-cache': 1024,
+  'script-concurrency': 4,
+  'script-memory': 256 << 20,
+  'capture-entries': 128,
+  'capture-bytes': 64 << 20,
+};
+
 /// Past the top option the byte limit drops records before the count does.
 const _desktopMitmCaptureOptions = [500, 1000, 2000, 5000, 10000, 20000];
 const _androidMitmCaptureOptions = [200, 500, 1000, 2000, 5000];
+const _iosMitmCaptureOptions = [128, 500, 1000, 2000, 5000, 10000, 20000];
 
-List<int> mitmCaptureOptions({required bool isAndroid}) =>
-    isAndroid ? _androidMitmCaptureOptions : _desktopMitmCaptureOptions;
+List<int> mitmCaptureOptions({required bool isAndroid, bool? isIOS}) {
+  if (isAndroid) return _androidMitmCaptureOptions;
+  if (isIOS ?? system.isIOS) return _iosMitmCaptureOptions;
+  return _desktopMitmCaptureOptions;
+}
 
-Map<String, Object> _mitmLimits({required bool isAndroid}) =>
-    isAndroid ? _androidMitmLimits : _desktopMitmLimits;
+Map<String, Object> _mitmLimits({required bool isAndroid, bool? isIOS}) {
+  if (isAndroid) return _androidMitmLimits;
+  if (isIOS ?? system.isIOS) return _iosMitmLimits;
+  return _desktopMitmLimits;
+}
 
 extension MitmExt on Mitm {
   bool get capturesHttp => enable && capture;
 
-  int captureLimit({required bool isAndroid}) =>
+  int captureLimit({required bool isAndroid, bool? isIOS}) =>
       captureEntries ??
-      _mitmLimits(isAndroid: isAndroid)['capture-entries']! as int;
+      _mitmLimits(
+        isAndroid: isAndroid,
+        isIOS: isIOS,
+      )['capture-entries']! as int;
 
   /// Ahead of the list, since the first match decides.
   Mitm decryptingHost(String host) => copyWith(
@@ -2293,7 +2316,11 @@ extension MitmExt on Mitm {
   );
 
   /// The hostnames come from [rules] alone, which the user's own lead.
-  Map<String, Object?> coreJson(MitmRules rules, {bool? isAndroid}) {
+  Map<String, Object?> coreJson(
+    MitmRules rules, {
+    bool? isAndroid,
+    bool? isIOS,
+  }) {
     final json = toJson()
       ..remove('hostname')
       ..remove('decrypt-untrusted')
@@ -2307,7 +2334,10 @@ extension MitmExt on Mitm {
       'decrypt-tls': decryptUntrusted || trustedFingerprint != null,
       'ca-fingerprint': decryptUntrusted ? '' : trustedFingerprint ?? '',
       'limits': {
-        ..._mitmLimits(isAndroid: isAndroid ?? system.isAndroid),
+        ..._mitmLimits(
+          isAndroid: isAndroid ?? system.isAndroid,
+          isIOS: isIOS,
+        ),
         'capture-entries': ?captureEntries,
       },
     };

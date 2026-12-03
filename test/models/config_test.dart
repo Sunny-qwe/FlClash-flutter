@@ -569,6 +569,30 @@ void main() {
         );
       });
 
+      test('iOS uses the smaller capture limit (v0.1.7)', () {
+        // The in-app Core shares the app process, so captured HTTP bodies
+        // count against the app's memory: 2000 -> 128, matching Swift.
+        final json = defaultMitm.coreJson(const MitmRules(), isIOS: true);
+
+        expect((json['limits'] as Map)['capture-entries'], 128);
+        expect(
+          mitmCaptureOptions(isAndroid: false, isIOS: true).first,
+          128,
+        );
+        expect(
+          const Mitm().captureLimit(isAndroid: false, isIOS: true),
+          128,
+        );
+        // An explicit user value still wins over the iOS default.
+        expect(
+          (const Mitm(captureEntries: 5000).coreJson(
+            const MitmRules(),
+            isIOS: true,
+          )['limits'] as Map)['capture-entries'],
+          5000,
+        );
+      });
+
       test('decrypts with any CA for the LAN', () {
         final json = const Mitm(
           decryptUntrusted: true,
@@ -620,6 +644,19 @@ void main() {
         mitm.copyWith(capture: false),
       );
       expect(mitm.coreJson(const MitmRules()), isNot(contains('capture')));
+    });
+  });
+
+  group('Dns defaults', () {
+    test('cache-max-size defaults to 1024 (v0.1.7)', () {
+      // Was 4096; the smaller cache matches the Swift app and trims the
+      // in-app Core's DNS cache. An explicit value still wins.
+      expect(const Dns().cacheMaxSize, 1024);
+      expect(Dns.fromJson(const {}).cacheMaxSize, 1024);
+      expect(
+        const Dns(cacheMaxSize: 4096).toJson()['cache-max-size'],
+        4096,
+      );
     });
   });
 
