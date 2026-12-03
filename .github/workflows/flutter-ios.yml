@@ -182,11 +182,9 @@ jobs:
 
   signed-ipa:
     name: Build signed IPA
-    if: ${{ secrets.IOS_P12_BASE64 != '' && secrets.IOS_P12_PASSWORD != '' && secrets.IOS_MOBILEPROVISION_APP != '' && secrets.IOS_MOBILEPROVISION_TUNNEL != '' }}
-    runs-on: macos-latest
+      runs-on: macos-latest
     steps:
       - name: Check signing secrets
-        id: check
         run: |
           if [ -n "${{ secrets.IOS_P12_BASE64 }}" ] && [ -n "${{ secrets.IOS_P12_PASSWORD }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_APP }}" ] && [ -n "${{ secrets.IOS_MOBILEPROVISION_TUNNEL }}" ]; then
             echo "has_secrets=true" >> "$GITHUB_OUTPUT"
