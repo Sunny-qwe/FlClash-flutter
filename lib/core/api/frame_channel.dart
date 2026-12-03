@@ -37,4 +37,9 @@ abstract interface class SessionFrameChannel implements FrameChannel {
   void connect();
 
   void disconnect([Object? error]);
+
+  /// A frame that arrived from the Core over the platform channel.
+  /// Method-channel frames arrive on the service channel; FFI frames arrive
+  /// on a port instead, so its [receive] only feeds the stream.
+  void receive(Uint8List frame);
 }

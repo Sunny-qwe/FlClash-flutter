@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/core/api/channels/method_channel_channel.dart';
 import 'package:fl_clash/core/api/errors.dart';
 import 'package:fl_clash/core/api/frame_channel.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/ios/ios_backend.dart';
+import 'package:fl_clash/core/ios/ios_frames.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -289,6 +291,56 @@ void main() {
               ),
         ),
       );
+    });
+  });
+
+  group('service event dispatch', () {
+    late Service service;
+    late StreamSubscription<Uint8List> subscription;
+    final received = <Uint8List>[];
+    late SessionFrameChannel Function(
+      MethodChannel coreChannel, {
+      void Function(int session)? onSession,
+    })
+    previousFactory;
+
+    setUp(() {
+      previousFactory = Service.framesFactory;
+      Service.resetInstance();
+      Service.framesFactory = (core, {onSession}) => IosFrameChannel(core);
+      service = Service();
+      subscription = service.frames.frames.listen(received.add);
+    });
+
+    tearDown(() async {
+      await subscription.cancel();
+      await service.frames.close();
+      Service.resetInstance();
+      Service.framesFactory = previousFactory;
+    });
+
+    test('an event call reaches the iOS frame channel', () async {
+      const codec = StandardMethodCodec();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        '$packageName/service',
+        codec.encodeMethodCall(
+          MethodCall('event', Uint8List.fromList([1, 2, 3])),
+        ),
+        (_) {},
+      );
+      await messenger.handlePlatformMessage(
+        '$packageName/service',
+        codec.encodeMethodCall(MethodCall('event', Uint8List.fromList([4]))),
+        (_) {},
+      );
+      await pumpEventQueue();
+
+      expect(received, [
+        [1, 2, 3],
+        [4],
+      ]);
     });
   });
 

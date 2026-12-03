@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
+import 'dart:io' show File, FileSystemException;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -219,6 +221,18 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
           : openEditorFile(
               await appPath.getProfilePath(widget.profile.id.toString()),
             ),
+      loadText: () async {
+        if (editedData != null) {
+          return utf8.decode(editedData);
+        }
+        try {
+          return await File(
+            await appPath.getProfilePath(widget.profile.id.toString()),
+          ).readAsString();
+        } on FileSystemException {
+          return '';
+        }
+      },
       onSave: (context, _, content) async {
         final data = await content.readBytes();
         if (context.mounted) {

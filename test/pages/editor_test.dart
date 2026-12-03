@@ -17,7 +17,7 @@ final _viewSizeOverride = viewSizeProvider.overrideWithBuild(
 void main() {
   setUpAll(initEditorNative);
 
-  testWidgets('shows the unavailable state without the native editor library', (
+  testWidgets('shows the plain-text fallback without the native editor library', (
     tester,
   ) async {
     final ready = editorNativeReady;
@@ -33,17 +33,37 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('Editor unavailable'), findsOneWidget);
+    expect(find.text('Editor unavailable'), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('plainTextEditor')))
+          .controller
+          ?.text,
+      'mixed-port: 7890',
+    );
     for (final glyph in [AppGlyphs.search, AppGlyphs.check]) {
       expect(
         tester
             .widget<IconButton>(find.widgetWithGlyph(IconButton, glyph))
             .onPressed,
         isNull,
+        reason: 'search is unsupported and nothing is dirty yet',
       );
     }
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plainTextEditor')),
+      'mixed-port: 7891',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<IconButton>(find.widgetWithGlyph(IconButton, AppGlyphs.check))
+          .onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets('Ctrl+S saves a changed document off Apple platforms', (

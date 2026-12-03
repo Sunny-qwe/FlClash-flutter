@@ -95,6 +95,11 @@ class EditorPage extends ConsumerStatefulWidget {
   final String title;
   final String? content;
   final Future<CodeForgeDocument> Function()? load;
+
+  /// Plain-text twin of [load] for when the native editor is unavailable
+  /// (iOS): [load] builds a native document and cannot run without RustLib.
+  /// [content] wins over [loadText]; with neither, the fallback opens empty.
+  final Future<String> Function()? loadText;
   final Language language;
   final bool titleEditable;
 
@@ -125,6 +130,7 @@ class EditorPage extends ConsumerStatefulWidget {
     required this.title,
     this.content,
     this.load,
+    this.loadText,
     this.titleEditable = false,
     this.edit,
     this.onSave,
@@ -143,7 +149,12 @@ class _EditorPageState extends ConsumerState<EditorPage>
   final _editorKey = GlobalKey<EditorViewState>();
   late UndoRedoController _undoController;
   late TextEditingController _titleController;
+  TextEditingController? _plainController;
+  String? _plainOriginal;
   late bool readOnly = false;
+
+  /// True when the native editor is unavailable and the page edits plain text.
+  bool get _plainTextMode => !editorNativeReady();
   CodeForgeDocument? _document;
   CodeForgeDocument? _heldDocument;
   var _openGeneration = 0;
@@ -173,6 +184,12 @@ class _EditorPageState extends ConsumerState<EditorPage>
   };
 
   bool get _isDirty {
+    if (_plainTextMode) {
+      final controller = _plainController;
+      return controller != null &&
+          (controller.text != _plainOriginal ||
+              _titleController.text != widget.title);
+    }
     final controller = _editor?.controller;
     return controller != null &&
         (controller.isModified || _titleController.text != widget.title);
@@ -187,7 +204,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
       ..addListener(_syncBarState);
     final load = widget.load;
     final content = widget.content;
-    if (!editorNativeReady()) {
+    if (_plainTextMode) {
+      unawaited(_loadPlainText());
       return;
     }
     if (load != null) {
@@ -203,18 +221,22 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final content = widget.content;
     if (widget.load == null &&
         content != null &&
-        content != oldWidget.content &&
-        editorNativeReady()) {
-      unawaited(_open(() => CodeForgeDocument.fromText(content)));
+        content != oldWidget.content) {
+      if (_plainTextMode) {
+        unawaited(_loadPlainText());
+      } else {
+        unawaited(_open(() => CodeForgeDocument.fromText(content)));
+      }
     }
   }
 
   ({bool isDirty, bool canUndo, bool canRedo}) get _currentBarState => (
     isDirty: _isDirty,
     canUndo:
-        _undoController.canUndo ||
-        (_editor?.controller?.isComposingActive ?? false),
-    canRedo: _undoController.canRedo,
+        !_plainTextMode &&
+        (_undoController.canUndo ||
+            (_editor?.controller?.isComposingActive ?? false)),
+    canRedo: !_plainTextMode && _undoController.canRedo,
   );
 
   void _syncBarState() {
@@ -284,6 +306,49 @@ class _EditorPageState extends ConsumerState<EditorPage>
     _show(document);
   }
 
+  /// Loads the text for the plain-text fallback, mirroring [_open]: a load
+  /// failure shows the error dialog and leaves the page instead of editing
+  /// an empty document over the file.
+  Future<void> _loadPlainText() async {
+    final text = await globalState.safeRun(() async {
+      try {
+        final content = widget.content;
+        if (content != null) {
+          return content;
+        }
+        final loadText = widget.loadText;
+        if (loadText != null) {
+          return await loadText();
+        }
+        return '';
+      } catch (_) {
+        if (!mounted) return null;
+        rethrow;
+      }
+    }, silence: false);
+    if (!mounted) {
+      return;
+    }
+    if (text == null) {
+      // The error dialog is on top, so pop() would close it instead.
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        Navigator.of(context).removeRoute(route);
+      }
+      return;
+    }
+    final edit = widget.edit;
+    final loaded = edit == null ? text : edit(text);
+    final previous = _plainController;
+    setState(() {
+      _plainOriginal = loaded;
+      _plainController =
+          TextEditingController(text: loaded)..addListener(_syncBarState);
+      _barState = _currentBarState;
+    });
+    previous?.dispose();
+  }
+
   void _show(CodeForgeDocument document) {
     final previous = _document;
     setState(() {
@@ -295,6 +360,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
 
   @override
   void dispose() {
+    _plainController?.dispose();
     _undoController.dispose();
     _titleController.dispose();
     _document?.dispose();
@@ -323,11 +389,13 @@ class _EditorPageState extends ConsumerState<EditorPage>
     if (route != null && !route.isCurrent) {
       Navigator.of(context).popUntil((above) => above == route);
     }
-    final saved = onSave(
-      context,
-      _titleController.text,
-      _EditedContent(_editor!.controller!),
-    );
+    final EditorContent content;
+    if (_plainTextMode) {
+      content = EditorContent.text(_plainController!.text);
+    } else {
+      content = _EditedContent(_editor!.controller!);
+    }
+    final saved = onSave(context, _titleController.text, content);
     if (saved is! Future<void>) {
       return;
     }
@@ -345,11 +413,13 @@ class _EditorPageState extends ConsumerState<EditorPage>
     if (onPop == null || !_isDirty) {
       return true;
     }
-    final res = await onPop(
-      context,
-      _titleController.text,
-      _EditedContent(_editor!.controller!),
-    );
+    final EditorContent content;
+    if (_plainTextMode) {
+      content = EditorContent.text(_plainController!.text);
+    } else {
+      content = _EditedContent(_editor!.controller!);
+    }
+    final res = await onPop(context, _titleController.text, content);
     return res && context.mounted;
   }
 
@@ -439,15 +509,21 @@ class _EditorPageState extends ConsumerState<EditorPage>
             ],
             body: AbsorbPointer(
               absorbing: _saving,
-              child: EditorView(
-                key: _editorKey,
-                document: _document,
-                language: widget.language,
-                schema: widget.schema,
-                readOnly: readOnly,
-                undoController: _undoController,
-                onReady: _handleReady,
-              ),
+              child: _plainTextMode
+                  ? _PlainTextEditor(
+                      controller: _plainController,
+                      readOnly: readOnly,
+                      fontSize: fontSize,
+                    )
+                  : EditorView(
+                      key: _editorKey,
+                      document: _document,
+                      language: widget.language,
+                      schema: widget.schema,
+                      readOnly: readOnly,
+                      undoController: _undoController,
+                      onReady: _handleReady,
+                    ),
             ),
           ),
         ),
@@ -569,6 +645,54 @@ class EditorViewState extends ConsumerState<EditorView> {
       schema: widget.schema,
       error: _initError,
       isLoading: _initError == null && controller == null,
+    );
+  }
+}
+
+/// Plain-text editor for when the native editor is unavailable (iOS):
+/// no syntax highlighting or completion, but the text can be read and saved.
+class _PlainTextEditor extends StatelessWidget {
+  const _PlainTextEditor({
+    required this.controller,
+    required this.readOnly,
+    required this.fontSize,
+  });
+
+  final TextEditingController? controller;
+  final bool readOnly;
+  final EditorFontSize fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = this.controller;
+    if (controller == null) {
+      return const NullStatusSwitcher(
+        isLoading: true,
+        child: SizedBox.shrink(),
+      );
+    }
+    final appFont = AppTextStyle.footnote.of(context);
+    return TextField(
+      key: const ValueKey('plainTextEditor'),
+      controller: controller,
+      readOnly: readOnly,
+      maxLines: null,
+      expands: true,
+      textAlignVertical: TextAlignVertical.top,
+      keyboardType: TextInputType.multiline,
+      style: TextStyle(
+        fontSize: fontSize.value,
+        fontFamily: FontFamily.jetBrainsMono.value,
+        fontFamilyFallback: [
+          FontFamily.twEmoji.value,
+          ?appFont.fontFamily,
+          ...?appFont.fontFamilyFallback,
+        ],
+      ),
+      decoration: const InputDecoration(
+        border: InputBorder.none,
+        contentPadding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+      ),
     );
   }
 }

@@ -27,6 +27,7 @@ final class IosFrameChannel implements SessionFrameChannel {
   @override
   int? get generation => _connected ? _generation : null;
 
+  @override
   void receive(Uint8List frame) => _frames.add(frame);
 
   @override

@@ -18,6 +18,9 @@ class PreviewProfileView extends ConsumerWidget {
             .read(setupActionProvider.notifier)
             .getProfileWithId(profile.id),
       ),
+      loadText: () => ref
+          .read(setupActionProvider.notifier)
+          .getProfileWithId(profile.id),
     );
   }
 }

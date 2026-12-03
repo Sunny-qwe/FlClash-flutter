@@ -274,6 +274,16 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           load: () async => script == null
               ? CodeForgeDocument.fromText(scriptTemplate)
               : openEditorFile(await script.path, ifMissing: scriptTemplate),
+          loadText: () async {
+            if (script == null) {
+              return scriptTemplate;
+            }
+            try {
+              return await File(await script.path).readAsString();
+            } on FileSystemException {
+              return scriptTemplate;
+            }
+          },
         ),
       ),
     );

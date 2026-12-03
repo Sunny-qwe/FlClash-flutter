@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/api/channels/android_frames.dart';
 import 'package:fl_clash/core/api/channels/ffi_channel.dart';
-import 'package:fl_clash/core/api/channels/method_channel_channel.dart';
 import 'package:fl_clash/core/api/frame_channel.dart';
 import 'package:fl_clash/core/ios/ios_frames.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -62,10 +61,7 @@ class Service {
     methodChannel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'event':
-          final channel = frames;
-          if (channel is MethodChannelFrameChannel) {
-            channel.receive(call.arguments as Uint8List);
-          }
+          frames.receive(call.arguments as Uint8List);
           break;
         case 'stopped':
           final report = call.arguments as Map<Object?, Object?>;

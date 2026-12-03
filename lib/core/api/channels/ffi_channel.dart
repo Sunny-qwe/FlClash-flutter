@@ -135,6 +135,9 @@ final class FfiFrameChannel implements SessionFrameChannel {
   }
 
   @override
+  void receive(Uint8List frame) => _frames.add(frame);
+
+  @override
   void disconnect([Object? error]) {
     final session = _session;
     if (session == 0) {

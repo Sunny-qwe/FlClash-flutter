@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File, FileSystemException;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mitm_network.dart';
@@ -189,6 +190,16 @@ Future<void> openMitmModuleEditor(
               _moduleTemplate(appLocalizations.mitmModule),
             )
           : openEditorFile(path),
+      loadText: () async {
+        if (path == null) {
+          return _moduleTemplate(appLocalizations.mitmModule);
+        }
+        try {
+          return await File(path).readAsString();
+        } on FileSystemException {
+          return '';
+        }
+      },
       edit: edit,
       onSave: (context, _, content) => save(context, content),
       onPop: (context, _, content) async {
