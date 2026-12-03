@@ -1,7 +1,7 @@
-From 2ca4f7105eea3272821f80f71b8e8bbc04e34ea2 Mon Sep 17 00:00:00 2001
+From 967ea119ad2947ae87fe656149b0f7e1c17dc2ee Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:15 +0000
-Subject: [PATCH] ios: add packet channel device (TunSource::Channel)
+Date: Thu, 3 Dec 2026 02:11:26 +0000
+Subject: [PATCH] 02 packet channel
 
 ---
  crates/api/Cargo.toml           |   1 +
@@ -9,16 +9,16 @@ Subject: [PATCH] ios: add packet channel device (TunSource::Channel)
  crates/api/src/control.rs       |   8 ++
  crates/api/src/control/tun.rs   |  29 +++++
  crates/api/src/lib.rs           |   2 +
- crates/engine/src/engine/tun.rs |  37 ++++++-
+ crates/engine/src/engine/tun.rs |  34 +++++-
  crates/ffi/src/abi.rs           |  56 ++++++++++
  crates/ffi/src/hub.rs           |  30 +++++
  crates/ffi/src/lib.rs           |   4 +-
  crates/proto/src/types/live.rs  |  12 +-
  crates/tun/src/channel.rs       | 187 ++++++++++++++++++++++++++++++++
  crates/tun/src/lib.rs           |   2 +
- crates/tun/src/runner.rs        |  67 +++++++++---
+ crates/tun/src/runner.rs        |  30 +++++
  schema/api.json                 |  21 +++-
- 14 files changed, 506 insertions(+), 18 deletions(-)
+ 14 files changed, 479 insertions(+), 5 deletions(-)
  create mode 100644 crates/api/src/channels.rs
  create mode 100644 crates/tun/src/channel.rs
 
@@ -209,19 +209,20 @@ index 5b41ec57..69f4e786 100644
  pub use concord_engine::{ControllerCors, RuleView};
  pub use control::{Control, ControlOptions, ControllerSettings, Reload, valid_status_ranges};
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index f9f31cd1..f05dd2a3 100644
+index 8ac55ba8..c370580f 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
-@@ -4,7 +4,7 @@ use std::sync::Arc;
- use std::sync::atomic::Ordering;
+@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
  
  use concord_common::sync::lock;
--use concord_tun::{DeviceSource, TunRunner};
-+use concord_tun::{ChannelDevice, DeviceSource, TunRunner};
+ use concord_tun::{
+-    Congestion, DeviceSource, Finished, SelfExclusion, StartError, Starting, TunOptions, TunRunner,
++    ChannelDevice, Congestion, DeviceSource, Finished, SelfExclusion, StartError, Starting,
++    TunOptions, TunRunner,
+ };
  
  use super::Engine;
- use crate::apply::Applied;
-@@ -105,6 +105,41 @@ impl Engine {
+@@ -149,6 +150,37 @@ impl Engine {
          Ok(())
      }
  
@@ -235,34 +236,30 @@ index f9f31cd1..f05dd2a3 100644
 +        tun: InheritedTun,
 +    ) -> Result<(), TunStartError> {
 +        self.shared.sockets.protect_held().await;
++        let state = self.state.lock().await;
 +        {
 +            let mut slot = self.tun.lock().await;
-+            self.close_tun(&mut slot).await;
++            if !self.vacate_tun(&mut slot).await {
++                return Err(TunStartError::Unavailable(
++                    "the core is shutting down".into(),
++                ));
++            }
 +            let (options, congestion) = vpn_options(&tun)?;
-+            let runner = start_runner(
-+                &self.shared.tunnel,
-+                &self.shared.sockets,
-+                &options,
-+                DeviceSource::Channel(device),
-+                congestion,
-+                None,
-+                self.shared.proxy_tasks.tasks(),
-+            )
-+            .await?;
-+            *slot = Some(runner);
++            let starting = self.begin_tun(&options, DeviceSource::Channel(device), congestion, None);
++            slot.admit(starting).await?;
 +        }
 +        if self.running.load(Ordering::SeqCst) {
 +            self.reset_resolver_connections();
 +            self.route.reset(self.is_running());
 +        } else {
-+            self.start_listeners().await;
++            self.start_listeners_under(&state).await;
 +        }
 +        Ok(())
 +    }
 +
      pub async fn stop_vpn_tun(&self) {
-         {
-             let mut slot = self.tun.lock().await;
+         let _state = self.state.lock().await;
+         self.tun.lock().await.close().await;
 diff --git a/crates/ffi/src/abi.rs b/crates/ffi/src/abi.rs
 index bfd42143..2f862b40 100644
 --- a/crates/ffi/src/abi.rs
@@ -607,7 +604,7 @@ index 00000000..838b396a
 +    }
 +}
 diff --git a/crates/tun/src/lib.rs b/crates/tun/src/lib.rs
-index 84efeaf5..57949caf 100644
+index bdfc0df4..317fdcf3 100644
 --- a/crates/tun/src/lib.rs
 +++ b/crates/tun/src/lib.rs
 @@ -1,5 +1,6 @@
@@ -626,18 +623,18 @@ index 84efeaf5..57949caf 100644
  pub use dns::{DnsHijack, DnsMatcher, DnsRuleError};
  pub use options::{IdRange, Prefix, TunOptions};
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index ccd02934..1809e222 100644
+index 24236082..7651b6b1 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
-@@ -7,6 +7,7 @@ use concord_common::Tasks;
+@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
  use tokio::task::JoinHandle;
  use tokio_util::sync::CancellationToken;
  
 +use crate::channel::ChannelDevice;
- use crate::device::{Device, TunDevice};
+ use crate::device::{Device, Keeper, TunDevice};
  use crate::dns::{DnsHijack, DnsMatcher};
  use crate::options::TunOptions;
-@@ -46,6 +47,11 @@ pub enum DeviceSource {
+@@ -49,6 +50,11 @@ pub enum DeviceSource {
      /// The descriptor of an Android `VpnService` interface.
      #[cfg(unix)]
      Adopt(std::os::fd::OwnedFd),
@@ -649,83 +646,51 @@ index ccd02934..1809e222 100644
  }
  
  pub struct TunDeps {
-@@ -157,21 +163,40 @@ impl TunRunner {
-         deps: TunDeps,
-     ) -> Result<Self, StartError> {
-         let dns = dns_config(options, &deps)?;
--        let device = match source {
--            DeviceSource::Create => create_device(options).await,
-+        match source {
-+            DeviceSource::Create => {
-+                let device = create_device(options).await.map_err(device_error)?;
-+                let iface = iface_of(&device);
-+                Self::start_with_device(options, device, iface, deps, dns).await
-+            }
-             #[cfg(unix)]
--            DeviceSource::Adopt(fd) => TunDevice::adopt(fd),
-+            DeviceSource::Adopt(fd) => {
-+                let device = TunDevice::adopt(fd).map_err(device_error)?;
-+                let iface = iface_of(&device);
-+                Self::start_with_device(options, device, iface, deps, dns).await
-+            }
-+            DeviceSource::Channel(device) => {
-+                // No interface backs a channel: the name stays empty and the
-+                // index 0, as on the Android adopt path; routes are a no-op
-+                // wherever no backend claims the platform (iOS: NullBackend).
-+                let iface = IfaceInfo {
-+                    name: String::new(),
-+                    index: 0,
-+                };
-+                Self::start_with_device(options, device, iface, deps, dns).await
-+            }
-         }
--        .map_err(|err| StartError {
--            step: StartStep::Device,
--            kind: err.kind(),
--            detail: err.to_string(),
--            undo_failures: 0,
--        })?;
--        let iface = IfaceInfo {
--            name: device.name().to_owned(),
--            index: device.index().unwrap_or(0),
--        };
-+    }
-+
-+    /// The shared tail of `start` once the device exists: backend, platform,
-+    /// then the generic `start_with`.
-+    async fn start_with_device<D: Device>(
-+        options: &TunOptions,
-+        device: D,
-+        iface: IfaceInfo,
-+        deps: TunDeps,
-+        dns: Option<Arc<DnsConfig>>,
-+    ) -> Result<Self, StartError> {
-         let backend = platform_backend(&deps.tasks).map_err(|err| StartError {
-             step: StartStep::Routes,
-             kind: err.kind(),
-@@ -338,6 +363,22 @@ impl Drop for TunRunner {
+@@ -195,6 +201,7 @@ fn routes_on(source: &DeviceSource) -> Os {
+         DeviceSource::Create => Os::current(),
+         #[cfg(unix)]
+         DeviceSource::Adopt(_) => Os::Other,
++        DeviceSource::Channel(_) => Os::Other,
      }
  }
  
-+fn device_error(err: io::Error) -> StartError {
-+    StartError {
-+        step: StartStep::Device,
-+        kind: err.kind(),
-+        detail: err.to_string(),
-+        undo_failures: 0,
+@@ -208,6 +215,9 @@ async fn open(
+         DeviceSource::Create => create_device(options).await,
+         #[cfg(unix)]
+         DeviceSource::Adopt(fd) => TunDevice::adopt(fd),
++        // Channels bypass `open()` in `begin()`; a channel has no OS device
++        // to open, so reaching here would mean `begin()` stopped intercepting.
++        DeviceSource::Channel(_) => unreachable!("channel devices start through bring_up, not open()"),
+     }
+     .map_err(|err| failed(StartStep::Device, &err, 0))?;
+     let keeper = device
+@@ -433,6 +443,26 @@ async fn begin(
+     deps: TunDeps,
+ ) -> Result<Live, StartError> {
+     let dns = dns_config(&options, &deps)?;
++    if let DeviceSource::Channel(device) = source {
++        // No interface backs a channel: the name stays empty and the index 0,
++        // as on the Android adopt path; routes are a no-op wherever no backend
++        // claims the platform (iOS: NullBackend). The channel's rings are
++        // Arc-held by both ends, so there is nothing for a keeper to hold.
++        let iface = IfaceInfo {
++            name: String::new(),
++            index: 0,
++        };
++        let plan = route::plan(Os::Other, &options, &iface)
++            .map_err(|err| failed(StartStep::Routes, &err, 0))?;
++        let backend = platform_backend(&deps.tasks)
++            .map_err(|err| failed(StartStep::Routes, &err, 0))?;
++        let platform = Platform {
++            device_name: iface.name,
++            backend,
++            plan,
++        };
++        return bring_up(options, device, Keeper::default(), platform, deps, dns).await;
 +    }
-+}
-+
-+fn iface_of(device: &TunDevice) -> IfaceInfo {
-+    IfaceInfo {
-+        name: device.name().to_owned(),
-+        index: device.index().unwrap_or(0),
-+    }
-+}
-+
- fn dns_config(options: &TunOptions, deps: &TunDeps) -> Result<Option<Arc<DnsConfig>>, StartError> {
-     let Some(handler) = deps.dns.clone() else {
-         return Ok(None);
+     let (device, keeper, platform) = open(&options, source, &deps.tasks).await?;
+     bring_up(options, device, keeper, platform, deps, dns).await
+ }
 diff --git a/schema/api.json b/schema/api.json
 index ce71b79b..24c89680 100644
 --- a/schema/api.json
@@ -760,6 +725,3 @@ index ce71b79b..24c89680 100644
      },
      "RouteCheckParams": {
        "type": "object",
--- 
-2.43.0
-

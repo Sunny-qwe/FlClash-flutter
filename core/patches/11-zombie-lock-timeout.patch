@@ -1,7 +1,7 @@
-From 6f4022145589c9b56be1b118cc5e328ee5251141 Mon Sep 17 00:00:00 2001
+From bddc79b06260f0627d1d2712195d5abd232d580e Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:10:01 +0000
-Subject: [PATCH] ios: bound engine.state/intent lock waits (zombie fix)
+Date: Thu, 3 Dec 2026 02:12:03 +0000
+Subject: [PATCH] 11 zombie lock timeout
 
 ---
  crates/api/src/control/config.rs      |  1 +
@@ -60,7 +60,7 @@ index f7cb11da..5c330bdd 100644
      rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
      rig.apply().await.unwrap();
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 45c9cb76..4bb51786 100644
+index 86d2cbef..1b0e0124 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
 @@ -2,7 +2,7 @@ use std::collections::BTreeMap;
@@ -72,7 +72,7 @@ index 45c9cb76..4bb51786 100644
  
  use arc_swap::{ArcSwap, ArcSwapOption};
  use concord_common::mesh::MeshClaims;
-@@ -415,6 +415,10 @@ impl Engine {
+@@ -422,6 +422,10 @@ impl Engine {
              return Err(Failure::core(NOT_INITIALIZED));
          }
          let state = self.state.clone().lock_owned().await;
@@ -83,7 +83,7 @@ index 45c9cb76..4bb51786 100644
          let (home, mitm_term) = self.snapshot_setup_target()?;
          let loaded = apply::load_profile_checked(&self.shared, &home, request.base, |section| {
              self.mitm.resolve_limits(section)
-@@ -518,6 +522,12 @@ impl Engine {
+@@ -526,6 +530,12 @@ impl Engine {
          done_rx
              .await
              .map_err(|_| Failure::core("config apply commit task aborted"))??;
@@ -96,7 +96,7 @@ index 45c9cb76..4bb51786 100644
          match rejected {
              Some(err) => Err(Failure::config_rejected(err)),
              None => Ok(()),
-@@ -689,6 +699,7 @@ impl Engine {
+@@ -697,6 +707,7 @@ impl Engine {
          };
          self.watchdog.seal_discard();
          let mut state = self.state.lock().await;
@@ -104,7 +104,7 @@ index 45c9cb76..4bb51786 100644
          self.shared.mesh.halt();
          self.set_running(false);
          self.pressure.wait_drained().await;
-@@ -708,6 +719,12 @@ impl Engine {
+@@ -716,6 +727,12 @@ impl Engine {
          self.shared.mesh.drained().await;
          self.shared.geo.close();
          self.shared.rule_providers.store(None);
@@ -118,7 +118,7 @@ index 45c9cb76..4bb51786 100644
              applied.stop.cancel();
          }
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index b4b362d4..f99d431e 100644
+index 467475a9..ca4f0ca4 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
 @@ -1,6 +1,6 @@
@@ -127,9 +127,9 @@ index b4b362d4..f99d431e 100644
 -use std::time::Duration;
 +use std::time::{Duration, Instant};
  
+ use concord_common::BoxStream;
  use concord_common::sync::lock;
- use concord_group::Outbounds;
-@@ -109,6 +109,10 @@ impl Engine {
+@@ -138,7 +138,17 @@ impl Engine {
  
      pub async fn start_listeners(&self) {
          let state = self.state.lock().await;
@@ -137,10 +137,17 @@ index b4b362d4..f99d431e 100644
 +        // and DNS reconciles, so a reconcile that never returns would
 +        // hold `state` forever and starve every `config.*` read.
 +        let state_held_since = Instant::now();
-         self.set_running(true);
-         if let Some(applied) = state.as_ref() {
-             if applied.mesh.is_some() {
-@@ -122,16 +126,37 @@ impl Engine {
+         self.start_listeners_under(&state).await;
++        let held = state_held_since.elapsed();
++        if held > Duration::from_secs(5) {
++            tracing::warn!(
++                "start_listeners held engine.state for {held:?}; a slow listener/TUN reconcile can starve config.general"
++            );
++        }
+     }
+ 
+     pub(super) async fn start_listeners_under(&self, state: &Option<Applied>) {
+@@ -155,8 +165,22 @@ impl Engine {
                      .mesh
                      .reconcile(concord_mesh::ReconcileGoal::Clear);
              }
@@ -164,37 +171,24 @@ index b4b362d4..f99d431e 100644
 +            }
              self.sync_watchdog(applied);
          }
-+        let held = state_held_since.elapsed();
-+        if held > Duration::from_secs(5) {
-+            tracing::warn!(
-+                "start_listeners held engine.state for {held:?}; a slow listener/TUN reconcile can starve config.general"
-+            );
-+        }
          self.reset_resolver_connections();
-         self.route.reset(self.is_running());
-     }
+@@ -165,7 +189,14 @@ impl Engine {
  
      pub async fn stop_listeners(&self) {
          let _state = self.state.lock().await;
 +        let state_held_since = Instant::now();
-         self.watchdog.stop_for_listeners();
-         self.shared.mesh.halt();
-         self.set_running(false);
-@@ -146,6 +171,12 @@ impl Engine {
-             self.close_tun(&mut slot).await;
-             self.faults.set_tun(None);
-         }
+         self.stop_listeners_under().await;
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
 +                "stop_listeners held engine.state for {held:?}; a slow listener/TUN stop can starve config.general"
 +            );
 +        }
-         self.reset_resolver_connections();
-         self.route.reset(self.is_running());
-         self.shared.mesh.drained().await;
+     }
+ 
+     /// The caller holds `state`.
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
-index 5e01cfd3..35982235 100644
+index e5f9a701..01e2b141 100644
 --- a/crates/engine/src/engine/update.rs
 +++ b/crates/engine/src/engine/update.rs
 @@ -1,6 +1,7 @@
@@ -205,7 +199,7 @@ index 5e01cfd3..35982235 100644
  
  use concord_common::sync::lock;
  use concord_common::{
-@@ -280,6 +281,13 @@ impl Engine {
+@@ -281,6 +282,13 @@ impl Engine {
      /// Returns the change it made, or the last change when it made none.
      pub async fn update_as(&self, origin: Origin, request: UpdateRequest) -> Result<u64, Failure> {
          let mut state = self.state.lock().await;
@@ -219,7 +213,7 @@ index 5e01cfd3..35982235 100644
          let Some(applied) = state.as_mut() else {
              return Err(Failure::core("config is not applied"));
          };
-@@ -354,7 +362,14 @@ impl Engine {
+@@ -355,7 +363,14 @@ impl Engine {
              self.apply_options(options);
          }
          self.sync_watchdog(applied);
@@ -235,7 +229,7 @@ index 5e01cfd3..35982235 100644
          let general = &mut applied.general;
          let mut urls = (**self.shared.geo.urls.load()).clone();
          for (kind, link) in request.geox_url {
-@@ -384,6 +399,12 @@ impl Engine {
+@@ -385,6 +400,12 @@ impl Engine {
              self.route.moved();
          }
          let change = before.change_to(&Settled::of(applied, &self.shared.geo.urls.load()));
@@ -478,6 +472,3 @@ index 24c89680..69ac886c 100644
        ]
      },
      "Capabilities": {
--- 
-2.43.0
-

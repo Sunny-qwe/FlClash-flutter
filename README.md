@@ -26,7 +26,7 @@ Do not present this as a working app.
 | `lib/core/core.dart`, `lib/core/controller.dart` | Patched: export + select `coreIos` on iOS |
 | `ios/Runner/` | Flutter app target + `ConcordTunnelPlugin.swift` (method channels `com.follow.clash/service` and `com.follow.clash/core` → NEVPNManager + `sendProviderMessage`) |
 | `ios/PacketTunnel/` | Vendored SwiftUI tunnel provider (5 Swift files + `ConcordFFI.h`), wired by `tools/add-packet-tunnel-target.py` |
-| `core/` | The shared Rust core: `UPSTREAM_REF` (742e309e), 13 patches, build + packaging tools |
+| `core/` | The shared Rust core: `UPSTREAM_REF` (a9eba349), 13 patches, build + packaging tools |
 | `rust/concord-ios-ffi/` | Thin Rust wrapper exposing the 9 `concord_ios_*` symbols |
 | `concord/assets/` | CA bundle (`ca-certificates.crt`, fetched by `tools/fetch-ca-bundle.sh`) |
 | `plugins/` | Upstream Flutter plugins (`rust_api` native build **disabled** on iOS — see `VENDORED.md`) |

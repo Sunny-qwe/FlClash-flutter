@@ -11,7 +11,7 @@ path-adaptation edits noted below.
 ## What is here
 
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
-  `742e309e4e3a2ad92cd75324485b74a4eeddd0d2` (concord-net/concord).
+  `a9eba3497e226b1daf37c206e68f53678e5ed7c0` (concord-net/concord).
   CI checks the checkout's HEAD against this file before applying patches.
 - `patches/` — 13 patches, applied in order (`01`–`13`), byte-identical to
   concord-ios `patches/` (see `patches/README.md` for what each does):
