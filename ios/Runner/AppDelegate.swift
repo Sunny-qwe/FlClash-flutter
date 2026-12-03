@@ -12,8 +12,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    ConcordTunnelPlugin.register(
-      with: engineBridge.pluginRegistry.registrar(forPlugin: "ConcordTunnelPlugin")
-    )
+    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ConcordTunnelPlugin") else { return }
+    ConcordTunnelPlugin.register(with: registrar)
   }
 }
