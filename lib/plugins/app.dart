@@ -25,6 +25,8 @@ const _downloadPollInterval = Duration(milliseconds: 500);
 bool packageInstallFailed(int status) =>
     status != _packageInstallSucceeded && status != _packageInstallAborted;
 
+const _appChannelName = '$packageName/app';
+
 class App extends AppIconSource {
   static App? _instance;
   late MethodChannel methodChannel;
@@ -39,7 +41,7 @@ class App extends AppIconSource {
   Stream<NetworkState> get networkChanges => _networkChanges.stream;
 
   App._internal() {
-    methodChannel = const MethodChannel('$packageName/app');
+    methodChannel = const MethodChannel(_appChannelName);
     methodChannel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'exit':
@@ -305,6 +307,53 @@ List<Package> _parsePackages(String raw) {
 List<String> _parsePackageNames(String raw) {
   final decoded = json.decode(raw) as List<dynamic>;
   return [for (final item in decoded) item.toString()];
+}
+
+/// Opens the system certificate settings. On Android this goes through the
+/// App plugin; on iOS the Runner answers the same `com.follow.clash/app`
+/// channel (see ConcordTunnelPlugin) by opening the Settings app, because
+/// the App plugin is Android-only and `app` is null on iOS. False when the
+/// platform has no handler or the system refused the open.
+Future<bool?> openCertificateSettings({bool userCredentials = false}) async {
+  final plugin = app;
+  if (plugin != null) {
+    return plugin.openCertificateSettings(userCredentials: userCredentials);
+  }
+  if (!system.isIOS) {
+    return false;
+  }
+  try {
+    return await const MethodChannel(_appChannelName).invokeMethod<bool>(
+      'openCertificateSettings',
+      {'userCredentials': userCredentials},
+    );
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+}
+
+/// Asks the iOS Runner to evaluate [der] — a leaf the Core signed for
+/// mitm-check.flclash.invalid — against the system trust store with
+/// SecTrust, the same check the Swift app runs. True only when the CA is
+/// installed AND fully trusted. False when the Runner has no handler or
+/// the evaluation fails; never throws.
+Future<bool> verifyMitmLeafCertificate(List<int> der) async {
+  if (!system.isIOS) {
+    return false;
+  }
+  try {
+    return await const MethodChannel(_appChannelName).invokeMethod<bool>(
+      'verifyMitmLeaf',
+      {'der': Uint8List.fromList(der)},
+    ) ??
+        false;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
 }
 
 final app = system.isAndroid ? App() : null;

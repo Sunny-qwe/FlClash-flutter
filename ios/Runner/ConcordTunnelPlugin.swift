@@ -2,6 +2,7 @@ import Flutter
 import Foundation
 import CoreLocation
 import NetworkExtension
+import Security
 
 /// Bridges Dart's `Service` (lib/plugins/service.dart) to iOS.
 ///
@@ -15,6 +16,11 @@ import NetworkExtension
 /// - `com.follow.clash/wifi_ssid`: `getSsid` reads the current Wi-Fi name
 ///   with NEHotspotNetwork; `checkPermission`/`requestPermission` answer
 ///   the location permission the SSID read needs.
+/// - `com.follow.clash/app`: `openCertificateSettings` opens the Settings
+///   app (the Certificate Trust Settings page itself has no usable deep
+///   link); `verifyMitmLeaf` evaluates a Core-signed leaf against the
+///   system trust store with SecTrust, the same check the Swift app runs
+///   to tell whether the FlClash CA is installed and fully trusted.
 ///
 /// The in-app Core (v0.1.4) is the same ConcordCore.framework the extension
 /// links, started at `init` in this process: with no tunnel running there
@@ -32,6 +38,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private static let serviceChannelName = "com.follow.clash/service"
   private static let coreChannelName = "com.follow.clash/core"
   private static let wifiSsidChannelName = "com.follow.clash/wifi_ssid"
+  private static let appChannelName = "com.follow.clash/app"
+  private static let mitmCheckHost = "mitm-check.flclash.invalid"
   private static let appGroupID = "group.434fff4c253add77.1"
   private static let providerBundleID = "com.lumen.ios.PacketTunnel"
   private static let serverAddress = "Lumen"
@@ -66,10 +74,15 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       name: wifiSsidChannelName,
       binaryMessenger: registrar.messenger()
     )
+    let app = FlutterMethodChannel(
+      name: appChannelName,
+      binaryMessenger: registrar.messenger()
+    )
     let instance = ConcordTunnelPlugin(serviceChannel: service)
     registrar.addMethodCallDelegate(instance, channel: service)
     registrar.addMethodCallDelegate(instance, channel: core)
     registrar.addMethodCallDelegate(instance, channel: wifiSsid)
+    registrar.addMethodCallDelegate(instance, channel: app)
   }
 
   public func handle(
@@ -123,9 +136,64 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result(wifiPermissionCode())
     case "requestPermission":
       handleRequestWifiPermission(result: result)
+    case "openCertificateSettings":
+      handleOpenCertificateSettings(result: result)
+    case "verifyMitmLeaf":
+      handleVerifyMitmLeaf(call, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Opens the Settings app. iOS has no public deep link to the
+  /// Certificate Trust Settings page (the App-Prefs scheme is not usable
+  /// from third-party apps), so this opens the app's own Settings page and
+  /// the in-app guidance spells out the rest: General → About →
+  /// Certificate Trust Settings. `userCredentials` (remove flow) has no
+  /// distinct destination on iOS.
+  private func handleOpenCertificateSettings(result: @escaping FlutterResult) {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else {
+      result(false)
+      return
+    }
+    UIApplication.shared.open(url, options: [:]) { opened in
+      result(opened)
+    }
+  }
+
+  /// Evaluates a leaf the Core signed for mitm-check.flclash.invalid
+  /// against the system trust store with SecTrust — the same check the
+  /// Swift app's MitmCertificateView runs. True only when the CA is
+  /// installed AND fully trusted. The evaluation runs off the main thread;
+  /// the result returns on it. Malformed input answers false, never an
+  /// error.
+  private func handleVerifyMitmLeaf(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard let args = call.arguments as? [String: Any],
+          let data = (args["der"] as? FlutterStandardTypedData)?.data
+    else {
+      result(false)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let trusted = Self.verifyMitmLeaf(data)
+      DispatchQueue.main.async { result(trusted) }
+    }
+  }
+
+  private static func verifyMitmLeaf(_ der: Data) -> Bool {
+    guard let certificate = SecCertificateCreateWithData(nil, der as CFData)
+    else { return false }
+    let policy = SecPolicyCreateSSL(true, mitmCheckHost as CFString)
+    var trust: SecTrust?
+    guard SecTrustCreateWithCertificates(certificate, policy, &trust)
+            == errSecSuccess,
+          let trust
+    else { return false }
+    var error: CFError?
+    return SecTrustEvaluateWithError(trust, &error)
   }
 
   private func appGroupContainer() -> URL? {

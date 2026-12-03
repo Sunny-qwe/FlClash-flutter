@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mitm_trust.dart';
@@ -240,8 +242,82 @@ void main() {
   });
 
   group('iOS', () {
-    test('check cannot verify a CA installed in Settings', () async {
-      final check = await const IosMitmTrustStore().check(_ca, issueLeaf);
+    IosMitmTrustStore store({
+      Future<bool> Function(List<int> der)? verifyLeaf,
+      Future<bool> Function(List<int> der)? openProfile,
+      Future<Uri?> Function(String fileName, Uint8List bytes)? saveCertificate,
+    }) => IosMitmTrustStore(
+      verifyLeaf: verifyLeaf,
+      openProfile: openProfile,
+      saveCertificate: saveCertificate,
+    );
+
+    test('a leaf the Runner verifies means the CA is ready', () async {
+      final verified = <List<int>>[];
+      final check = await store(
+        verifyLeaf: (der) async {
+          verified.add(der);
+          return true;
+        },
+      ).check(_ca, () async => _pem);
+
+      expect(check.trust, MitmTrust.ready);
+      expect(verified.single, mitmCertificateDer(_ca));
+    });
+
+    test('a leaf the Runner rejects is not installed', () async {
+      final check = await store(
+        verifyLeaf: (_) async => false,
+      ).check(_ca, () async => _pem);
+
+      expect(check.trust, MitmTrust.notInstalled);
+    });
+
+    test('an unreadable leaf cannot verify', () async {
+      final check = await store(
+        verifyLeaf: (_) async => true,
+      ).check(_ca, issueLeaf);
+
+      expect(check.trust, MitmTrust.notInstalled);
+    });
+
+    test('install opens the profile', () async {
+      expect(
+        await store(openProfile: (_) async => true).install(_ca),
+        MitmInstallOutcome.profileOpened,
+      );
+    });
+
+    test('a refused profile falls back to saving the .crt', () async {
+      final saved = <(String, Uint8List)>[];
+      final outcome = await store(
+        openProfile: (_) async => false,
+        saveCertificate: (fileName, bytes) async {
+          saved.add((fileName, bytes));
+          return Uri.parse('file:///Files/$fileName');
+        },
+      ).install(_ca);
+
+      expect(outcome, MitmInstallOutcome.saved);
+      expect(saved.single.$1, mitmSavedFileName(_ca));
+      expect(utf8.decode(saved.single.$2), _pem);
+    });
+
+    test('a refused profile with no save target is only prompted', () async {
+      expect(
+        await store(
+          openProfile: (_) async => false,
+          saveCertificate: (_, _) async => null,
+        ).install(_ca),
+        MitmInstallOutcome.prompted,
+      );
+    });
+
+    test('the default store without a Runner answers not installed', () async {
+      // No method channel handler is registered in tests, and the host is
+      // not iOS, so the SecTrust check has nothing to answer it and stays
+      // safe.
+      final check = await const IosMitmTrustStore().check(_ca, () async => _pem);
 
       expect(check.trust, MitmTrust.notInstalled);
     });

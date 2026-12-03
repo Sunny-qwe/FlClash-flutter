@@ -3536,6 +3536,24 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String mitmIosTrustSteps(Object name) {
+    return '描述文件正在安装。完成后打开“设置 › 通用 › 关于本机 › 证书信任设置”，为“$name”打开完全信任，然后回到这里——FlClash 会自动重新检查。没有完全信任，MITM 无法解密 HTTPS，模块也不起作用。';
+  }
+
+  @override
+  String get mitmIosTrustTip =>
+      '证书未安装或未完全信任。请安装证书，并在“设置 › 通用 › 关于本机 › 证书信任设置”中打开完全信任，否则 MITM 无法解密 HTTPS。';
+
+  @override
+  String get mitmIosTrustPrompt =>
+      'HTTPS 解密需要先在系统设置中安装 FlClash CA 并打开完全信任。现在安装证书吗？会先打开描述文件，再到“设置 › 通用 › 关于本机 › 证书信任设置”打开完全信任。也可以先开启解密，稍后再安装。';
+
+  @override
+  String mitmIosCertificateSavedTip(Object fileName) {
+    return '已将 $fileName 保存到“文件”。打开它安装描述文件，然后在“设置 › 通用 › 关于本机 › 证书信任设置”中打开完全信任。';
+  }
+
+  @override
   String get openSettings => '打开设置';
 
   @override

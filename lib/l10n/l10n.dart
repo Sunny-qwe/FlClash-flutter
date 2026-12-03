@@ -6654,6 +6654,30 @@ abstract class AppLocalizations {
   /// **'Saved {fileName} to Downloads. Install it in Settings under Security › Encryption & credentials › Install a certificate › CA certificate.'**
   String mitmCertificateSavedTip(Object fileName);
 
+  /// No description provided for @mitmIosTrustSteps.
+  ///
+  /// In en, this message translates to:
+  /// **'The profile is installing. To finish, open Settings › General › About › Certificate Trust Settings and turn on full trust for “{name}”. Then come back here — FlClash re-checks automatically. Without full trust, MITM cannot decrypt HTTPS and modules do nothing.'**
+  String mitmIosTrustSteps(Object name);
+
+  /// No description provided for @mitmIosTrustTip.
+  ///
+  /// In en, this message translates to:
+  /// **'The certificate is not installed or not fully trusted. Install it and turn on full trust in Settings › General › About › Certificate Trust Settings, or MITM cannot decrypt HTTPS.'**
+  String get mitmIosTrustTip;
+
+  /// No description provided for @mitmIosTrustPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTPS decryption needs the FlClash CA installed and fully trusted in Settings. Install the certificate now? The profile opens first, then turn on full trust in Settings › General › About › Certificate Trust Settings. You can still enable decryption now and install later.'**
+  String get mitmIosTrustPrompt;
+
+  /// No description provided for @mitmIosCertificateSavedTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {fileName} to Files. Open it to install the profile, then turn on full trust in Settings › General › About › Certificate Trust Settings.'**
+  String mitmIosCertificateSavedTip(Object fileName);
+
   /// No description provided for @openSettings.
   ///
   /// In en, this message translates to:

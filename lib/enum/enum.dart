@@ -877,7 +877,7 @@ enum MitmList {
 
 enum MitmTrust { notGenerated, notInstalled, untrusted, ready }
 
-enum MitmInstallOutcome { installed, untilReboot, prompted, saved }
+enum MitmInstallOutcome { installed, untilReboot, prompted, saved, profileOpened }
 
 /// [userStore]: only the user can take it out, in Android's settings.
 /// [needsRoot]: Android's system store holds it and su was unavailable.

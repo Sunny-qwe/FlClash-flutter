@@ -3,10 +3,12 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/mitm_mobileconfig.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
@@ -86,13 +88,17 @@ MitmTrustStore? mitmTrustStoreForPlatform() {
   return null;
 }
 
-List<int> mitmCertificateDer(MitmCertificate ca) {
+/// PEM text to DER bytes: drop the armor lines and blank lines, then
+/// base64-decode the rest. Throws [FormatException] on unreadable input.
+List<int> derFromPem(String pem) {
   final body = const LineSplitter()
-      .convert(ca.pem)
+      .convert(pem)
       .where((line) => line.isNotEmpty && !line.startsWith('-----'))
       .join();
   return base64.decode(body.trim());
 }
+
+List<int> mitmCertificateDer(MitmCertificate ca) => derFromPem(ca.pem);
 
 String _hexOf(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join().toUpperCase();
@@ -728,28 +734,78 @@ class AndroidMitmTrustStore implements MitmTrustStore {
   }
 }
 
-/// iOS cannot install a CA into the system store, nor verify one
-/// programmatically: the user installs and trusts it in Settings themselves,
-/// the same as the Swift app. Install only saves the certificate file for
-/// that step, check always reports not installed, and remove leaves the
-/// certificate in the user store.
+/// iOS cannot install a CA into the system store by itself: the user
+/// installs the profile and flips the trust switch in Settings. Install
+/// hands iOS a .mobileconfig profile over a loopback server (opening the
+/// file URL directly fails silently in the sandbox, the same bug the Swift
+/// app hit in v0.2.40), falling back to saving the .crt for a manual
+/// install. Check DOES verify programmatically after all: the Runner
+/// evaluates a leaf the Core signs for mitm-check.flclash.invalid against
+/// the system trust store with SecTrust — the same check the Swift app
+/// runs — so `ready` means the CA is installed AND fully trusted, not
+/// merely that the user said so. What iOS does not allow is listing the
+/// store, so a failed check cannot tell "not installed" from "installed
+/// but not fully trusted". Remove leaves the certificate in the user store.
 class IosMitmTrustStore implements MitmTrustStore {
-  const IosMitmTrustStore();
+  const IosMitmTrustStore({
+    this.verifyLeaf,
+    this.openProfile,
+    this.saveCertificate,
+  });
+
+  /// Evaluates a leaf against the system trust store; null uses the
+  /// Runner's SecTrust check. Tests inject a fake.
+  final Future<bool> Function(List<int> der)? verifyLeaf;
+
+  /// Opens the .mobileconfig profile for install; null uses the loopback
+  /// server. Tests inject a fake.
+  final Future<bool> Function(List<int> der)? openProfile;
+
+  /// Saves the .crt file as a fallback; null uses picker.saveFile.
+  final Future<Uri?> Function(String fileName, Uint8List bytes)?
+  saveCertificate;
 
   @override
   Future<MitmTrustCheck> check(
     MitmCertificate ca,
     Future<String> Function() issueLeaf,
   ) async {
-    return const MitmTrustCheck(MitmTrust.notInstalled);
+    final List<int> der;
+    try {
+      der = derFromPem(await issueLeaf());
+    } catch (_) {
+      // No leaf, no verdict: the Core is briefly down, or the leaf is
+      // unreadable. Report not installed; the check runs again on resume.
+      return const MitmTrustCheck(MitmTrust.notInstalled);
+    }
+    final verify = verifyLeaf ?? verifyMitmLeafCertificate;
+    bool trusted;
+    try {
+      trusted = await verify(der);
+    } catch (_) {
+      trusted = false;
+    }
+    return MitmTrustCheck(
+      trusted ? MitmTrust.ready : MitmTrust.notInstalled,
+    );
   }
 
   @override
   Future<MitmInstallOutcome> install(MitmCertificate ca) async {
-    final uri = await picker.saveFile(
-      mitmSavedFileName(ca),
-      utf8.encode(ca.pem),
-    );
+    final open =
+        openProfile ??
+        ((der) => openMitmMobileConfig(der, displayName: ca.subject));
+    bool opened;
+    try {
+      opened = await open(mitmCertificateDer(ca));
+    } catch (_) {
+      opened = false;
+    }
+    if (opened) {
+      return MitmInstallOutcome.profileOpened;
+    }
+    final save = saveCertificate ?? picker.saveFile;
+    final uri = await save(mitmSavedFileName(ca), utf8.encode(ca.pem));
     return uri == null ? MitmInstallOutcome.prompted : MitmInstallOutcome.saved;
   }
 

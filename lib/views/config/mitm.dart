@@ -41,6 +41,103 @@ Future<bool> _generateCertificate(MitmCa ca, String title) async {
   return res == true;
 }
 
+Future<bool> _confirmAndroidInstall(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final appLocalizations = context.appLocalizations;
+  await ref.read(mitmTrustStateProvider.notifier).refresh();
+  final root = ref.read(mitmTrustStateProvider).value?.rootAvailable == true;
+  final res = await dialogs.showMessage(
+    title: appLocalizations.installCertificate,
+    message: TextSpan(
+      text: root
+          ? appLocalizations.mitmInstallSystemCaTip
+          : appLocalizations.mitmInstallUserCaTip,
+    ),
+    confirmText: appLocalizations.installCertificate,
+  );
+  return res == true;
+}
+
+/// Runs the certificate install and follows up on its outcome: the
+/// profile handoff on iOS shows the trust steps, a saved .crt shows where
+/// to install it by hand. Shared by the certificate row and the MITM
+/// enable toggle, which offers the install when the CA is not trusted.
+Future<void> installMitmCertificate(
+  BuildContext context,
+  WidgetRef ref, {
+  required bool isAndroid,
+  bool confirm = true,
+}) async {
+  if (isAndroid && confirm && !await _confirmAndroidInstall(context, ref)) {
+    return;
+  }
+  if (!context.mounted) {
+    return;
+  }
+  final appLocalizations = context.appLocalizations;
+  final trust = ref.read(mitmTrustStateProvider.notifier);
+  final outcome = await globalState.loadingRun<MitmInstallOutcome?>(
+    trust.install,
+    tag: LoadingTag.mitm,
+    title: appLocalizations.installCertificate,
+  );
+  if (!context.mounted) {
+    return;
+  }
+  final check = ref.read(mitmTrustStateProvider).value;
+  switch (outcome) {
+    // Only su installs straight away on Android.
+    case MitmInstallOutcome.installed
+        when isAndroid && check?.systemStore != true:
+      await dialogs.showAlert(
+        message: TextSpan(text: appLocalizations.mitmRootPendingReboot),
+      );
+    case MitmInstallOutcome.untilReboot:
+      await dialogs.showAlert(
+        message: TextSpan(text: appLocalizations.mitmRootUntilReboot),
+      );
+    case MitmInstallOutcome.installed when check?.trust == MitmTrust.ready:
+      dialogs.showBanner(
+        appLocalizations.installCertificateSuccess,
+        level: BannerLevel.success,
+      );
+    case MitmInstallOutcome.profileOpened:
+      final ca = ref.read(mitmCaProvider).value;
+      final open = await dialogs.showMessage(
+        title: appLocalizations.installCertificate,
+        message: TextSpan(
+          text: appLocalizations.mitmIosTrustSteps(
+            ca?.subject ?? 'FlClash CA',
+          ),
+        ),
+        confirmText: appLocalizations.openSettings,
+      );
+      if (open == true) {
+        await openCertificateSettings();
+      }
+    case MitmInstallOutcome.saved:
+      final ca = ref.read(mitmCaProvider).value;
+      final fileName = ca == null
+          ? mitmCertificateFileName
+          : mitmSavedFileName(ca);
+      final tip = system.isIOS
+          ? appLocalizations.mitmIosCertificateSavedTip(fileName)
+          : appLocalizations.mitmCertificateSavedTip(fileName);
+      final open = await dialogs.showMessage(
+        title: appLocalizations.installCertificate,
+        message: TextSpan(text: tip),
+        confirmText: appLocalizations.openSettings,
+      );
+      if (open == true) {
+        await openCertificateSettings();
+      }
+    case MitmInstallOutcome.installed || MitmInstallOutcome.prompted || null:
+      break;
+  }
+}
+
 class MitmOptionsView extends ConsumerStatefulWidget {
   const MitmOptionsView({super.key, required this.isAndroid});
 
@@ -116,6 +213,9 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
     if (check?.trust == MitmTrust.ready) {
       return null;
     }
+    if (system.isIOS) {
+      return appLocalizations.mitmIosTrustTip;
+    }
     final lines = [
       if (check?.certutilInstall case final command?)
         appLocalizations.mitmCertutilMissing(command)
@@ -189,7 +289,7 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
           confirmText: appLocalizations.openSettings,
         );
         if (open == true) {
-          await app?.openCertificateSettings(userCredentials: true);
+          await openCertificateSettings(userCredentials: true);
         }
       case MitmRemoveOutcome.needsRoot:
         await dialogs.showAlert(
@@ -204,82 +304,6 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
           level: BannerLevel.error,
         );
       case null:
-        break;
-    }
-  }
-
-  Future<bool> _confirmAndroidInstall(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final appLocalizations = context.appLocalizations;
-    await ref.read(mitmTrustStateProvider.notifier).refresh();
-    final root = ref.read(mitmTrustStateProvider).value?.rootAvailable == true;
-    final res = await dialogs.showMessage(
-      title: appLocalizations.installCertificate,
-      message: TextSpan(
-        text: root
-            ? appLocalizations.mitmInstallSystemCaTip
-            : appLocalizations.mitmInstallUserCaTip,
-      ),
-      confirmText: appLocalizations.installCertificate,
-    );
-    return res == true;
-  }
-
-  Future<void> _install(
-    BuildContext context,
-    WidgetRef ref, {
-    bool confirm = true,
-  }) async {
-    if (isAndroid && confirm && !await _confirmAndroidInstall(context, ref)) {
-      return;
-    }
-    if (!context.mounted) {
-      return;
-    }
-    final appLocalizations = context.appLocalizations;
-    final trust = ref.read(mitmTrustStateProvider.notifier);
-    final outcome = await globalState.loadingRun<MitmInstallOutcome?>(
-      trust.install,
-      tag: LoadingTag.mitm,
-      title: appLocalizations.installCertificate,
-    );
-    if (!context.mounted) {
-      return;
-    }
-    final check = ref.read(mitmTrustStateProvider).value;
-    switch (outcome) {
-      // Only su installs straight away on Android.
-      case MitmInstallOutcome.installed
-          when isAndroid && check?.systemStore != true:
-        await dialogs.showAlert(
-          message: TextSpan(text: appLocalizations.mitmRootPendingReboot),
-        );
-      case MitmInstallOutcome.untilReboot:
-        await dialogs.showAlert(
-          message: TextSpan(text: appLocalizations.mitmRootUntilReboot),
-        );
-      case MitmInstallOutcome.installed when check?.trust == MitmTrust.ready:
-        dialogs.showBanner(
-          appLocalizations.installCertificateSuccess,
-          level: BannerLevel.success,
-        );
-      case MitmInstallOutcome.saved:
-        final ca = ref.read(mitmCaProvider).value;
-        final open = await dialogs.showMessage(
-          title: appLocalizations.installCertificate,
-          message: TextSpan(
-            text: appLocalizations.mitmCertificateSavedTip(
-              ca == null ? mitmCertificateFileName : mitmSavedFileName(ca),
-            ),
-          ),
-          confirmText: appLocalizations.openSettings,
-        );
-        if (open == true) {
-          await app?.openCertificateSettings();
-        }
-      case MitmInstallOutcome.installed || MitmInstallOutcome.prompted || null:
         break;
     }
   }
@@ -351,7 +375,7 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
           confirmText: appLocalizations.openSettings,
         );
         if (open == true) {
-          await app?.openCertificateSettings(userCredentials: true);
+          await openCertificateSettings(userCredentials: true);
         }
         return;
       }
@@ -362,7 +386,12 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
       );
     }
     if (canTrust && (!isAndroid || systemStore) && context.mounted) {
-      await _install(context, ref, confirm: false);
+      await installMitmCertificate(
+        context,
+        ref,
+        isAndroid: isAndroid,
+        confirm: false,
+      );
     }
   }
 
@@ -436,7 +465,7 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
           subtitle: Text(_trustLabel(appLocalizations, trust)),
           onTap: () {
             if (installable) {
-              _install(context, ref);
+              installMitmCertificate(context, ref, isAndroid: isAndroid);
             } else if (!canTrust) {
               _export(context, certificate);
             } else {
@@ -574,6 +603,26 @@ class MitmEnableItem extends ConsumerWidget {
             appLocalizations.generateCertificate,
           )) {
         return;
+      }
+      if (system.isIOS) {
+        await ref.read(mitmTrustStateProvider.notifier).refresh();
+        final trusted =
+            ref.read(mitmTrustStateProvider).value?.trust ==
+            MitmTrust.ready;
+        if (!trusted && context.mounted) {
+          final install = await dialogs.showMessage(
+            title: appLocalizations.httpsDecryption,
+            message: TextSpan(text: appLocalizations.mitmIosTrustPrompt),
+            confirmText: appLocalizations.installCertificate,
+          );
+          if (install == true && context.mounted) {
+            await installMitmCertificate(
+              context,
+              ref,
+              isAndroid: system.isAndroid,
+            );
+          }
+        }
       }
     }
     config.update(

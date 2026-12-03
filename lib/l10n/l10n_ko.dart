@@ -3648,6 +3648,24 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String mitmIosTrustSteps(Object name) {
+    return 'The profile is installing. To finish, open Settings › General › About › Certificate Trust Settings and turn on full trust for “$name”. Then come back here — FlClash re-checks automatically. Without full trust, MITM cannot decrypt HTTPS and modules do nothing.';
+  }
+
+  @override
+  String get mitmIosTrustTip =>
+      'The certificate is not installed or not fully trusted. Install it and turn on full trust in Settings › General › About › Certificate Trust Settings, or MITM cannot decrypt HTTPS.';
+
+  @override
+  String get mitmIosTrustPrompt =>
+      'HTTPS decryption needs the FlClash CA installed and fully trusted in Settings. Install the certificate now? The profile opens first, then turn on full trust in Settings › General › About › Certificate Trust Settings. You can still enable decryption now and install later.';
+
+  @override
+  String mitmIosCertificateSavedTip(Object fileName) {
+    return 'Saved $fileName to Files. Open it to install the profile, then turn on full trust in Settings › General › About › Certificate Trust Settings.';
+  }
+
+  @override
   String get openSettings => '설정 열기';
 
   @override

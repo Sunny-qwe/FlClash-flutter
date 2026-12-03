@@ -7,3 +7,6 @@ lib/common/mitm_module.dart push-apple.com.akadns.net # Surge's built-in SYSTEM 
 test/common/mitm_module_test.dart link.stash.ws # Stash install links come from this host.
 lib/common/mitm_module_file.dart link.stash.ws # Stash install links come from this host.
 test/common/mitm_module_file_test.dart link.stash.ws # Stash install links come from this host.
+lib/common/mitm_mobileconfig.dart com.concord.ios.ca # The .mobileconfig PayloadIdentifier, a reverse-domain identifier iOS never resolves as DNS; kept identical to the Swift app so reinstalling replaces its profile.
+lib/common/mitm_mobileconfig.dart www.apple.com # The plist DOCTYPE system identifier, required verbatim in every Apple .mobileconfig; the parser never fetches it.
+test/common/mitm_mobileconfig_test.dart com.concord.ios.ca # Same profile identifier as the source under test.
