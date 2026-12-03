@@ -56,6 +56,17 @@ const _markers = [
 
 final _thirdPartyNotice = RegExp(r'^(SOURCES\.md|LICENSE.*)$');
 
+/// Verbatim copies of the user's own modules, kept byte-exact so the sync
+/// test proves the extension receives the real files (see
+/// test/common/mitm_sync_test.dart). Their hosts and author marks are the
+/// modules' own, not hosts a fixture invented — the host and marker checks
+/// do not apply to these three files, and to nothing else.
+const _realModuleFixtures = {
+  'test/fixtures/mitm_modules/BodianMusic.sgmodule',
+  'test/fixtures/mitm_modules/blockAds.plugin',
+  'test/fixtures/mitm_modules/iTunes.sgmodule',
+};
+
 /// A host listed for a path in [_allowFile] passes there with its subdomains.
 typedef _Allowed = Map<String, Set<String>>;
 
@@ -177,6 +188,7 @@ List<String> _scanProblems(
   for (final native in paths) {
     final path = p.posix.joinAll((style ?? p.context).split(native));
     if (path == _self || path == _allowFile) continue;
+    if (_realModuleFixtures.contains(path)) continue;
     if (path.startsWith('test/') &&
         _thirdPartyNotice.hasMatch(p.posix.basename(path))) {
       problems.add('$path — fixtures carry no third-party notices.');

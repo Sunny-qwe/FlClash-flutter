@@ -225,14 +225,23 @@ class SetupAction extends _$SetupAction {
   Future<DateTime?> serviceStartTime() async => service?.getRunTime();
 
   /// Writes the config the PacketTunnel extension boots from into the App
-  /// Group. Best-effort: a failure is logged, the in-app Core apply below
-  /// still runs, and the extension falls back to its minimal config.
-  Future<void> _syncExtensionConfig(String yamlString) async {
+  /// Group, with the MITM module files the extension Core reads out of
+  /// the same container (see [MitmExtensionSync]). Best-effort: a failure
+  /// is logged, the in-app Core apply below still runs, and the extension
+  /// falls back to its minimal config.
+  Future<void> _syncExtensionConfig(
+    String yamlString, {
+    MitmExtensionSync? mitmSync,
+  }) async {
     if (!system.isIOS) return;
     String error = '';
     try {
       error =
-          await service?.syncConfig(extensionConfigYaml(yamlString)) ?? '';
+          await service?.syncConfig(
+            extensionConfigYaml(yamlString),
+            mitmSync: mitmSync,
+          ) ??
+          '';
     } catch (e) {
       error = e.toString();
     }
@@ -1000,9 +1009,26 @@ class SetupAction extends _$SetupAction {
     };
     final yamlString = realProfile?.yaml ?? '';
     final yamlMd5 = realProfile?.md5 ?? '';
+    // The module files travel with the config: the extension Core reads
+    // them out of the App Group when it applies this config, so they must
+    // already be there — the Runner writes config.yaml last in the same
+    // call. A file the sync cannot build leaves the previous files in
+    // place; the config still syncs, and the next apply retries.
+    MitmExtensionSync? mitmSync;
+    final setupModules = setupState?.mitmModules;
+    if (setupModules != null) {
+      try {
+        mitmSync = await buildMitmExtensionSync(modules: setupModules);
+      } catch (error) {
+        commonPrint.log(
+          'sync extension module files: ${compactError(error)}',
+          logLevel: LogLevel.warning,
+        );
+      }
+    }
     // Before the apply (and its concurrent tunnel start): the extension
     // boots from the shared file, so it must already hold this config.
-    await _syncExtensionConfig(yamlString);
+    await _syncExtensionConfig(yamlString, mitmSync: mitmSync);
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
       globalState.lastConfigCounts = realProfile.counts;

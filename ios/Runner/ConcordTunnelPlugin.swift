@@ -313,18 +313,88 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Writes the config the extension boots from into the App Group. An
-  /// empty YAML removes the shared file, so the extension falls back to
-  /// its minimal config when no profile remains.
+  /// Writes the config the extension boots from into the App Group, with
+  /// the MITM module files the extension Core reads out of the same
+  /// container. Dart sends a map — `yaml` plus `moduleFiles` /
+  /// `resourceFiles`, each a `{source, name}` pair naming a file in the
+  /// app sandbox and the plain name it takes in the App Group (see
+  /// lib/common/mitm_sync.dart; older Dart builds sent the YAML as the
+  /// whole argument, which still works). The order matters: the module
+  /// texts and resources go in first, stale files are swept, and
+  /// config.yaml is written last, so the extension never applies a new
+  /// config against files from a module list it no longer names. The
+  /// Core reads the module texts out of `mitm/modules/` on every
+  /// config.apply (`module_texts`, relative to its home), adopts the
+  /// staged resources out of `mitm/resources/`, and fetches any resource
+  /// still missing after the apply — no merged module JSON is needed,
+  /// and no overlay file is written, so the extension keeps loading the
+  /// full config.yaml (an overlay would replace its mitm / dns / tun /
+  /// general sections wholesale).
   private func handleSyncConfig(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
   ) {
-    guard let container = appGroupContainer(),
-      let yaml = call.arguments as? String else {
+    guard let container = appGroupContainer() else {
       result("App Group container unavailable")
       return
     }
+    var yaml = ""
+    var moduleFiles: [(source: String, name: String)] = []
+    var resourceFiles: [(source: String, name: String)] = []
+    if let text = call.arguments as? String {
+      yaml = text
+    } else if let args = call.arguments as? [String: Any] {
+      yaml = args["yaml"] as? String ?? ""
+      moduleFiles = Self.syncFiles(args["moduleFiles"])
+      resourceFiles = Self.syncFiles(args["resourceFiles"])
+    } else {
+      result("syncConfig expects a YAML string or a sync map")
+      return
+    }
+    let mitmDir = container.appendingPathComponent("mitm")
+    let modulesDir = mitmDir.appendingPathComponent("modules")
+    let resourcesDir = mitmDir.appendingPathComponent("resources")
+    do {
+      try FileManager.default.createDirectory(
+        at: modulesDir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(
+        at: resourcesDir, withIntermediateDirectories: true)
+    } catch {
+      result(error.localizedDescription)
+      return
+    }
+    // Module texts first. A text the Core cannot read only turns that
+    // module off, so an unreadable source is skipped, not fatal.
+    for file in moduleFiles where Self.isPlainFileName(file.name) {
+      copyFileIfReadable(
+        source: file.source, to: modulesDir.appendingPathComponent(file.name))
+    }
+    // Resources next. A staged resource the section's adopt-resources
+    // names MUST be there at stage time — the Core fails the whole apply
+    // when the legacy file it is asked to adopt cannot be read — so a
+    // failed copy aborts the sync before config.yaml moves.
+    var resourceCopyFailed = false
+    for file in resourceFiles where Self.isPlainFileName(file.name) {
+      if !copyFileIfReadable(
+        source: file.source, to: resourcesDir.appendingPathComponent(file.name)) {
+        resourceCopyFailed = true
+      }
+    }
+    if resourceCopyFailed {
+      result("a MITM resource file could not be copied into the App Group")
+      return
+    }
+    // Sweep what no module names any more. Subdirectories are never
+    // touched: the Core's `managed/` and `.staging/` live under
+    // mitm/resources/, and its `module-resources.json` index under mitm/.
+    sweepFiles(
+      dir: modulesDir,
+      keeping: Set(moduleFiles.map(\.name)),
+      onlySuffix: ".txt")
+    sweepFiles(
+      dir: resourcesDir,
+      keeping: Set(resourceFiles.map(\.name)),
+      onlySuffix: nil)
     let file = container.appendingPathComponent("config.yaml")
     do {
       if yaml.isEmpty {
@@ -337,6 +407,63 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result("")
     } catch {
       result(error.localizedDescription)
+    }
+  }
+
+  /// A `{source, name}` list out of a method-channel argument. One bad
+  /// entry is skipped; a bad list is empty — never fatal to the sync.
+  private static func syncFiles(
+    _ value: Any?
+  ) -> [(source: String, name: String)] {
+    guard let entries = value as? [[String: Any]] else { return [] }
+    return entries.compactMap { entry in
+      guard let source = entry["source"] as? String,
+            let name = entry["name"] as? String else { return nil }
+      return (source: source, name: name)
+    }
+  }
+
+  /// A plain file name: no separators, never `.` or `..` — the same rule
+  /// the Core's `plain_name` applies to adopt-resources values, so a
+  /// malformed name can never escape the module directories.
+  private static func isPlainFileName(_ name: String) -> Bool {
+    !name.isEmpty && name != "." && name != ".."
+      && !name.contains("/") && !name.contains("\\")
+  }
+
+  /// Copies a file by bytes (the source lives in the app sandbox, the
+  /// destination in the App Group). False when the source cannot be read
+  /// or the destination cannot be written.
+  @discardableResult
+  private func copyFileIfReadable(source: String, to dest: URL) -> Bool {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: source)) else {
+      return false
+    }
+    do {
+      try data.write(to: dest, options: .atomic)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// Deletes the directory's own files whose names are not kept.
+  /// Subdirectories are never removed, and dot-prefixed names are never
+  /// removed either — both belong to the Core, not to this sync.
+  /// `onlySuffix`, when given, limits the sweep to that kind of file.
+  private func sweepFiles(
+    dir: URL, keeping: Set<String>, onlySuffix suffix: String?
+  ) {
+    guard let entries = try? FileManager.default.contentsOfDirectory(
+      at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+    for entry in entries {
+      let name = entry.lastPathComponent
+      if keeping.contains(name) { continue }
+      if name.hasPrefix(".") { continue }
+      if let suffix, !name.hasSuffix(suffix) { continue }
+      guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey]),
+            values.isDirectory != true else { continue }
+      try? FileManager.default.removeItem(at: entry)
     }
   }
 

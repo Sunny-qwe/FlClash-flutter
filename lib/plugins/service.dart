@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/mitm_sync.dart';
 import 'package:fl_clash/core/api/channels/android_frames.dart';
 import 'package:fl_clash/core/api/channels/ffi_channel.dart';
 import 'package:fl_clash/core/api/frame_channel.dart';
@@ -140,11 +141,26 @@ class Service {
         '';
   }
 
-  Future<String> syncConfig(String configYaml) async {
-    return await methodChannel.invokeMethod<String>(
-          'syncConfig',
-          configYaml,
-        ) ??
+  /// Writes the config the extension boots from into the App Group, with
+  /// the MITM module files it reads out of the same container (see
+  /// [MitmExtensionSync]). The Runner copies the files, sweeps what no
+  /// module names any more, and writes config.yaml last, in one call.
+  Future<String> syncConfig(
+    String configYaml, {
+    MitmExtensionSync? mitmSync,
+  }) async {
+    return await methodChannel.invokeMethod<String>('syncConfig', {
+          'yaml': configYaml,
+          'moduleFiles': [
+            for (final file in mitmSync?.moduleFiles ?? const <MitmExtensionFile>[])
+              file.toJson(),
+          ],
+          'resourceFiles': [
+            for (final file
+                in mitmSync?.resourceFiles ?? const <MitmExtensionFile>[])
+              file.toJson(),
+          ],
+        }) ??
         '';
   }
 
