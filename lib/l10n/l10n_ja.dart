@@ -3574,20 +3574,20 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String mitmIosTrustSteps(Object name) {
-    return 'The profile is installing. To finish, open Settings › General › About › Certificate Trust Settings and turn on full trust for “$name”. Then come back here — FlClash re-checks automatically. Without full trust, MITM cannot decrypt HTTPS and modules do nothing.';
+    return 'プロファイルをインストールしています。完了するには、「設定 › 一般 › 情報 › 証明書信頼設定」を開き、「$name」への完全な信頼をオンにしてください。その後ここに戻ると、FlClash が自動的に再確認します。完全な信頼がない場合、MITM は HTTPS を復号できず、モジュールも機能しません。';
   }
 
   @override
   String get mitmIosTrustTip =>
-      'The certificate is not installed or not fully trusted. Install it and turn on full trust in Settings › General › About › Certificate Trust Settings, or MITM cannot decrypt HTTPS.';
+      '証明書がインストールされていないか、完全に信頼されていません。証明書をインストールし、「設定 › 一般 › 情報 › 証明書信頼設定」で完全な信頼をオンにしてください。オンにしないと、MITM は HTTPS を復号できません。';
 
   @override
   String get mitmIosTrustPrompt =>
-      'HTTPS decryption needs the FlClash CA installed and fully trusted in Settings. Install the certificate now? The profile opens first, then turn on full trust in Settings › General › About › Certificate Trust Settings. You can still enable decryption now and install later.';
+      'HTTPS の復号には、設定で FlClash CA がインストールされ、完全に信頼されている必要があります。今すぐ証明書をインストールしますか？まずプロファイルが開きます。その後、「設定 › 一般 › 情報 › 証明書信頼設定」で完全な信頼をオンにしてください。復号を先に有効にして、後からインストールすることもできます。';
 
   @override
   String mitmIosCertificateSavedTip(Object fileName) {
-    return 'Saved $fileName to Files. Open it to install the profile, then turn on full trust in Settings › General › About › Certificate Trust Settings.';
+    return '$fileName を「ファイル」に保存しました。開いてプロファイルをインストールし、「設定 › 一般 › 情報 › 証明書信頼設定」で完全な信頼をオンにしてください。';
   }
 
   @override

@@ -3800,20 +3800,20 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mitmIosTrustSteps(Object name) {
-    return 'The profile is installing. To finish, open Settings › General › About › Certificate Trust Settings and turn on full trust for “$name”. Then come back here — FlClash re-checks automatically. Without full trust, MITM cannot decrypt HTTPS and modules do nothing.';
+    return 'El perfil se está instalando. Para terminar, abre Ajustes › General › Información › Ajustes de confianza de certificados y activa la confianza total para «$name». Después vuelve aquí: FlClash lo volverá a comprobar automáticamente. Sin la confianza total, MITM no puede descifrar HTTPS y los módulos no hacen nada.';
   }
 
   @override
   String get mitmIosTrustTip =>
-      'The certificate is not installed or not fully trusted. Install it and turn on full trust in Settings › General › About › Certificate Trust Settings, or MITM cannot decrypt HTTPS.';
+      'El certificado no está instalado o no tiene confianza total. Instálalo y activa la confianza total en Ajustes › General › Información › Ajustes de confianza de certificados; de lo contrario, MITM no podrá descifrar HTTPS.';
 
   @override
   String get mitmIosTrustPrompt =>
-      'HTTPS decryption needs the FlClash CA installed and fully trusted in Settings. Install the certificate now? The profile opens first, then turn on full trust in Settings › General › About › Certificate Trust Settings. You can still enable decryption now and install later.';
+      'El descifrado HTTPS requiere que la CA de FlClash esté instalada y tenga confianza total en Ajustes. ¿Instalar el certificado ahora? Primero se abrirá el perfil y luego deberás activar la confianza total en Ajustes › General › Información › Ajustes de confianza de certificados. También puedes activar el descifrado ahora e instalarlo más tarde.';
 
   @override
   String mitmIosCertificateSavedTip(Object fileName) {
-    return 'Saved $fileName to Files. Open it to install the profile, then turn on full trust in Settings › General › About › Certificate Trust Settings.';
+    return '$fileName se guardó en Archivos. Ábrelo para instalar el perfil y luego activa la confianza total en Ajustes › General › Información › Ajustes de confianza de certificados.';
   }
 
   @override

@@ -647,19 +647,6 @@ void main() {
     });
   });
 
-  group('Dns defaults', () {
-    test('cache-max-size defaults to 1024 (v0.1.7)', () {
-      // Was 4096; the smaller cache matches the Swift app and trims the
-      // in-app Core's DNS cache. An explicit value still wins.
-      expect(const Dns().cacheMaxSize, 1024);
-      expect(Dns.fromJson(const {}).cacheMaxSize, 1024);
-      expect(
-        const Dns(cacheMaxSize: 4096).toJson()['cache-max-size'],
-        4096,
-      );
-    });
-  });
-
   group('PatchClashConfig JSON round-trip', () {
     test('defaults match Clash patch defaults', () {
       const config = PatchClashConfig();

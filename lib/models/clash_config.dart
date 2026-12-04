@@ -1235,7 +1235,7 @@ abstract class Dns with _$Dns {
     @Default(DnsCacheAlgorithm.lru)
     @JsonKey(name: 'cache-algorithm')
     DnsCacheAlgorithm cacheAlgorithm,
-    @Default(1024) @JsonKey(name: 'cache-max-size') int cacheMaxSize,
+    @Default(4096) @JsonKey(name: 'cache-max-size') int cacheMaxSize,
     @Default(['114.114.114.114', '223.5.5.5', '8.8.8.8', '1.0.0.1'])
     @JsonKey(name: 'default-nameserver')
     List<String> defaultNameserver,

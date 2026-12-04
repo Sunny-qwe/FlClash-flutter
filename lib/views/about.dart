@@ -72,12 +72,6 @@ class AboutView extends ConsumerWidget {
                 url: 'https://github.com/concord-net/concord',
                 label: 'github.com/concord-net/concord',
               ),
-              _buildLinkItem(
-                glyph: AppGlyphs.send,
-                title: 'Telegram',
-                url: 'https://t.me/FlClash',
-                label: 't.me/FlClash',
-              ),
             ],
           ),
         ],

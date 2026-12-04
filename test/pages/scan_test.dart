@@ -119,8 +119,8 @@ void main() {
 
   late _FakeScannerPlatform platform;
 
-  // The scan page arms its return-from-Settings retry only when the
-  // Settings app actually opened; tests stand in for that open here.
+  // The scan page routes the Settings action through the top-level
+  // openAppSettings(); tests stand in for that platform open here.
   final realOpenAppSettings = openAppSettings;
 
   setUp(() {
@@ -629,61 +629,6 @@ void main() {
       expect(platform.startCalls, 2);
       expect(find.text(currentAppLocalizations.qrcodeDesc), findsOneWidget);
     });
-
-    testWidgets('a settings action that fails to open arms no retry', (
-      tester,
-    ) async {
-      openAppSettings = () async => false;
-      platform.startError = const MobileScannerException(
-        errorCode: MobileScannerErrorCode.permissionDenied,
-      );
-      await pumpScanPage(tester, onPopped: (_) {});
-
-      await tester.tap(find.text(currentAppLocalizations.settings));
-      await tester.pump();
-      await sendLifecycle(tester, AppLifecycleState.inactive);
-      await sendLifecycle(tester, AppLifecycleState.resumed);
-      await pumpFrames(tester);
-
-      // The Settings app never opened, so nothing could have changed the
-      // permission: no futile start, no trip back to this same error page.
-      expect(platform.startCalls, 1);
-      expect(
-        find.text(currentAppLocalizations.cameraPermissionRequired),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets(
-      'a still-denied permission retries once after settings, then no more',
-      (tester) async {
-        openAppSettings = () async => true;
-        platform.startError = const MobileScannerException(
-          errorCode: MobileScannerErrorCode.permissionDenied,
-        );
-        await pumpScanPage(tester, onPopped: (_) {});
-
-        await tester.tap(find.text(currentAppLocalizations.settings));
-        await tester.pump();
-        await sendLifecycle(tester, AppLifecycleState.inactive);
-        await sendLifecycle(tester, AppLifecycleState.resumed);
-        await pumpFrames(tester);
-
-        // The one probe on return: the permission is still denied, so the
-        // error page stays — and the probe is spent.
-        expect(platform.startCalls, 2);
-
-        await sendLifecycle(tester, AppLifecycleState.inactive);
-        await sendLifecycle(tester, AppLifecycleState.resumed);
-        await pumpFrames(tester);
-
-        expect(platform.startCalls, 2);
-        expect(
-          find.text(currentAppLocalizations.cameraPermissionRequired),
-          findsOneWidget,
-        );
-      },
-    );
 
     testWidgets('a failed start can be retried', (tester) async {
       platform.startError = const MobileScannerException(

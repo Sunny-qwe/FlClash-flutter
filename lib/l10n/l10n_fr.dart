@@ -3799,20 +3799,20 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String mitmIosTrustSteps(Object name) {
-    return 'The profile is installing. To finish, open Settings › General › About › Certificate Trust Settings and turn on full trust for “$name”. Then come back here — FlClash re-checks automatically. Without full trust, MITM cannot decrypt HTTPS and modules do nothing.';
+    return 'Le profil est en cours d\'installation. Pour terminer, ouvrez Réglages › Général › Informations › Réglages de confiance des certificats et activez la confiance totale pour « $name ». Revenez ensuite ici : FlClash effectuera une nouvelle vérification automatique. Sans confiance totale, MITM ne peut pas déchiffrer le trafic HTTPS et les modules restent sans effet.';
   }
 
   @override
   String get mitmIosTrustTip =>
-      'The certificate is not installed or not fully trusted. Install it and turn on full trust in Settings › General › About › Certificate Trust Settings, or MITM cannot decrypt HTTPS.';
+      'Le certificat n\'est pas installé ou ne bénéficie pas d\'une confiance totale. Installez-le et activez la confiance totale dans Réglages › Général › Informations › Réglages de confiance des certificats, sinon MITM ne pourra pas déchiffrer le trafic HTTPS.';
 
   @override
   String get mitmIosTrustPrompt =>
-      'HTTPS decryption needs the FlClash CA installed and fully trusted in Settings. Install the certificate now? The profile opens first, then turn on full trust in Settings › General › About › Certificate Trust Settings. You can still enable decryption now and install later.';
+      'Le déchiffrement HTTPS nécessite que l\'autorité de certification de FlClash soit installée et bénéficie d\'une confiance totale dans Réglages. Installer le certificat maintenant ? Le profil s\'ouvrira d\'abord ; activez ensuite la confiance totale dans Réglages › Général › Informations › Réglages de confiance des certificats. Vous pouvez également activer le déchiffrement maintenant et l\'installer plus tard.';
 
   @override
   String mitmIosCertificateSavedTip(Object fileName) {
-    return 'Saved $fileName to Files. Open it to install the profile, then turn on full trust in Settings › General › About › Certificate Trust Settings.';
+    return '$fileName a été enregistré dans Fichiers. Ouvrez-le pour installer le profil, puis activez la confiance totale dans Réglages › Général › Informations › Réglages de confiance des certificats.';
   }
 
   @override
