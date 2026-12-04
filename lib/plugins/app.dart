@@ -361,6 +361,26 @@ Future<bool?> Function() openAppSettings = () async {
   }
 };
 
+/// The App Group container path on iOS — the PacketTunnel extension's
+/// home, where the extension Core reads its config and geo databases.
+/// Null when the platform has no App Group (everything but iOS) or the
+/// Runner cannot resolve the group. A variable, like openAppSettings,
+/// so tests can stand in for the Runner.
+Future<String?> Function() appGroupContainerPath = () async {
+  if (!system.isIOS) {
+    return null;
+  }
+  try {
+    return await const MethodChannel(
+      _appChannelName,
+    ).invokeMethod<String>('appGroupPath');
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+};
+
 /// Asks the iOS Runner to evaluate [der] — a leaf the Core signed for
 /// mitm-check.flclash.invalid — against the system trust store with
 /// SecTrust, the same check the Swift app runs. True only when the CA is

@@ -2798,9 +2798,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let dnsHijack = json["dns-hijack"] as? Bool ?? true
             let congestionController = tunOverrides?["congestion-controller"] as? String
                 ?? json["congestion-controller"] as? String
-            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, congestionController: congestionController, routeAddress: routeAddress)
+            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, routeAddress: routeAddress, congestionController: congestionController)
         }
-        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, congestionController: nil, routeAddress: [])
+        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, routeAddress: [], congestionController: nil)
     }
 
     /// Parse a CIDR ("10.0.0.0/8" or "::1/128") into an excluded

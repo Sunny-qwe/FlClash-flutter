@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/api/core_api.dart';
@@ -11,6 +13,7 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -138,6 +141,104 @@ void main() {
         controller.init(34),
         throwsA(isA<CoreMethodException>()),
       );
+    });
+  });
+
+  group('App Group geo seeding (v0.1.10)', () {
+    late Directory home;
+    late Directory group;
+    final realAppGroupContainerPath = appGroupContainerPath;
+    var assetLoads = 0;
+
+    setUp(() async {
+      // The asset mock below needs the test binding; plain test() only
+      // initializes it for the body, not for setUp.
+      TestWidgetsFlutterBinding.ensureInitialized();
+      home = Directory.systemTemp.createTempSync('app_group_geo_home');
+      group = Directory.systemTemp.createTempSync('app_group_geo_group');
+      addTearDown(() {
+        home.deleteSync(recursive: true);
+        group.deleteSync(recursive: true);
+      });
+      addTearDown(
+        () => appGroupContainerPath = realAppGroupContainerPath,
+      );
+      await useAppPaths(home);
+      // initGeo skips loading bundled assets when the files already exist.
+      for (final name in [MMDB, GEOSITE]) {
+        File('${home.path}/$name').writeAsStringSync('geo');
+      }
+      appGroupContainerPath = () async => group.path;
+      assetLoads = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMessageHandler('flutter/assets', (message) async {
+            assetLoads++;
+            final key = message == null
+                ? ''
+                : utf8.decode(
+                    message.buffer.asUint8List(),
+                    allowMalformed: true,
+                  );
+            final payload = key.contains('GEOIP')
+                ? 'mmdb-bytes'
+                : 'geosite-bytes';
+            return ByteData.sublistView(
+              Uint8List.fromList(payload.codeUnits),
+            );
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMessageHandler('flutter/assets', null),
+      );
+    });
+
+    test('writes both geo files into the App Group when missing',
+        () async {
+      await CoreController.ensureAppGroupGeo();
+
+      expect(
+        File('${group.path}/$MMDB').readAsStringSync(),
+        'mmdb-bytes',
+      );
+      expect(
+        File('${group.path}/$GEOSITE').readAsStringSync(),
+        'geosite-bytes',
+      );
+      expect(assetLoads, 2);
+      // No temp file lingers: the install is a rename, not a write.
+      expect(group.listSync().length, 2);
+    });
+
+    test('leaves files already in the App Group alone', () async {
+      File('${group.path}/$MMDB').writeAsStringSync('old-mmdb');
+      File('${group.path}/$GEOSITE').writeAsStringSync('old-geosite');
+
+      await CoreController.ensureAppGroupGeo();
+
+      expect(
+        File('${group.path}/$MMDB').readAsStringSync(),
+        'old-mmdb',
+      );
+      expect(
+        File('${group.path}/$GEOSITE').readAsStringSync(),
+        'old-geosite',
+      );
+      expect(assetLoads, 0);
+    });
+
+    test('init seeds the App Group from the same startup path', () async {
+      when(
+        () => api.init(
+          home: any(named: 'home'),
+          sdkInt: any(named: 'sdkInt'),
+        ),
+      ).thenAnswer((_) async {});
+
+      await controller.init(34);
+
+      expect(File('${group.path}/$MMDB').existsSync(), isTrue);
+      expect(File('${group.path}/$GEOSITE').existsSync(), isTrue);
+      verify(() => api.init(home: home.path, sdkInt: 34)).called(1);
     });
   });
 

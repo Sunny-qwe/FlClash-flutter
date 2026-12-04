@@ -78,9 +78,73 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     }
   }
 
+  /// Seeds the geo databases into the App Group container, the
+  /// PacketTunnel extension Core's home, on iOS.
+  ///
+  /// The extension's GeoSeed only finds files in its own bundle (which
+  /// has none) and otherwise downloads them from GitHub — on a network
+  /// that blocks GitHub the download fails and config.apply is
+  /// rejected, so the VPN cannot start for any profile. Seeding here,
+  /// from the bundled Flutter assets, means the extension finds the
+  /// files already there and never has to download. Files already
+  /// present are left alone. Best-effort per file: a failure only
+  /// logs, and the extension's download fallback still exists, so
+  /// startup never fails on this step.
+  static Future<void> ensureAppGroupGeo() async {
+    final String? container;
+    try {
+      container = await appGroupContainerPath();
+    } catch (e) {
+      commonPrint.log(
+        'Failed to resolve the App Group container for geo seeding: $e',
+        logLevel: LogLevel.warning,
+      );
+      return;
+    }
+    if (container == null) {
+      return;
+    }
+    const geoFileNameList = [MMDB, GEOSITE];
+    for (final geoFileName in geoFileNameList) {
+      try {
+        final target = File(join(container, geoFileName));
+        if (await target.exists()) {
+          continue;
+        }
+        final data = await rootBundle.load('assets/data/$geoFileName');
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        // Atomic install, like the Swift GeoSeed: a partial file must
+        // never look like a present file to the extension Core, which
+        // mmaps the database read-only on load.
+        final temp = File(
+          join(container, '.geo-seed-$geoFileName.tmp-$uniqueId'),
+        );
+        try {
+          await temp.writeAsBytes(bytes, flush: true);
+          await temp.rename(target.path);
+        } catch (_) {
+          await temp.safeDelete();
+          if (await target.exists()) {
+            continue; // Another seeder got there first; its file wins.
+          }
+          rethrow;
+        }
+      } catch (e) {
+        commonPrint.log(
+          'Failed to seed $geoFileName into the App Group: $e',
+          logLevel: LogLevel.warning,
+        );
+      }
+    }
+  }
+
   Future<void> init(int version) async {
     await ensureHomeDir();
     await initGeo();
+    await ensureAppGroupGeo();
     await api.init(home: await appPath.homeDirPath, sdkInt: version);
   }
 
