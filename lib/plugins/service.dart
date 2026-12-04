@@ -13,7 +13,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 abstract mixin class ServiceListener {
-  void onServiceStopped([ServiceStartFailure? failure]) {}
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {}
 }
 
 class Service {
@@ -72,9 +75,21 @@ class Service {
           }
           _startRequested = false;
           final failure = ServiceStartFailure.fromCode(report['failure']);
+          final detail = report['errorDetail'];
+          final errorDetail =
+              detail is String && detail.isNotEmpty ? detail : null;
+          if (errorDetail != null) {
+            // The Runner's full start error (domain + code +
+            // description): without this line the app log only ever
+            // shows the generic banner, and the cause is lost.
+            commonPrint.log(
+              'tunnel start failed: $errorDetail',
+              logLevel: LogLevel.error,
+            );
+          }
           _dispatch(
             'stop report',
-            (listener) => listener.onServiceStopped(failure),
+            (listener) => listener.onServiceStopped(failure, errorDetail),
           );
           break;
         default:

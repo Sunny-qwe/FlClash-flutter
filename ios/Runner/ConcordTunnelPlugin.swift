@@ -291,7 +291,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         self.startFramePolling()
         result("")
       case .failure(let error):
-        result(error.localizedDescription)
+        result(Self.startErrorDetail(for: error))
       }
     }
   }
@@ -566,11 +566,16 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
           ])
           result(true)
         } catch {
-          self.reportStopped(failure: self.failureCode(for: error))
+          let detail = Self.startErrorDetail(for: error)
+          NSLog("[ConcordTunnelPlugin] startVPNTunnel failed: \(detail)")
+          self.reportStopped(
+            failure: self.failureCode(for: error), errorDetail: detail)
           result(false)
         }
-      case .failure:
-        self.reportStopped(failure: "service")
+      case .failure(let error):
+        let detail = Self.startErrorDetail(for: error)
+        NSLog("[ConcordTunnelPlugin] withManager failed at start: \(detail)")
+        self.reportStopped(failure: "service", errorDetail: detail)
         result(false)
       }
     }
@@ -677,6 +682,9 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     }
     NETunnelProviderManager.loadAllFromPreferences { managers, error in
       if let error {
+        NSLog(
+          "[ConcordTunnelPlugin] loadAllFromPreferences failed: \(Self.startErrorDetail(for: error))"
+        )
         completion(.failure(error))
         return
       }
@@ -698,11 +706,17 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       created.isEnabled = true
       created.saveToPreferences { error in
         if let error {
+          NSLog(
+            "[ConcordTunnelPlugin] saveToPreferences failed: \(Self.startErrorDetail(for: error))"
+          )
           completion(.failure(error))
           return
         }
         created.loadFromPreferences { error in
           if let error {
+            NSLog(
+              "[ConcordTunnelPlugin] loadFromPreferences failed: \(Self.startErrorDetail(for: error))"
+            )
             completion(.failure(error))
             return
           }
@@ -730,7 +744,19 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         self.connectedAt = nil
         if self.startRequested {
           self.startRequested = false
-          self.reportStopped(failure: "service")
+          // No error object exists on this path: the tunnel dropped
+          // after startVPNTunnel returned. The detail tells the Dart
+          // side the extension left no startup record to read, and
+          // where to look for a launch crash.
+          NSLog(
+            "[ConcordTunnelPlugin] tunnel dropped before connected (status: \(manager.connection.status.rawValue))"
+          )
+          self.reportStopped(
+            failure: "service",
+            errorDetail: "tunnel dropped before connected "
+              + "(status \(manager.connection.status.rawValue)); "
+              + "the extension left no startup record — check Settings → "
+              + "Privacy → Analytics for a PacketTunnel crash")
         }
       default:
         break
@@ -738,12 +764,41 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func reportStopped(failure: String?) {
+  private func reportStopped(failure: String?, errorDetail: String? = nil) {
     var report: [String: Any] = ["revision": commandRevision]
     if let failure {
       report["failure"] = failure
     }
+    if let errorDetail {
+      report["errorDetail"] = errorDetail
+    }
     serviceChannel.invokeMethod("stopped", arguments: report)
+  }
+
+  /// The full start error for the Dart log and the failure dialog:
+  /// domain + numeric code + the NEVPNError name when it is one +
+  /// the localized description. The old code returned only the
+  /// failure code ("service"), so a failed save could not be told
+  /// apart from a denied prompt, a stale manager, or a start throw.
+  /// NEVPNError codes: 1 configurationInvalid, 2 configurationDisabled,
+  /// 3 connectionFailed, 4 configurationStale,
+  /// 5 configurationReadWriteFailed, 6 configurationUnknown.
+  private static func startErrorDetail(for error: Error) -> String {
+    let ns = error as NSError
+    var name = ""
+    if ns.domain == NEVPNErrorDomain,
+       let code = NEVPNError(rawValue: ns.code) {
+      switch code {
+      case .configurationInvalid: name = " (configurationInvalid)"
+      case .configurationDisabled: name = " (configurationDisabled)"
+      case .connectionFailed: name = " (connectionFailed)"
+      case .configurationStale: name = " (configurationStale)"
+      case .configurationReadWriteFailed: name = " (configurationReadWriteFailed)"
+      case .configurationUnknown: name = " (configurationUnknown)"
+      @unknown default: name = " (unknown NEVPNError)"
+      }
+    }
+    return "\(ns.domain):\(ns.code)\(name) — \(ns.localizedDescription)"
   }
 
   private func failureCode(for error: Error) -> String {

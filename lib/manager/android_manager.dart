@@ -73,12 +73,15 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
   }
 
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {
     unawaited(ref.read(setupActionProvider.notifier).setRunning(false));
     if (failure != null) {
       dialogs.showBanner(failure.label, level: BannerLevel.error);
     }
-    super.onServiceStopped(failure);
+    super.onServiceStopped(failure, errorDetail);
   }
 
   @override

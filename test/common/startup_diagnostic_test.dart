@@ -152,4 +152,22 @@ void main() {
 
     expect(record?.stoppedAfterRunning, isTrue);
   });
+
+  test('configurationInvalid gets the re-sign guidance, other errors do not',
+      () {
+    final guidance = startupFailureGuidance(
+      'NEVPNErrorDomain:1 (configurationInvalid) — The configuration is invalid.',
+    );
+    expect(guidance, isNotNull);
+    expect(guidance, contains('重新签名安装'));
+    expect(guidance, contains('com.lumen.ios.PacketTunnel'));
+    expect(
+      startupFailureGuidance(
+        'NEVPNErrorDomain:3 (connectionFailed) — The connection failed.',
+      ),
+      isNull,
+    );
+    expect(startupFailureGuidance(null), isNull);
+    expect(startupFailureGuidance(''), isNull);
+  });
 }

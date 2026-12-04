@@ -11,6 +11,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/app_icon.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -127,6 +128,12 @@ class ServiceFaults extends _$ServiceFaults with AutoDisposeNotifierMixin {
 }
 
 @Riverpod(keepAlive: true)
+/// First line of every log export: the app version and the export time,
+/// so a file forwarded later is immediately recognizable as current or
+/// stale (same-day exports share the `FlClash_YYYY-MM-DD.log` name).
+String logsExportHeader(String version, DateTime exportedAt) =>
+    'FlClash $version — exported ${exportedAt.showFull}';
+
 class Logs extends _$Logs with AutoDisposeNotifierMixin {
   @override
   FixedList<Log> build() {
@@ -141,7 +148,11 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
   }
 
   Future<bool> exportLogs() async {
-    var logString = await encodeLogsTask(value.list);
+    var logString = '${logsExportHeader(
+      globalState.packageInfo.version,
+      DateTime.now(),
+    )}\n';
+    logString += await encodeLogsTask(value.list);
     // The extension's own startup record travels with the export: a
     // user-sent log then always carries the reason a VPN start failed,
     // even when the app log itself only has the generic banner.

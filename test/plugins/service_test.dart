@@ -13,11 +13,16 @@ import 'package:flutter_test/flutter_test.dart';
 class _RecordingStopListener with ServiceListener {
   var stops = 0;
   final failures = <ServiceStartFailure?>[];
+  final details = <String?>[];
 
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {
     stops++;
     failures.add(failure);
+    details.add(errorDetail);
   }
 }
 
@@ -25,7 +30,10 @@ class _ThrowingListener with ServiceListener {
   var called = false;
 
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {
     called = true;
     throw StateError('listener boom');
   }
@@ -37,7 +45,10 @@ class _MutatingListener with ServiceListener {
   _MutatingListener(this.target);
 
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {
     Service().removeListener(target);
   }
 }
@@ -177,12 +188,20 @@ void main() {
   group('stop reports', () {
     late _RecordingStopListener listener;
 
-    Future<void> reportStopped(Object? revision, {String? failure}) async {
+    Future<void> reportStopped(
+      Object? revision, {
+      String? failure,
+      String? errorDetail,
+    }) async {
       await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .handlePlatformMessage(
             channelName,
             codec.encodeMethodCall(
-              MethodCall('stopped', {'revision': revision, 'failure': failure}),
+              MethodCall('stopped', {
+                'revision': revision,
+                'failure': failure,
+                'errorDetail': errorDetail,
+              }),
             ),
             null,
           );
@@ -224,6 +243,34 @@ void main() {
       await reportStopped(lastRevision(), failure: 'vpn_permission');
 
       expect(listener.failures, [ServiceStartFailure.vpnPermission]);
+    });
+
+    test('a stopped report carries the Runner start error along', () async {
+      await Service().start();
+      const detail =
+          'NEVPNErrorDomain:1 (configurationInvalid) — The operation '
+          "couldn't be completed.";
+
+      await reportStopped(
+        lastRevision(),
+        failure: 'service',
+        errorDetail: detail,
+      );
+
+      expect(listener.failures, [ServiceStartFailure.service]);
+      expect(listener.details, [detail]);
+    });
+
+    test('an empty errorDetail is dropped', () async {
+      await Service().start();
+
+      await reportStopped(
+        lastRevision(),
+        failure: 'service',
+        errorDetail: '',
+      );
+
+      expect(listener.details, [null]);
     });
 
     test('a report older than the newest command is dropped', () async {

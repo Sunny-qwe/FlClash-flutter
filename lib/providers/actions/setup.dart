@@ -69,6 +69,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
   String? _lastStartupDiagnosticKey;
   DateTime? _lastStartupDiagnosticAt;
 
+  /// The Runner's full start error for the run in flight (domain +
+  /// code + description): the init failure (e.g. saveToPreferences)
+  /// or the stopped report's errorDetail. Cleared at the start of
+  /// every run so a dialog never shows a previous run's cause.
+  String? _latestStartErrorDetail;
+
   Future<void> _loadConfigWarnings() async {
     try {
       final warnings = await _core.getConfigWarnings();
@@ -379,6 +385,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
   }
 
   Future<void> _startCoreRunning(_RunRequest request) async {
+    _latestStartErrorDetail = null;
     try {
       await _setCoreRunning(request);
     } catch (error) {
@@ -387,6 +394,19 @@ class SetupAction extends _$SetupAction with ServiceListener {
       // refuses to start is diagnosed once, at the source. The generic
       // banner in _start's catch still shows; this adds the cause.
       if (_isCurrent(request)) {
+        // The init error carries the Runner's full start detail (e.g.
+        // the saveToPreferences domain/code): log it here, or the
+        // exported log only ever has the generic banner. A
+        // 'service_refused' error is the generic one — the Runner's
+        // stopped report already set the detail for that path, so
+        // it must not overwrite it.
+        if (!_isUnanswered(error)) {
+          _latestStartErrorDetail = compactError(error);
+        }
+        commonPrint.log(
+          'tunnel start failed: ${compactError(error)}',
+          logLevel: LogLevel.error,
+        );
         unawaited(_reportStartupFailure());
       }
       if (_isCurrent(request) || !_isUnanswered(error)) {
@@ -402,13 +422,19 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// is down either way, so the run ends here; only a start failure
   /// gets the diagnostic dialog.
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped([
+    ServiceStartFailure? failure,
+    String? errorDetail,
+  ]) {
     if (!system.isIOS) {
       return;
     }
+    if (errorDetail != null && errorDetail.isNotEmpty) {
+      _latestStartErrorDetail = errorDetail;
+    }
     unawaited(setRunning(false));
     unawaited(_reportStoppedTunnel());
-    super.onServiceStopped(failure);
+    super.onServiceStopped(failure, errorDetail);
   }
 
   /// A tunnel start that failed synchronously: the tunnel never came up
@@ -456,7 +482,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
           : startupDiagnosticLogText(record),
       logLevel: LogLevel.error,
     );
-    final text = startupDiagnosticDialogText(record);
+    // The Runner's start error (init failure or stopped report) joins
+    // the dialog: when the record is null it is the ONLY cause the
+    // user can see or copy.
+    final detail = _latestStartErrorDetail;
+    final guidance = startupFailureGuidance(detail);
+    final text = startupDiagnosticDialogText(record) +
+        (detail == null || detail.isEmpty ? '' : '\n启动错误：$detail') +
+        (guidance == null ? '' : '\n\n$guidance');
     bool? copyIt;
     try {
       copyIt = await dialogs.showMessage(

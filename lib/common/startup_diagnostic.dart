@@ -182,3 +182,20 @@ String startupDiagnosticDialogText(StartupDiagnostic? record) {
     for (final step in record.lastSteps) step,
   ].join('\n');
 }
+
+/// Guidance appended to the failure dialog when the Runner reports
+/// configurationInvalid: the system refused to SAVE the VPN config,
+/// which almost always means the signing profile used for this install
+/// does not grant the Network Extension (packet-tunnel) capability.
+/// The app cannot fix a profile itself — the user must re-sign with
+/// the profile that worked for the Swift builds. Returns null for any
+/// other error, so only this one case gets the extra paragraph.
+String? startupFailureGuidance(String? detail) {
+  if (detail == null || !detail.contains('configurationInvalid')) {
+    return null;
+  }
+  return '系统拒绝保存 VPN 配置：本次安装的签名描述文件可能未包含 Network '
+      'Extension（packet-tunnel）授权。请用之前能正常建配置的 Swift 版所用的'
+      '同一个描述文件重新签名安装，或在 SideKite 中确认描述文件包含 '
+      'com.lumen.ios.PacketTunnel 的 Network Extension 能力。';
+}

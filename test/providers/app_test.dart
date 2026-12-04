@@ -718,4 +718,13 @@ void main() {
       expect(capabilities.restricted, isFalse);
     });
   });
+
+  group('logsExportHeader', () {
+    test('names the version and the export time', () {
+      expect(
+        logsExportHeader('0.1.11', DateTime(2026, 12, 4, 15, 51, 30)),
+        'FlClash 0.1.11 — exported 2026-12-04 15:51:30',
+      );
+    });
+  });
 }
