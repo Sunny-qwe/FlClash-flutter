@@ -787,7 +787,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     let ns = error as NSError
     var name = ""
     if ns.domain == NEVPNErrorDomain,
-       let code = NEVPNError(rawValue: ns.code) {
+       let code = NEVPNError.Code(rawValue: ns.code) {
       switch code {
       case .configurationInvalid: name = " (configurationInvalid)"
       case .configurationDisabled: name = " (configurationDisabled)"
