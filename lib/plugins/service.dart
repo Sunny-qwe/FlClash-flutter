@@ -17,6 +17,12 @@ abstract mixin class ServiceListener {
     ServiceStartFailure? failure,
     String? errorDetail,
   ]) {}
+
+  /// The actual tunnel status flipped (v0.1.14): true when the tunnel is
+  /// connected and RPCs route to the extension core, false when they route
+  /// back to the in-app core. Fired from the Runner plugin's NEVPN status
+  /// observer; the Service dedupes repeats.
+  void onTunnelStatus(bool connected) {}
 }
 
 class Service {
@@ -49,6 +55,11 @@ class Service {
 
   int _commandRevision = 0;
   bool _startRequested = false;
+
+  /// Last tunnel status dispatched to listeners (v0.1.14). The Runner
+  /// plugin's status observer is registered per start, so the same status
+  /// can arrive repeatedly — only a change is dispatched.
+  bool? _lastTunnelStatus;
 
   @visibleForTesting
   static void resetInstance() {
@@ -91,6 +102,19 @@ class Service {
             'stop report',
             (listener) => listener.onServiceStopped(failure, errorDetail),
           );
+          break;
+        case 'status':
+          // v0.1.14: the Runner plugin reports the actual tunnel status
+          // (true = connected, RPCs route to the extension core). A
+          // non-bool argument is ignored; repeats are deduped.
+          final connected = call.arguments;
+          if (connected is bool && connected != _lastTunnelStatus) {
+            _lastTunnelStatus = connected;
+            _dispatch(
+              'tunnel status',
+              (listener) => listener.onTunnelStatus(connected),
+            );
+          }
           break;
         default:
           throw MissingPluginException();

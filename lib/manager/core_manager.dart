@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -24,7 +25,8 @@ class CoreManager extends ConsumerStatefulWidget {
   ConsumerState<CoreManager> createState() => _CoreContainerState();
 }
 
-class _CoreContainerState extends ConsumerState<CoreManager> {
+class _CoreContainerState extends ConsumerState<CoreManager>
+    with ServiceListener {
   CoreController get _core => ref.read(coreHandlerProvider);
 
   late final CounterDemand _demand = ref.read(connectionBookProvider).demand;
@@ -39,6 +41,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
   @override
   void initState() {
     super.initState();
+    service?.addListener(this);
     _demand.addListener(_syncConnectionCounters);
     _crashes = _core.crashes.listen(_onCrash);
     ref.read(updatingActionProvider.notifier);
@@ -107,6 +110,20 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
         ref.read(requestsProvider.notifier).closeAll();
       }
     }, fireImmediately: true);
+  }
+
+  /// v0.1.14: the tunnel route flipped (connected = RPCs now go to the
+  /// extension core, disconnected = back to the in-app core), so re-open
+  /// the feeds — they subscribe on whichever core serves RPCs now.
+  /// `_openFeeds` closes the old watches first. Only while the core is
+  /// connected: otherwise the `coreStatusProvider` listener above opens
+  /// the feeds when the core connects, routed by the then-current status.
+  @override
+  void onTunnelStatus(bool connected) {
+    if (!mounted) return;
+    if (ref.read(coreStatusProvider) == CoreStatus.connected) {
+      _openFeeds();
+    }
   }
 
   void _feed<T>(String name, Stream<T> stream, void Function(T value) onData) {
@@ -224,6 +241,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
 
   @override
   void dispose() {
+    service?.removeListener(this);
     _demand.removeListener(_syncConnectionCounters);
     unawaited(_crashes?.cancel());
     _closeFeeds();

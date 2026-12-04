@@ -53,6 +53,15 @@ class _MutatingListener with ServiceListener {
   }
 }
 
+class _RecordingStatusListener with ServiceListener {
+  final statuses = <bool>[];
+
+  @override
+  void onTunnelStatus(bool connected) {
+    statuses.add(connected);
+  }
+}
+
 class _ReportedLibrary implements ConcordLibrary {
   @override
   bool initialize() => true;
@@ -307,6 +316,48 @@ void main() {
       await reportStopped(lastRevision());
 
       expect(listener.stops, 1);
+    });
+  });
+
+  group('tunnel status reports', () {
+    late _RecordingStatusListener listener;
+
+    Future<void> reportStatus(bool connected) async {
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            channelName,
+            codec.encodeMethodCall(MethodCall('status', connected)),
+            null,
+          );
+    }
+
+    setUp(() {
+      // A fresh Service so the deduped last status starts unset.
+      Service.resetInstance();
+      listener = _RecordingStatusListener();
+      Service().addListener(listener);
+    });
+
+    tearDown(() => Service().removeListener(listener));
+
+    test('a connected status reaches listeners', () async {
+      await reportStatus(true);
+
+      expect(listener.statuses, [true]);
+    });
+
+    test('a repeated status is not dispatched again', () async {
+      await reportStatus(true);
+      await reportStatus(true);
+
+      expect(listener.statuses, [true]);
+    });
+
+    test('a status change is dispatched', () async {
+      await reportStatus(true);
+      await reportStatus(false);
+
+      expect(listener.statuses, [true, false]);
     });
   });
 

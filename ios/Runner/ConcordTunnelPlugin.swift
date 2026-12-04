@@ -912,8 +912,14 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         if self.connectedAt == nil {
           self.connectedAt = Date()
         }
+        // v0.1.14: the route flipped to the extension core — tell Dart
+        // so it re-opens its feeds there. (Dart dedupes repeats; this
+        // observer is registered per start.)
+        serviceChannel.invokeMethod("status", arguments: true)
       case .disconnected, .invalid:
         self.connectedAt = nil
+        // v0.1.14: the route flipped back to the in-app core.
+        serviceChannel.invokeMethod("status", arguments: false)
         if self.startRequested {
           self.startRequested = false
           // No error object exists on this path: the tunnel dropped

@@ -1762,7 +1762,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         if (object["method"] as? String) == "$/event" {
-            enqueuePushedFrame(data)
+            // v0.1.14: only forward events Dart itself subscribed to. The
+            // extension's own streams (traffic/connection/log/dns/proxy/
+            // route/events/engine, tracked in `subscriptions`) share the
+            // sub-id space with Dart's in-app-core watches — both sessions
+            // number subs from 1 — so forwarding them makes Dart misdecode
+            // them (the dns.watch flood) and corrupts its feeds. delay.run
+            // events are NOT in `subscriptions` (tracked via `delayRun`),
+            // so they keep flowing to Dart.
+            if let params = object["params"] as? [String: Any],
+               let sub = (params["sub"] as? NSNumber)?.intValue,
+               subscriptions[sub] == nil {
+                enqueuePushedFrame(data)
+            }
             handleStreamEvent(params: object["params"] as? [String: Any])
             return
         }
