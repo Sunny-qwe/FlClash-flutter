@@ -47,10 +47,13 @@ import os
 // Packet pump (Option B, no fd involved) — REMOVED in v0.2.144: the
 // fd path (trial v0.2.93) replaced it and the pump was never invoked
 // after that. The old path lives in the backup tree
-// concord-ios-ui-0.2.92-backup-packet-channel. The packet channel
-// itself (concord_ios_packet_channel_open/close + tun.start on a
-// fresh channel) is still used by restartChannelTun; only the Swift
-// pump (startPump/readNextPackets/handleInbound/drainOutbound) is gone.
+// concord-ios-ui-0.2.92-backup-packet-channel. The Swift pump
+// (startPump/readNextPackets/handleInbound/drainOutbound) is gone,
+// and since v0.1.15 the packet channel itself is unused too:
+// restartChannelTun rebuilds a dead runner on the inherited-fd
+// path (re-adopt + tun.start), never on a packet channel — the
+// channel bridge does not deliver packets, so a runner rebuilt on
+// it would look alive and pass nothing.
 //
 // Extension <-> app IPC (the app loads the core only for delay
 // tests with the VPN off; see AppCore.swift):
@@ -214,7 +217,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private var session: UInt64 = 0
-    private var channelHandle: UInt64 = 0
     private var nextRequestID = 1
     private var pending: [Int: PendingRequest] = [:]
     private var subscriptions: [Int: StreamKind] = [:]
@@ -235,7 +237,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let framesDirName = "frames"
 
     // Config B1 — the fingerprint of the core's (tun, tun_inet4,
-    // ipv6) triple the CURRENT channel runner was started with
+    // ipv6) triple the CURRENT TUN runner was started with
     // (see tunTripleFingerprint). reconcile_tun kills the runner
     // whenever a live apply/patch moves that triple, so after
     // forwarding one, maybeRestartChannelTun compares fingerprints
@@ -1529,10 +1531,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Must be called on coreQueue (all callers dispatch there):
     /// `pending` / `subscriptions` are only touched on that queue.
     private func tearDownCore() {
-        if channelHandle != 0 {
-            concord_ios_packet_channel_close(channelHandle)
-            channelHandle = 0
-        }
         if session != 0 {
             concord_ios_close_session(session)
             session = 0
@@ -1560,10 +1558,38 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         guard var request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
-              request["method"] as? String != nil,
-              let appID = (request["id"] as? NSNumber)?.intValue else {
+              let method = request["method"] as? String else {
             // Return an explicit protocol error, never an indistinguishable nil reply.
             completionHandler?(errorEnvelope(id: nil, message: "无效的扩展请求：需要 method 和数字 id"))
+            return
+        }
+        guard let appID = (request["id"] as? NSNumber)?.intValue else {
+            // No numeric id: a JSON-RPC notification, not a request.
+            // Dart's CoreClient sends exactly two (core_client.dart
+            // `_notify`, fire-and-forget): $/credit — the flow-control
+            // top-up every watch depends on (a watch opens with
+            // credit 0; without the top-up the core pumps nothing
+            // past the opening snapshot) — and $/cancel. Before
+            // v0.1.15 the guard above rejected every id-less frame
+            // with an error envelope, so once the feeds moved to the
+            // extension core (v0.1.14) Dart's watches starved at
+            // credit 0: connections pinned at 0 and the request/DNS
+            // counters frozen at their in-app-core totals, while
+            // id-carrying requests (delay tests, proxy groups) kept
+            // working. Forward the two notifications verbatim over
+            // sendCoreNotification — the same path the extension's
+            // own stream top-ups use — and answer nothing: a
+            // notification expects no reply, and the Runner drops a
+            // nil reply instead of forwarding it to Dart. Any other
+            // id-less frame is still rejected, exactly as before.
+            if method == "$/credit" || method == "$/cancel" {
+                sendCoreNotification(
+                    method: method,
+                    params: (request["params"] as? [String: Any]) ?? [:])
+                completionHandler?(nil)
+            } else {
+                completionHandler?(errorEnvelope(id: nil, message: "无效的扩展请求：需要 method 和数字 id"))
+            }
             return
         }
         // v0.2.189 (G33): the app's onlyStatisticsProxy flip —
@@ -2324,7 +2350,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ///
     /// Zero-traffic fallback (v0.2.174, F3): tun.start success with
     /// no traffic totals 90 s after boot rebuilds the TUN runner
-    /// once through the packet-channel path (see the tick body).
+    /// once through the inherited-fd restart path (see the tick body).
     private func startWatchdog() {
         lastCoreMessageAt = Date()
         lastRpcReplyAt = Date()
@@ -2343,21 +2369,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // v0.2.174 (F3): tun.start succeeded but the data
             // plane never moved — no traffic totals 90 s after
             // boot. Rebuild the runner ONCE through the
-            // packet-channel path; if traffic still does not
-            // move, the F2 watchdog below cancels the tunnel
-            // when the core also stops answering RPCs. A
+            // inherited-fd restart (restartChannelTun; before
+            // v0.1.15 this rebuilt on a fresh packet channel —
+            // a bridge that delivers no packets — and locked
+            // the data plane onto that dead path for the rest
+            // of the run); if traffic still does not move, the
+            // F2 watchdog below cancels the tunnel when the
+            // core also stops answering RPCs. A
             // healthy-but-idle tunnel can trip this once (a
             // live iPhone almost always moves some traffic
             // within 90 s of boot); the rebuild is transparent
-            // — same tunnel, fresh channel — and the one-shot
-            // flag never repeats it.
+            // — same tunnel, same fd, fresh core runner — and
+            // the one-shot flag never repeats it.
             if !self.zeroTrafficRestartAttempted,
                let started = self.tunStartAt,
                Date().timeIntervalSince(started) >= 90,
                (self.lastTrafficTotals == nil ||
                 (self.lastTrafficTotals?.totalUp == 0 && self.lastTrafficTotals?.totalDown == 0)) {
                 self.zeroTrafficRestartAttempted = true
-                Self.log.error("watchdog: zero traffic 90s after tun.start (totals \(String(describing: self.lastTrafficTotals))); rebuilding TUN runner once via packet channel")
+                Self.log.error("watchdog: zero traffic 90s after tun.start (totals \(String(describing: self.lastTrafficTotals))); rebuilding TUN runner once via inherited fd")
                 Task { [weak self] in
                     guard let self else { return }
                     do {
@@ -2436,7 +2466,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         memoryPressureSource = source
     }
 
-    // MARK: - Config B1: re-start the channel TUN runner after a live apply/patch
+    // MARK: - Config B1: re-start the TUN runner after a live apply/patch
     //
     // Verified against the pinned core (165154c):
     //   * crates/engine/src/engine/tun.rs reconcile_tun(): after every
@@ -2448,19 +2478,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     //     is false it returns with NO runner, and when true it tries
     //     DeviceSource::Create — which cannot succeed on iOS
     //     (tun-rs has no DeviceBuilder there). Either way the
-    //     packet-channel runner this extension started is dead, and
+    //     TUN runner this extension started is dead, and
     //     nothing restarts it: the VPN still shows connected while
     //     traffic goes direct. tun_inet4 comes from the DNS
     //     fake-ip-range (crates/engine/src/tun.rs inet4_of), so a
     //     fake-ip-range change kills it too.
-    //   * The channel device half is consumed by the FIRST tun.start
-    //     (crates/api/src/channels.rs take_device() returns None
-    //     afterwards), so a re-start MUST open a fresh channel —
-    //     re-invoking tun.start with the old handle fails with
-    //     not_found("handle"). start_channel_tun() closes the old
-    //     runner, starts a new one on the fresh device, and — while
-    //     the engine runs — resets resolver connections and the
-    //     route table, i.e. it restores the data plane.
+    //   * A consumed tun.start handle cannot be re-used (the device
+    //     half is taken by the first tun.start), so a re-start must
+    //     hand the core a FRESH device. On the inherited path that
+    //     means re-adopting the utun fd (concord_ios_adopt_fd) and
+    //     re-running tun.start with the boot params — what
+    //     restartChannelTun does since v0.1.15. (Before v0.1.15 the
+    //     re-start opened a fresh packet channel instead; that
+    //     bridge delivers no packets, so the "restored" runner
+    //     passed nothing.)
     // The fingerprint below tracks the triple as the extension can
     // see it (profile bytes + overlay/patch tun fragment + effective
     // fake-ip-range + ipv6 sources + tunnel.json values feeding
@@ -2474,7 +2505,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // `tun: {enable: false}` is indistinguishable from the default
     // (no tun section) without a YAML parser, so the runner is
     // restarted anyway — matching startup, which also starts the
-    // channel runner regardless of the profile's tun.enable (only
+    // TUN runner regardless of the profile's tun.enable (only
     // tunnel.json's `enabled` gates it); (b) a live IPv6 flip is
     // only half-fixed — the runner is restarted with the new
     // addresses, but the NE interface's IPv6 settings are built at
@@ -2636,13 +2667,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// After a forwarded config.apply / config.patch succeeded,
-    /// re-start the channel TUN runner when the triple moved.
+    /// re-start the TUN runner when the triple moved.
     /// No-op when nothing tun-relevant changed, when TUN is
     /// intentionally off, or when there is no runner to restore.
     /// A failed re-start never fails the apply (it succeeded) —
     /// it records the honest "需要重启 VPN" state instead.
     private func maybeRestartChannelTun(after request: [String: Any]) async {
-        guard session != 0, channelHandle != 0, !isStopping else { return }
+        // The fingerprint baseline is the "a TUN runner is live"
+        // state: boot sets it right after its tun.start succeeds,
+        // and every successful re-start below refreshes it. Nil
+        // means no runner was started this run, so there is nothing
+        // to restore. Before v0.1.15 this guarded on
+        // `channelHandle != 0` — a packet-channel handle the
+        // inherited-fd boot never assigns — so for every normally
+        // started tunnel the check was a permanent no-op, and it
+        // returned BEFORE the restart-needed record below could be
+        // written: a killed data plane was neither restarted nor
+        // reported.
+        guard session != 0, channelTunFingerprint != nil, !isStopping else { return }
         let method = request["method"] as? String ?? ""
         let overlay = request["overlay"] as? [String: Any]
         let patchParams = method == "config.patch"
@@ -2668,13 +2710,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// Opens a FRESH packet channel and re-runs tun.start on it
-    /// (the old handle's device half was consumed by the first
-    /// tun.start and cannot be re-used). On success the pump is
-    /// swapped onto the new channel and the old channel is closed;
-    /// on failure the new channel is closed and the old handle is
-    /// left alone (its runner is already dead — the caller records
-    /// the restart-needed state instead of pretending otherwise).
+    /// Rebuilds the TUN runner on the inherited-fd path — the same
+    /// data path bootCore uses: re-scan the utun fds, re-adopt one,
+    /// and re-run tun.start with the boot params (tunStartParams).
+    /// A consumed tun.start handle cannot be re-used, but the fd
+    /// can: concord_ios_adopt_fd hands the core a fresh device for
+    /// it. A live apply never touches the network settings, so the
+    /// interface — and its fd — is still there; prefer the fd boot
+    /// adopted when it is still open (a mid-run scan cannot tell a
+    /// "new" fd from a stale one the way boot's pre/post-settings
+    /// snapshots can), else the highest current fd, mirroring
+    /// boot's fallback.
+    ///
+    /// Before v0.1.15 this opened a FRESH packet channel and re-ran
+    /// tun.start on it. That bridge does not deliver packets (its
+    /// Swift pump was removed in v0.2.144 — see the boot comment),
+    /// so a "successful" rebuild moved the data plane onto a path
+    /// that passes nothing, for the rest of the run.
     private func restartChannelTun() async throws {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else {
@@ -2684,22 +2736,33 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard tun.enabled else {
             throw TunnelSetupError.tunDisabled
         }
-        let oldHandle = channelHandle
-        let newHandle = concord_ios_packet_channel_open()
-        guard newHandle != 0 else {
-            throw TunnelSetupError.channelFailed
+        let currentFds = utunFileDescriptors()
+        let tunFd: Int32
+        if let adopted = adoptedTunFd, currentFds.contains(adopted) {
+            tunFd = adopted
+        } else if let highest = currentFds.max() {
+            tunFd = highest
+        } else {
+            throw TunnelSetupError.tunFdNotFound
         }
-        do {
-            let params = tunStartParams(handle: newHandle, tun: tun)
-            _ = try await sendCoreRequest(method: "tun.start", params: params, timeoutSeconds: 60)
-        } catch {
-            concord_ios_packet_channel_close(newHandle)
-            throw error
+        let handle = concord_ios_adopt_fd(tunFd)
+        guard handle != 0 else {
+            throw TunnelSetupError.tunAdoptFailed
         }
-        channelHandle = newHandle
-        if oldHandle != 0 {
-            concord_ios_packet_channel_close(oldHandle)
-        }
+        adoptedTunFd = tunFd
+        let params = tunStartParams(handle: handle, tun: tun)
+        _ = try await sendCoreRequest(method: "tun.start", params: params, timeoutSeconds: 60)
+        // The same post-start bookkeeping boot does: the watchdog's
+        // zero-traffic window restarts from the rebuild, and the
+        // dead runner's totals must not count as signs of life.
+        // zeroTrafficRestartAttempted is deliberately NOT reset
+        // here — the watchdog sets it before calling (its one-shot
+        // semantics survive a rebuild), and a live-apply rebuild
+        // does not re-arm it either.
+        tunStartAt = Date()
+        lastTrafficTotals = nil
+        lastTrafficEventAt = nil
+        Self.log.info("TUN runner rebuilt on inherited fd \(tunFd, privacy: .public)")
     }
 
     /// Writes the restart-needed flag for the app's Dashboard
