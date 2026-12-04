@@ -110,6 +110,16 @@ class CoreAction extends _$CoreAction {
     if (!isInit) {
       await _core.init(version);
     } else {
+      // The engine is already initialized, so _core.init() — and with it
+      // ensureAppGroupGeo() — is skipped: geo files missing from the App
+      // Group stay missing until the next cold start. That is the
+      // existing behaviour; this log just makes the skip visible instead
+      // of silent.
+      commonPrint.log(
+        'engine already initialized — skipping _core.init, geo seeding '
+        'not re-run',
+        logLevel: LogLevel.warning,
+      );
       await ref.read(proxiesActionProvider.notifier).updateGroups();
       await ref.read(providersProvider.notifier).syncProviders();
     }

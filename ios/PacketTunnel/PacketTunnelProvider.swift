@@ -89,41 +89,43 @@ import os
 //     the extension re-subscribes that stream and replaces the table
 //     from the new snapshot.
 //
-// MITM overlay: config.patch has NO mitm field, and the profile YAML is
-// the user's file (the app does not rewrite it). The MITM section
-// therefore travels in config.apply's `overlay` ("the profile gives only
-// proxies, proxy-groups, sub-rules and rules; every other key comes from
-// here" — upstream crates/proto/src/types/config.rs). The app writes the
-// user's MITM choices to the shared mitm.json
+// MITM overlay: config.patch has NO mitm field. On the Swift path the
+// profile YAML is the user's file (the app does not rewrite it), so the
+// MITM section travels in config.apply's `overlay` ("the profile gives
+// only proxies, proxy-groups, sub-rules and rules; every other key comes
+// from here" — upstream crates/proto/src/types/config.rs). On the
+// Flutter path the app DOES rewrite the YAML — _makeRealProfileTask
+// (lib/common/task.dart) builds the whole `mitm` section, modules and
+// `module-policy` included — and extensionConfigYaml
+// (lib/common/yaml.dart) passes it through to this extension, so the
+// overlay carries no MITM module state of its own (see moduleMitmJSON
+// below). The Swift app writes the user's MITM choices to the shared
+// mitm.json
 // ({"enable": ..., "hostname": [...], "decrypt-tls": ...,
 //   "ca-fingerprint": ...} — the RawConfig keys of
 // crates/mitm/src/config.rs); this extension merges it as
 // {"mitm": <mitm.json>} into every config.apply that has no overlay of
 // its own, including its own startup apply. MITM modules add a second
 // file, module-mitm.json (MitmModuleStore: the merged lists + rules of
-// the enabled modules, in order); mergedMitmOverlay() puts the user's
-// hostnames first and appends the modules' lists, and the module rules
-// travel as the overlay's top-level "rules" — the core prepends
-// overlay rules before the profile's own (upstream
-// crates/config/src/merge.rs: rules_after), exactly like FlClash's
-// rawConfig['rules'] = [...mitm.rules, ...rules]. The same file also
-// carries what the lists alone cannot: "h2" (a module asking for
-// HTTP/2 turns mitm.h2 on), "rule-providers" (the profile's providers
-// merged with the modules' — the overlay replaces the profile's
-// wholesale, so a rule must never name a provider the overlay does
-// not carry, or config.apply fails with `rule set […] not found`),
-// "module-rule-providers" (the module-only map, used when
-// "profileDigest" no longer matches config.yaml, i.e. the profile
-// changed since the file was written), and "network" (the modules'
-// DNS / hosts / TUN-route edits, applied here onto dns.json /
-// hosts.json / the tun overrides — the profile's own sections never
-// reach the core, so those files ARE the lists the edits run over).
+// the enabled modules, in order). On the Flutter path Dart never
+// writes module-mitm.json — modules travel as `mitm.modules[]` in the
+// YAML and the Core parses them itself — so this extension ignores
+// the file outright (moduleMitmJSON() below returns nil): its lists,
+// rules, "h2", "rule-providers", "module-rule-providers" and
+// "network" edits never enter the overlay, and no `module-policy`
+// is emitted here. That is deliberate, not a missing mirror of Swift
+// 249: Swift's YAML carries no `mitm.modules[]`, so its overlay is
+// its only module channel; Flutter's YAML carries both the modules
+// and the resolved policy, and a non-empty overlay `mitm` would
+// replace the YAML's `mitm` wholesale (upstream merge.rs) and drop
+// them. The Core applies the module rules from `module_texts`
+// itself; the YAML's top-level `rules` never carry them.
 // A module's proxy-bypass ask (bypass-domain) is not applied: the
 // core calls it "the host's proxy bypass list" and this host is a
 // packet tunnel with no such list. Module scripts and
 // map-local files live in <home>/mitm/resources/ (the core's resources
 // directory, home being this container), so the core reads them by the
-// content-hash names the module-mitm.json lines name. The DNS choices
+// content-hash names the module's lines name. The DNS choices
 // travel the same way: the app writes dns.json (DnsConfig keys,
 // kebab-case — "enhanced-mode", "fake-ip-range", upstream
 // crates/config/src/dns.rs) and the extension merges it as
@@ -169,7 +171,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let appGroupID = "group.434fff4c253add77.1"
     private let configFileName = "config.yaml"
     private let mitmFileName = "mitm.json"
-    private let moduleMitmFileName = "module-mitm.json"
     private let dnsFileName = "dns.json"
     private let ntpFileName = "ntp.json"
     private let snifferFileName = "sniffer.json"
@@ -2911,40 +2912,86 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return true
     }
 
-    /// The MITM overlay for config.apply: the user's own mitm.json
-    /// first, then the enabled modules' merged lists from
-    /// module-mitm.json (user hostnames first, so an exclusion the
-    /// user wrote holds against any module — FlClash's
-    /// mergeMitmModules). Nil when neither file exists.
-    private func mergedMitmOverlay() -> [String: Any]? {
-        let user = readSharedJSON(name: mitmFileName)
-        let modules = readSharedJSON(name: moduleMitmFileName)
-        guard user != nil || modules != nil else { return nil }
-        var mitm = user ?? [:]
-        let hosts = (user?["hostname"] as? [String] ?? [])
-            + (modules?["hostname"] as? [String] ?? [])
-        mitm["hostname"] = hosts
-        for key in ["url-rewrite", "header-rewrite", "body-rewrite", "map-local", "script", "skip-server-cert-verify-hostname", "client-source-address", "request-body-mock"] {
-            let merged = (user?[key] as? [String] ?? []) + (modules?[key] as? [String] ?? [])
-            if merged.isEmpty {
-                mitm.removeValue(forKey: key)
-            } else {
-                mitm[key] = merged
-            }
-        }
-        // h2: a module asking for HTTP/2 turns it on (OR with the
-        // user's own switch — the module's ask wins, like its lists).
-        if (user?["h2"] as? Bool) == true || (modules?["h2"] as? Bool) == true {
-            mitm["h2"] = true
-        }
-        return mitm
-    }
+    /// module-mitm.json, deliberately never read on the Flutter path.
+    ///
+    /// Decision (v0.1.11, part 2 — Option C): the extension does NOT
+    /// emit mitm.module-policy, and does NOT source any module state
+    /// from this file. The reasons, all verified in code:
+    ///
+    /// - Dart never writes this file (lib/common/mitm_sync.dart).
+    ///   Any copy in the App Group is Swift-era stale, and the app
+    ///   already quarantines it at startup
+    ///   (CoreController.cleanupLegacyOverlayFiles,
+    ///   lib/core/controller.dart: the file is in
+    ///   legacyOverlayFileNames). Reading it here would re-inject
+    ///   stale module rules, lists, network edits and providers
+    ///   into every config.apply — a stale rule naming a proxy or
+    ///   policy the current config no longer has rejects the whole
+    ///   apply (the 2026-12-04 13:24 failure mechanism).
+    /// - The YAML already carries both halves of the module channel:
+    ///   `mitm.modules[]` (lib/common/task.dart, _makeRealProfileTask)
+    ///   and the resolved `mitm.module-policy` (same function), and
+    ///   extensionConfigYaml (lib/common/yaml.dart) passes the `mitm`
+    ///   section through untouched — only provider `path`s are
+    ///   stripped. The Core parses the module texts itself out of
+    ///   its own home (`<home>/mitm/modules/`, upstream
+    ///   `module_texts`) on config.apply; the host only maps the
+    ///   policy names the module rules leave to it
+    ///   (MitmModuleRead.namedPolicies). The YAML's top-level
+    ///   `rules` never carry module rules
+    ///   (test/common/task_test.dart), so there is nothing here to
+    ///   map a policy for.
+    /// - Swift 249 needs the overlay path only because its YAML
+    ///   carries neither `mitm.modules[]` nor `module-policy`
+    ///   (CustomProfileStore.buildConfigYAML emits no `mitm`
+    ///   section at all — its module flow is module-mitm.json plus
+    ///   exit-targets.json, overlay-only). "Mirror Swift 249"
+    ///   therefore does NOT mean copying its five `module-policy`
+    ///   lines: emitting one here would need a non-empty overlay
+    ///   `mitm`, and the overlay replaces the profile's `mitm`
+    ///   wholesale (upstream merge.rs, per the header comment and
+    ///   lib/common/mitm_sync.dart) — which would DROP the YAML's
+    ///   own `modules[]` and `module-policy`, the opposite of the
+    ///   goal. And the overlay's top-level module rules would
+    ///   double-apply: the Core already applies them from
+    ///   `module_texts`.
+    /// - What the Core itself does with module rules / rule-sets
+    ///   from `module_texts` is not verifiable from this VM (no
+    ///   Rust core source here); this guard is chosen precisely
+    ///   because it cannot break the YAML path — it only stops the
+    ///   extension from adding a second, stale copy of it. The
+    ///   in-app Core applies the built config itself
+    ///   (CoreController.setupConfig passes the built rawConfig as
+    ///   the apply overlay), so the extension must see the same
+    ///   config, not a stale overlay of the module channel.
+    ///
+    /// Returns nil always. If a future Dart version ever writes
+    /// this file, delete this guard and read it again.
+    private func moduleMitmJSON() -> [String: Any]? { nil }
+
+    /// The MITM overlay for config.apply.
+    ///
+    /// Returns nil always, deliberately. Flutter's generated YAML
+    /// always carries a complete `mitm` section (coreJson + modules[]
+    /// + resolved module-policy, task.dart), so an overlay mitm can
+    /// only ever HURT: a non-empty overlay `mitm` replaces the
+    /// profile's `mitm` wholesale (core merge.rs), dropping the
+    /// YAML's own modules[] + module-policy. The only file this
+    /// ever reads is a stale Swift-era mitm.json left in the shared
+    /// container (Dart never writes it; the startup cleanup moves
+    /// it to legacy-backup-* but init-skipped paths can leave it
+    /// behind). The modules' half is always nil too
+    /// (moduleMitmJSON() above; the YAML carries the modules).
+    /// If a future Dart version ever needs an overlay mitm, delete
+    /// this guard and read it again — with a freshness check.
+    private func mergedMitmOverlay() -> [String: Any]? { nil }
 
     /// The enabled modules' merged rules, for the overlay's
     /// top-level "rules" (the core prepends them before the
-    /// profile's own rules). Nil when there are none.
+    /// profile's own rules). Always nil on the Flutter path:
+    /// moduleMitmJSON() never returns a file to read rules from.
     private func moduleRules() -> [String]? {
-        guard let modules = readSharedJSON(name: moduleMitmFileName),
+        guard let modules = moduleMitmJSON(),
               let rules = modules["rules"] as? [String], !rules.isEmpty else { return nil }
         return rules
     }
@@ -3002,8 +3049,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // written here.
 
     /// The merged module network edits from module-mitm.json, if any.
+    /// Always nil on the Flutter path (moduleMitmJSON()).
     private func moduleNetwork() -> [String: Any]? {
-        guard let modules = readSharedJSON(name: moduleMitmFileName),
+        guard let modules = moduleMitmJSON(),
               let network = modules["network"] as? [String: Any], !network.isEmpty else { return nil }
         return network
     }
@@ -3102,10 +3150,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// the module-only map keeps the module rules working while
     /// the profile's own providers wait for the next module
     /// refresh (nothing re-reads the new profile's providers on a
-    /// switch — see the report). Nil when the file carries no
-    /// providers at all.
+    /// switch — see the report). Always nil on the Flutter path
+    /// (moduleMitmJSON()): the profile's own providers come from
+    /// the YAML.
     private func moduleRuleProviders() -> [String: Any]? {
-        guard let modules = readSharedJSON(name: moduleMitmFileName),
+        guard let modules = moduleMitmJSON(),
               let merged = modules["rule-providers"] as? [String: Any], !merged.isEmpty else { return nil }
         if let digest = modules["profileDigest"] as? String,
            digest == profileDigestNow() {

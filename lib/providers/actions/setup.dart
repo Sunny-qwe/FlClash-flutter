@@ -46,7 +46,7 @@ int _nextRunTime(int? shown, Duration elapsed) {
 }
 
 @Riverpod(keepAlive: true)
-class SetupAction extends _$SetupAction {
+class SetupAction extends _$SetupAction with ServiceListener {
   CoreController get _core => ref.read(coreHandlerProvider);
 
   Timer? _runtimeTimer;
@@ -63,6 +63,12 @@ class SetupAction extends _$SetupAction {
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
 
+  /// The last startup diagnostic already logged and shown, so the sync
+  /// start failure and the Runner's stopped report for the same run do
+  /// not produce two identical dialogs.
+  String? _lastStartupDiagnosticKey;
+  DateTime? _lastStartupDiagnosticAt;
+
   Future<void> _loadConfigWarnings() async {
     try {
       final warnings = await _core.getConfigWarnings();
@@ -78,6 +84,15 @@ class SetupAction extends _$SetupAction {
   @override
   void build() {
     ref.onDispose(_stopRuntimeTicker);
+    // iOS only: AndroidManager owns the stopped report on Android. On
+    // iOS no one else listens, and the report is the only signal that a
+    // tunnel which started (startVPNTunnel returned true) later died in
+    // the extension — e.g. config.apply rejected — with the cause in
+    // vpn-startup.json.
+    if (system.isIOS) {
+      service?.addListener(this);
+      ref.onDispose(() => service?.removeListener(this));
+    }
     ref.listen(trafficsProvider, (_, _) => _tickWithTraffic());
     ref.listen(appVisibleProvider, (_, _) => _syncRuntimeTicker());
     ref.listen(screensSeenProvider, (_, _) => _syncRuntimeTicker());
@@ -367,9 +382,94 @@ class SetupAction extends _$SetupAction {
     try {
       await _setCoreRunning(request);
     } catch (error) {
+      // Both start paths funnel through here — the initialize path via
+      // preloadInvoke and the plain path directly — so a tunnel that
+      // refuses to start is diagnosed once, at the source. The generic
+      // banner in _start's catch still shows; this adds the cause.
+      if (_isCurrent(request)) {
+        unawaited(_reportStartupFailure());
+      }
       if (_isCurrent(request) || !_isUnanswered(error)) {
         rethrow;
       }
+    }
+  }
+
+  /// The Runner's stopped report: a start the tunnel dropped, either
+  /// synchronously (startVPNTunnel threw, so _startCoreRunning already
+  /// reported it — the dedupe below drops the repeat) or after it came
+  /// up (the extension died, e.g. config.apply rejected). The tunnel
+  /// is down either way, so the run ends here; only a start failure
+  /// gets the diagnostic dialog.
+  @override
+  void onServiceStopped([ServiceStartFailure? failure]) {
+    if (!system.isIOS) {
+      return;
+    }
+    unawaited(setRunning(false));
+    unawaited(_reportStoppedTunnel());
+    super.onServiceStopped(failure);
+  }
+
+  /// A tunnel start that failed synchronously: the tunnel never came up
+  /// this run, so a record saying it was running then stopped can only
+  /// be stale — from the previous run — and reads as "no record".
+  Future<void> _reportStartupFailure() async {
+    final record = await readStartupDiagnostic();
+    await _showStartupDiagnostic(
+      record?.stoppedAfterRunning == true ? null : record,
+    );
+  }
+
+  /// A tunnel the Runner reports stopped after the start call returned:
+  /// only a start failure if it never reached running. A tunnel that
+  /// was up and then stopped (user/system stop) is not a failure and
+  /// gets no dialog — the run just ends.
+  Future<void> _reportStoppedTunnel() async {
+    final record = await readStartupDiagnostic();
+    if (record?.stoppedAfterRunning == true) {
+      return;
+    }
+    await _showStartupDiagnostic(record);
+  }
+
+  /// Logs the extension's startup record (or its absence) into the app
+  /// log and shows it in a copyable dialog. Never throws: without a
+  /// navigator context yet the log still carries the cause.
+  Future<void> _showStartupDiagnostic(StartupDiagnostic? record) async {
+    final key = record == null
+        ? 'none'
+        : '${record.id}:${record.stage}:${record.date.millisecondsSinceEpoch}';
+    final now = DateTime.now();
+    final lastAt = _lastStartupDiagnosticAt;
+    if (key == _lastStartupDiagnosticKey &&
+        lastAt != null &&
+        now.difference(lastAt) < const Duration(seconds: 60)) {
+      return;
+    }
+    _lastStartupDiagnosticKey = key;
+    _lastStartupDiagnosticAt = now;
+    commonPrint.log(
+      record == null
+          ? 'vpn-startup: no record for this run (the extension never '
+                'started, or the Runner never handed it the tunnel)'
+          : startupDiagnosticLogText(record),
+      logLevel: LogLevel.error,
+    );
+    final text = startupDiagnosticDialogText(record);
+    bool? copyIt;
+    try {
+      copyIt = await dialogs.showMessage(
+        title: 'VPN 启动失败原因',
+        message: TextSpan(text: text),
+        confirmText: currentAppLocalizations.copy,
+        cancelText: currentAppLocalizations.close,
+      );
+    } catch (_) {
+      return;
+    }
+    if (copyIt == true) {
+      await dialogs.copy(text);
     }
   }
 

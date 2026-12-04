@@ -419,7 +419,12 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
         .map((item) => item.definition)
         .toList();
   }
-  final policies = <String>{for (final module in modules) ...module.policies};
+  // Only enabled modules contribute policies: a disabled module must
+  // never land a policy name in mitm.module-policy (its policies are
+  // empty by construction today, but this must not depend on that).
+  final policies = <String>{
+    for (final module in modules.where((m) => m.enabled)) ...module.policies,
+  };
   if (policies.isNotEmpty) {
     final exitTarget = exitTargetResolver(
       targets: data.exitTargets,

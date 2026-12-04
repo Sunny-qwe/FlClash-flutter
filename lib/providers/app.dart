@@ -141,7 +141,15 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
   }
 
   Future<bool> exportLogs() async {
-    final logString = await encodeLogsTask(value.list);
+    var logString = await encodeLogsTask(value.list);
+    // The extension's own startup record travels with the export: a
+    // user-sent log then always carries the reason a VPN start failed,
+    // even when the app log itself only has the generic banner.
+    final startupRaw = await readStartupDiagnosticRaw();
+    logString += '\n\n--- $startupDiagnosticFileName ---\n';
+    logString +=
+        startupRaw ??
+        '(no $startupDiagnosticFileName: the extension left no startup record)';
     final tempFilePath = await appPath.tempFilePath;
     final file = File(tempFilePath);
     await file.safeWriteAsString(logString);

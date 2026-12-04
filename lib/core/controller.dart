@@ -102,6 +102,10 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
       return;
     }
     if (container == null) {
+      commonPrint.log(
+        'App Group container unavailable, geo seeding skipped',
+        logLevel: LogLevel.warning,
+      );
       return;
     }
     const geoFileNameList = [MMDB, GEOSITE];
@@ -141,10 +145,97 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     }
   }
 
+  /// The overlay files the Swift app used to write into the shared App
+  /// Group container, named after the PacketTunnelProvider constants that
+  /// read them (see ios/PacketTunnel/PacketTunnelProvider.swift).
+  ///
+  /// The extension merges these into every config.apply — mitm.json,
+  /// module-mitm.json, added-rules.json, overrides.json and the section
+  /// overlays — while the Flutter app never writes or updates any of
+  /// them, so a file left over from a Swift install is stale by
+  /// definition: a rule in it can point at a proxy or policy the current
+  /// config no longer has, and the whole apply is rejected. On startup,
+  /// quarantine any that are still at the container root into a
+  /// timestamped backup subdirectory. Moving — never deleting — is
+  /// enough, because the extension only reads the exact filenames at the
+  /// root; and if the user switches back to the Swift app, it re-creates
+  /// them on its own sync, so nothing the backup holds is ever needed
+  /// again, but it is kept anyway. Best-effort per file: a failure only
+  /// logs, and startup never fails on this step.
+  static const legacyOverlayFileNames = [
+    'mitm.json',
+    'module-mitm.json',
+    'added-rules.json',
+    'dns.json',
+    'ntp.json',
+    'sniffer.json',
+    'hosts.json',
+    'general.json',
+    'general-overlay.json',
+    'overrides.json',
+  ];
+
+  static Future<void> cleanupLegacyOverlayFiles() async {
+    final String? container;
+    try {
+      container = await appGroupContainerPath();
+    } catch (e) {
+      commonPrint.log(
+        'Failed to resolve the App Group container for legacy overlay '
+        'cleanup: $e',
+        logLevel: LogLevel.warning,
+      );
+      return;
+    }
+    if (container == null) {
+      commonPrint.log(
+        'App Group container unavailable, legacy overlay cleanup skipped',
+        logLevel: LogLevel.warning,
+      );
+      return;
+    }
+    Directory? backupDir;
+    for (final name in legacyOverlayFileNames) {
+      try {
+        final file = File(join(container, name));
+        if (!await file.exists()) {
+          continue;
+        }
+        backupDir ??= await _createLegacyBackupDir(container);
+        await file.rename(join(backupDir.path, name));
+        commonPrint.log(
+          'Moved stale legacy overlay file $name to ${backupDir.path}',
+        );
+      } catch (e) {
+        commonPrint.log(
+          'Failed to quarantine legacy overlay file $name: $e',
+          logLevel: LogLevel.warning,
+        );
+      }
+    }
+  }
+
+  static Future<Directory> _createLegacyBackupDir(String container) async {
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    var dir = Directory(join(container, 'legacy-backup-$stamp'));
+    if (await dir.exists()) {
+      // A same-second rerun: fall back to a unique suffix so repeated
+      // runs never collide.
+      dir = Directory(join(container, 'legacy-backup-$stamp-$uniqueId'));
+    }
+    await dir.create(recursive: true);
+    return dir;
+  }
+
   Future<void> init(int version) async {
     await ensureHomeDir();
     await initGeo();
     await ensureAppGroupGeo();
+    await cleanupLegacyOverlayFiles();
     await api.init(home: await appPath.homeDirPath, sdkInt: version);
   }
 
