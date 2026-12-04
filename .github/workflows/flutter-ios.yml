@@ -30,11 +30,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugins/rust_api/rust
+          cache-directories: .dart_tool/hooks_runner
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev
 
       - name: Install dependencies
         run: flutter pub get
@@ -42,11 +53,13 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
+      - name: Skip the Go core build hook
+        run: |
+          yq -i '.hooks.user_defines.setup.build_assets = false' pubspec.yaml
+
       - name: Test
-        # Native assets are off in pubspec (build_assets: false) so the
-        # suite runs without the Rust toolchain and GTK dev libs. 18 editor
-        # tests need librust_api.so and fail without it; install
-        # libgtk-3-dev + Rust 1.99.0 and flip the define back to run them.
+        # Matches upstream: the rust_api hook builds librust_api.so for
+        # Linux (Rust cache step above), so the editor tests can load it.
         run: flutter test
 
   unsigned-ipa:
