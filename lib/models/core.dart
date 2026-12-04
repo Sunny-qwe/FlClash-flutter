@@ -358,6 +358,16 @@ abstract class VpnOptions with _$VpnOptions {
     required bool systemProxy,
     required List<String> bypassDomain,
     @Default([]) List<String> routeAddress,
+    // The raw exclude list behind [routeAddress] (user + MITM-module
+    // entries, before the private ranges [bypassPrivateRoute] adds):
+    // the iOS extension builds its excludedRoutes from this plus the
+    // private ranges itself, so tunnel.json carries the raw list, not
+    // the already-subtracted [routeAddress].
+    @Default([]) List<String> routeExcludeAddress,
+    // Whether the extension adds the private ranges
+    // (10/8, 172.16/12, 192.168/16, 169.254/16) to the excluded routes.
+    // Mirrors the Swift app's tunnel.json key of the same name.
+    @Default(false) bool bypassPrivateRoute,
     @Default(0) int mtu,
     @Default('') String congestionController,
   }) = _VpnOptions;

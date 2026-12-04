@@ -264,6 +264,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
       (state) => (
         bypassDomain: state.bypassDomain,
         authenticated: state.authentication.credentials.isNotEmpty,
+        bypassPrivateRoute: state.bypassPrivateRoute,
       ),
     ),
   );
@@ -277,6 +278,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
+  final moduleNetwork = await modules;
   return VpnOptions(
     enable: vpnSetting.enable && !safeMode,
     // VpnService.setHttpProxy cannot carry credentials, so an authenticated
@@ -289,9 +291,18 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     accessControlProps: vpnSetting.accessControlProps,
     allowBypass: vpnSetting.allowBypass,
     bypassDomain:
-        (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
+        moduleNetwork.bypassDomain?.applyTo(networkSetting.bypassDomain) ??
         networkSetting.bypassDomain,
     routeAddress: await routeAddress,
+    // The raw exclude list behind routeAddress (same merge as
+    // vpnRouteAddressProvider above): the extension adds the private
+    // ranges itself from bypassPrivateRoute, so they stay out of here.
+    // Written to tunnel.json by the Runner's handleSyncState.
+    routeExcludeAddress: {
+      ...tun.routeExcludeAddress,
+      ...?moduleNetwork.routeExcludeAddress?.values,
+    }.toList(),
+    bypassPrivateRoute: networkSetting.bypassPrivateRoute,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
   );

@@ -334,6 +334,33 @@ Future<bool?> openCertificateSettings({bool userCredentials = false}) async {
   }
 }
 
+/// Opens the app's page in the system Settings, where the user can grant a
+/// permission the app was denied (camera for the scan page, installed-apps
+/// for access control). On Android this goes through the App plugin; on iOS
+/// the Runner answers the same `com.follow.clash/app` channel (see
+/// ConcordTunnelPlugin) by opening the Settings app, because the App plugin
+/// is Android-only and `app` is null on iOS. False when the platform has no
+/// handler or the system refused the open. A variable, like launchReleasePage
+/// in app_update.dart, so tests can stand in for the Settings app.
+Future<bool?> Function() openAppSettings = () async {
+  final plugin = app;
+  if (plugin != null) {
+    return plugin.openAppSettings();
+  }
+  if (!system.isIOS) {
+    return false;
+  }
+  try {
+    return await const MethodChannel(_appChannelName).invokeMethod<bool>(
+      'openAppSettings',
+    );
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+};
+
 /// Asks the iOS Runner to evaluate [der] — a leaf the Core signed for
 /// mitm-check.flclash.invalid — against the system trust store with
 /// SecTrust, the same check the Swift app runs. True only when the CA is

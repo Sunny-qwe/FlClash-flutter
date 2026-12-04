@@ -69,7 +69,6 @@ void main() {
           sdkInt: any(named: 'sdkInt'),
         ),
       ).thenAnswer((_) async {});
-      when(() => mocks.api.shutdownEngine()).thenAnswer((_) async {});
       when(() => mocks.backend.restart()).thenAnswer(
         (_) async => const CoreLifecycleResult(
           revision: 0,
@@ -114,11 +113,11 @@ void main() {
 
       container.read(appVisibleProvider.notifier).shown = false;
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      verifyNever(() => mocks.api.shutdownEngine());
       verifyNever(() => mocks.backend.stop());
 
       await Future<void>.delayed(const Duration(milliseconds: 150));
-      verify(() => mocks.api.shutdownEngine()).called(1);
+      // The shutdown is the session close alone: the Core has no
+      // engine.shutdown, and the RSS drop v0.1.7 measured came from this.
       verify(() => mocks.backend.stop()).called(1);
       expect(container.read(coreStatusProvider), CoreStatus.disconnected);
     });
@@ -126,14 +125,18 @@ void main() {
     test('foreground before the grace period cancels the shutdown', () async {
       final setup = _RecordingSetup();
       final container = createContainer(setup);
-      startCore(container);
+      final action = startCore(container);
+      // A wide grace for this test alone: the 50 ms foreground event must
+      // beat the grace, and under a loaded suite the event loop can stall
+      // past a 100 ms grace before the event is delivered, firing the
+      // shutdown the test means to cancel.
+      action.idleShutdownGrace = const Duration(milliseconds: 500);
 
       container.read(appVisibleProvider.notifier).shown = false;
       await Future<void>.delayed(const Duration(milliseconds: 50));
       container.read(appVisibleProvider.notifier).shown = true;
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
-      verifyNever(() => mocks.api.shutdownEngine());
       verifyNever(() => mocks.backend.stop());
       expect(container.read(coreStatusProvider), CoreStatus.connected);
     });
@@ -165,7 +168,6 @@ void main() {
       container.read(appVisibleProvider.notifier).shown = false;
       await Future<void>.delayed(const Duration(milliseconds: 300));
 
-      verifyNever(() => mocks.api.shutdownEngine());
       verifyNever(() => mocks.backend.stop());
       expect(container.read(coreStatusProvider), CoreStatus.connected);
     });

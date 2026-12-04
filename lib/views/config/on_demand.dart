@@ -13,11 +13,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class OnDemandView extends ConsumerStatefulWidget {
-  const OnDemandView({super.key, this.isAndroid, this.isMacOS, this.isWindows});
+  const OnDemandView({
+    super.key,
+    this.isAndroid,
+    this.isMacOS,
+    this.isWindows,
+    this.isIOS,
+  });
 
   final bool? isAndroid;
   final bool? isMacOS;
   final bool? isWindows;
+  final bool? isIOS;
 
   @override
   ConsumerState createState() => _OnDemandViewState();
@@ -34,7 +41,17 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
 
   bool get _isWindows => widget.isWindows ?? system.isWindows;
 
+  bool get _isIOS => widget.isIOS ?? system.isIOS;
+
   bool get _needsLocationPermission => _isAndroid || _isMacOS || _isWindows;
+
+  /// iOS reads the current SSID with NEHotspotNetwork, which needs the
+  /// wifi-info entitlement plus location permission — the same as
+  /// Android/macOS/Windows — so the permission row is shown on iOS too,
+  /// even though upstream's OnDemandView only lists it for the other
+  /// platforms. The system rules themselves need no location permission
+  /// to be evaluated (Swift OnDemandStore header comment).
+  bool get _showsLocationPermission => _needsLocationPermission || _isIOS;
 
   void _handlePermanentlyDeniedLocationPermission() {
     if (_isMacOS) {
@@ -48,6 +65,12 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
       );
     } else if (_isAndroid) {
       app?.openAppSettings();
+    } else if (_isIOS) {
+      // Audit #7: `app` is null on iOS, so the Android call above is a
+      // no-op here; the Runner's `openAppSettings` (same handler shape
+      // as v0.1.8's `openCertificateSettings`) opens the app's page in
+      // iOS Settings instead.
+      unawaited(openIosAppSettings());
     } else if (_isWindows) {
       unawaited(_promptLocationSettings());
     }
@@ -65,6 +88,8 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
     }
     if (_isWindows) {
       unawaited(launchUrl(Uri.parse('ms-settings:privacy-location')));
+    } else if (_isIOS) {
+      unawaited(openIosAppSettings());
     } else {
       unawaited(app?.openAppSettings());
     }
@@ -293,14 +318,38 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
     );
   }
 
+  /// The On-Demand enable switch (iOS only; audit #6). Mirrors the Swift
+  /// app's "启用按需运行" toggle: ON installs the system
+  /// `NEOnDemandRule`s for the exclude list, OFF clears them. Default
+  /// OFF. No new l10n string exists for the toggle label, so it reuses
+  /// the page title (`onDemand`, "按需运行").
+  Widget _buildOnDemandSwitch() {
+    return generateSection(
+      items: [
+        ConfigToggleItem(
+          title: (appLocalizations) => appLocalizations.onDemand,
+          selector: onDemandEnabledProvider,
+          onChanged: (ref, value) {
+            unawaited(
+              ref.read(onDemandEnabledProvider.notifier).setEnabled(value),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _buildPrerequisites() {
     final appLocalizations = context.appLocalizations;
     return generateSection(
       title: appLocalizations.prerequisites,
       items: [
         if (_isAndroid) _buildBatteryOptimizationItem(),
-        if (_needsLocationPermission) _buildLocationPermissionItem(),
+        if (_showsLocationPermission) _buildLocationPermissionItem(),
       ],
+      // The upstream description names Android ("Android 上请选择…"), so
+      // on iOS there is no footer text: the Swift app's iOS wording
+      // ("按需规则本身不需要位置权限") has no l10n string in this tree.
       footer: _needsLocationPermission
           ? appLocalizations.locationPermissionDesc
           : null,
@@ -382,7 +431,15 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
             padding: context.listInsets.page().copyWith(
               top: context.sectionsTopPadding,
             ),
-            sliver: SliverToBoxAdapter(child: _buildPrerequisites()),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_isIOS) _buildOnDemandSwitch(),
+                  _buildPrerequisites(),
+                ],
+              ),
+            ),
           ),
           SliverPadding(
             padding: context.listInsets.page(),

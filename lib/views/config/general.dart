@@ -257,11 +257,17 @@ class GeneralView extends ConsumerWidget {
         title: Text(appLocalizations.onDemand),
         widget: const OnDemandView(),
       ),
-      _appSettingToggle(
-        title: (l) => l.minimizeOnExit,
-        select: (state) => state.minimizeOnExit,
-        update: (state, value) => state.copyWith(minimizeOnExit: value),
-      ),
+      // iOS has no minimize-on-exit: handleClose is unreachable there and
+      // the switch would write a preference nobody reads. Android keeps
+      // it — the system back key at the root page reaches handleClose and
+      // moves the task to the background instead of exiting.
+      if (!system.isIOS) ...[
+        _appSettingToggle(
+          title: (l) => l.minimizeOnExit,
+          select: (state) => state.minimizeOnExit,
+          update: (state, value) => state.copyWith(minimizeOnExit: value),
+        ),
+      ],
       if (system.isAndroid) ...[
         _appSettingToggle(
           title: (l) => l.exclude,

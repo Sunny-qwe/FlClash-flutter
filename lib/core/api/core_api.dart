@@ -190,10 +190,12 @@ abstract interface class CoreApi {
 
   Future<void> stopEngine();
 
-  /// Drops the applied config, the DNS cache and the engine's other runtime
-  /// state, freeing the in-app Core's memory. The engine comes back through
-  /// a restart (session reopen + init + re-apply profile).
-  Future<void> shutdownEngine();
+  // There is no engine.shutdown: the Core's registry
+  // (crates/proto/src/registry.rs) lists only engine.state/start/stop, and
+  // api.json agrees — the call used to be sent here and answered "method
+  // not found" every time. The idle shutdown frees the in-app Core's memory
+  // by closing the session (CoreController.stop); do not re-add this call,
+  // propose the method to upstream instead.
 
   /// A null [profilePath] applies the config.yaml already in the home directory.
   /// A null [host] keeps the host settings in force; [hostSettingsOf] makes one.

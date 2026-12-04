@@ -80,7 +80,7 @@ class _AccessViewState extends ConsumerState<AccessView>
         confirmText: appLocalizations.settings,
       );
       if (res == true) {
-        await app?.openAppSettings();
+        await openAppSettings();
       }
       return;
     }

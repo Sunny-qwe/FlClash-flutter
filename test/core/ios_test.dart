@@ -270,6 +270,61 @@ void main() {
       );
     });
 
+    group('on-demand re-arm', () {
+      const serviceChannel = MethodChannel('$packageName/service');
+      late TestDefaultBinaryMessenger messenger;
+      final calls = <MethodCall>[];
+
+      setUp(() {
+        messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(serviceChannel, (call) async {
+          calls.add(call);
+          return true;
+        });
+      });
+
+      tearDown(() {
+        messenger.setMockMethodCallHandler(serviceChannel, null);
+        calls.clear();
+      });
+
+      test('re-applies the standing rules when the switch is on', () async {
+        // Excludes first: the exclude-list listener only applies while
+        // enabled, so setting the switch after keeps this to one call.
+        container.read(excludeSSIDsProvider.notifier).state = ['HomeWifi'];
+        container.read(onDemandEnabledProvider.notifier).state = true;
+
+        await ios.startListener();
+
+        expect(service.calls, ['start']);
+        expect(calls.single.method, 'setOnDemand');
+        expect(calls.single.arguments['enabled'], isTrue);
+        expect(calls.single.arguments['rules'], [
+          {'kind': 'disconnect', 'ssidMatch': ['HomeWifi']},
+          {'kind': 'connect'},
+        ]);
+      });
+
+      test('sends nothing when On-Demand is off', () async {
+        await ios.startListener();
+
+        expect(service.calls, ['start']);
+        expect(calls, isEmpty);
+      });
+
+      test('a refused start never re-applies', () async {
+        container.read(onDemandEnabledProvider.notifier).state = true;
+        service.startResult = false;
+
+        await expectLater(
+          ios.startListener(),
+          throwsA(isA<CoreMethodException>()),
+        );
+        expect(calls, isEmpty);
+      });
+    });
+
     test('stopListener stops the tunnel', () async {
       await ios.stopListener();
 

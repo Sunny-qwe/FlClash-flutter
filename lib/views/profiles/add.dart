@@ -91,7 +91,10 @@ class AddProfileMenu extends ConsumerWidget {
         confirmText: appLocalizations.settings,
       );
       if (res == true) {
-        await app?.openAppSettings();
+        // Audit #7: `app` is null on iOS, so the Android call is a
+        // no-op there; the top-level helper routes iOS to the Runner's
+        // `openAppSettings` handler instead.
+        await openAppSettings();
       }
       return;
     }

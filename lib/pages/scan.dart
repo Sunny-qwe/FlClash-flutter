@@ -214,9 +214,14 @@ class _ScanPageState extends ConsumerState<ScanPage>
     }
   }
 
-  void _openAppSettings() {
-    _restartAfterSettings = true;
-    unawaited(app?.openAppSettings());
+  // Only a Settings visit that actually opened can change the permission,
+  // so only then arm the retry on return: arming it on a failed open would
+  // re-run a start that can only fail the same way on the next resume, and
+  // land back on this same error page.
+  Future<void> _openAppSettings() async {
+    if (await openAppSettings() == true) {
+      _restartAfterSettings = true;
+    }
   }
 
   @override
@@ -232,7 +237,13 @@ class _ScanPageState extends ConsumerState<ScanPage>
           return;
         }
         // Retrying a denied permission on every resume would reopen the
-        // system dialog as soon as the user dismisses it.
+        // system dialog as soon as the user dismisses it, so a denied
+        // permission is retried only once, on the return from a Settings
+        // visit that actually opened: the error page is already showing,
+        // so re-running the start on any other resume would only fail the
+        // same way and land back on this same page. The probe is still
+        // needed here — it is the only way to learn the user granted the
+        // permission in Settings.
         final denied =
             _controller.value.error?.errorCode ==
             MobileScannerErrorCode.permissionDenied;

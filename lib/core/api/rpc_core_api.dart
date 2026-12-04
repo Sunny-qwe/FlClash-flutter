@@ -106,9 +106,6 @@ final class RpcCoreApi implements CoreApi {
   Future<void> stopEngine() => _command('engine.stop');
 
   @override
-  Future<void> shutdownEngine() => _command('engine.shutdown');
-
-  @override
   Future<List<WarningInfo>> applyConfig({
     String? profilePath,
     JsonMap? overlay,

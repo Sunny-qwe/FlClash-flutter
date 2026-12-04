@@ -107,3 +107,97 @@ abstract class _$BatteryOptimizationIgnored extends $StreamNotifier<bool> {
     return element.handleCreate(ref, build);
   }
 }
+
+/// The persisted On-Demand enable switch (iOS only; the switch is
+/// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
+/// (`OnDemandStore.enabled`, concord-ios-245): a fresh install never
+/// auto-starts the VPN until the user explicitly turns it on.
+///
+/// The flag is stored apart from the config (SharedPreferences key
+/// below), so it is never carried by a backup and never touches the
+/// core config. The system rules themselves persist on the saved
+/// `NETunnelProviderManager`, so enabling only (re-)applies them when
+/// the switch toggles or the SSID lists change — never on launch.
+
+@ProviderFor(OnDemandEnabled)
+final onDemandEnabledProvider = OnDemandEnabledProvider._();
+
+/// The persisted On-Demand enable switch (iOS only; the switch is
+/// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
+/// (`OnDemandStore.enabled`, concord-ios-245): a fresh install never
+/// auto-starts the VPN until the user explicitly turns it on.
+///
+/// The flag is stored apart from the config (SharedPreferences key
+/// below), so it is never carried by a backup and never touches the
+/// core config. The system rules themselves persist on the saved
+/// `NETunnelProviderManager`, so enabling only (re-)applies them when
+/// the switch toggles or the SSID lists change — never on launch.
+final class OnDemandEnabledProvider
+    extends $NotifierProvider<OnDemandEnabled, bool> {
+  /// The persisted On-Demand enable switch (iOS only; the switch is
+  /// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
+  /// (`OnDemandStore.enabled`, concord-ios-245): a fresh install never
+  /// auto-starts the VPN until the user explicitly turns it on.
+  ///
+  /// The flag is stored apart from the config (SharedPreferences key
+  /// below), so it is never carried by a backup and never touches the
+  /// core config. The system rules themselves persist on the saved
+  /// `NETunnelProviderManager`, so enabling only (re-)applies them when
+  /// the switch toggles or the SSID lists change — never on launch.
+  OnDemandEnabledProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'onDemandEnabledProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$onDemandEnabledHash();
+
+  @$internal
+  @override
+  OnDemandEnabled create() => OnDemandEnabled();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$onDemandEnabledHash() => r'f29b4fe2bbe2cc170bbff44cf1d2d197c5d5bfaa';
+
+/// The persisted On-Demand enable switch (iOS only; the switch is
+/// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
+/// (`OnDemandStore.enabled`, concord-ios-245): a fresh install never
+/// auto-starts the VPN until the user explicitly turns it on.
+///
+/// The flag is stored apart from the config (SharedPreferences key
+/// below), so it is never carried by a backup and never touches the
+/// core config. The system rules themselves persist on the saved
+/// `NETunnelProviderManager`, so enabling only (re-)applies them when
+/// the switch toggles or the SSID lists change — never on launch.
+
+abstract class _$OnDemandEnabled extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

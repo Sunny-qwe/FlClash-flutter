@@ -8,10 +8,13 @@ import 'package:fl_clash/core/api/frame_channel.dart';
 import 'package:fl_clash/core/api/rpc_core_api.dart';
 import 'package:fl_clash/core/backend.dart';
 import 'package:fl_clash/core/desktop/model.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ios_frames.dart';
 
@@ -29,6 +32,15 @@ class CoreIos extends CoreBackend {
   final StreamController<String> _crashController =
       StreamController<String>.broadcast();
   StreamSubscription<ChannelEvent>? _sessionEvents;
+  // Re-syncs shared-state.json / tunnel.json when a tunnel input changes
+  // (see _watchTunnelSettings). Cancelled when the backend closes.
+  ProviderSubscription<AsyncValue<VpnOptions>>? _tunnelSettingsSub;
+  bool _tunnelSettingsListening = false;
+  // The VpnOptions of the last successful sync. The listener compares
+  // against this instead of the previous emission: a rebuild passes
+  // through a loading state whose previous value is not guaranteed to
+  // survive, so comparing emissions could miss the change entirely.
+  VpnOptions? _lastSyncedTunnelOptions;
   Completer<bool> _connectedCompleter = Completer<bool>();
   Future<CoreLifecycleResult>? _closeOperation;
   Future<void> _lastOperation = Future<void>.value();
@@ -121,13 +133,12 @@ class CoreIos extends CoreBackend {
     }
     _connectedCompleter.complete(true);
     final String syncError;
+    SharedState? syncedState;
     try {
       await globalState.container.read(vpnOptionsProvider.future);
-      syncError =
-          await _service?.syncState(
-            globalState.container.read(sharedStateProvider),
-          ) ??
-          '';
+      final state = globalState.container.read(sharedStateProvider);
+      syncError = await _service?.syncState(state) ?? '';
+      syncedState = state;
     } catch (_) {
       await _disconnect();
       rethrow;
@@ -139,10 +150,69 @@ class CoreIos extends CoreBackend {
     if (!_wantsSession) {
       return _superseded(revision);
     }
+    _lastSyncedTunnelOptions = syncedState.vpnOptions;
+    _watchTunnelSettings();
     return CoreLifecycleResult(
       revision: revision,
       outcome: CoreLifecycleOutcome.applied,
     );
+  }
+
+  /// Keeps `tunnel.json` current after the session started. `syncState`
+  /// alone only runs at Core start, and a Network-page edit (MTU /
+  /// congestion controller / route addresses) triggers no config apply
+  /// at all — `setupPatch` resets `tun` to its defaults and the patch
+  /// carries only enable/device/auto-route — so without this listener
+  /// an edit made while the VPN runs would sit stale until the next
+  /// app relaunch, while a VPN restart in between reads `tunnel.json`
+  /// without any fresh sync. `vpnOptionsProvider` is the exact signal:
+  /// it rebuilds on every tunnel input (patch `tun`, VPN settings,
+  /// bypass-private-route, MITM-module routes). The write is
+  /// idempotent, and a failure is only logged — it must never drop a
+  /// live session the way a failed start sync does. The new values
+  /// apply at the next VPN start (the extension reads `tunnel.json`
+  /// in `startTunnel`); a running tunnel keeps its current settings.
+  void _watchTunnelSettings() {
+    if (_tunnelSettingsListening) {
+      return;
+    }
+    _tunnelSettingsListening = true;
+    _tunnelSettingsSub = globalState.container.listen(
+      vpnOptionsProvider,
+      (_, next) {
+        final currentOptions = next.value;
+        if (currentOptions == null ||
+            currentOptions == _lastSyncedTunnelOptions) {
+          return;
+        }
+        // Before the first start, and after a stop, the next _start
+        // syncs the current values itself.
+        if (!_connectedCompleter.isCompleted || _closed) {
+          return;
+        }
+        unawaited(_resyncSharedState());
+      },
+    );
+  }
+
+  Future<void> _resyncSharedState() async {
+    try {
+      final state = globalState.container.read(sharedStateProvider);
+      final error = await _service?.syncState(state) ?? '';
+      if (error.isNotEmpty) {
+        commonPrint.log(
+          'sync tunnel settings: $error',
+          logLevel: LogLevel.warning,
+        );
+        return;
+      }
+      _lastSyncedTunnelOptions = state.vpnOptions;
+    } catch (error) {
+      commonPrint.log(
+        'sync tunnel settings: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
   }
 
   Future<void> _disconnect() async {
@@ -201,6 +271,7 @@ class CoreIos extends CoreBackend {
     try {
       return await _enqueue(_stop);
     } finally {
+      _tunnelSettingsSub?.close();
       await _sessionEvents?.cancel();
       await _crashController.close();
     }
@@ -214,6 +285,39 @@ class CoreIos extends CoreBackend {
       throw const CoreMethodException(
         code: 'service_refused',
         message: 'The iOS tunnel did not start',
+      );
+    }
+    // On-Demand (audit #6, v0.1.10): an explicit stop suspends the
+    // installed rules (Runner `handleStop` -> `OnDemandManager.suspendRules`,
+    // the Swift v0.2.31 "VPN 关不了" fix), so a manual start must re-arm
+    // them — otherwise the switch stays on in the UI while the system
+    // holds no rules. Best-effort and log-only: a failed re-arm must
+    // never fail a start that already succeeded.
+    await _reapplyOnDemandRules();
+  }
+
+  /// Re-installs the standing On-Demand rules after a manual VPN start,
+  /// when the switch is on. The Dart-side preference is the single source
+  /// of truth; the manager only ever holds the installed copy, and the
+  /// toggle itself already applies on enable / list change, so this only
+  /// covers the start-after-suspend case.
+  Future<void> _reapplyOnDemandRules() async {
+    final container = globalState.container;
+    if (!container.read(onDemandEnabledProvider)) {
+      return;
+    }
+    final rules = buildOnDemandRules(
+      enabled: true,
+      excludeSSIDs: container.read(excludeSSIDsProvider),
+    );
+    final applied = await const OnDemandRuleChannel().apply(
+      enabled: true,
+      rules: rules,
+    );
+    if (!applied) {
+      commonPrint.log(
+        'setOnDemand re-apply after start not applied',
+        logLevel: LogLevel.warning,
       );
     }
   }

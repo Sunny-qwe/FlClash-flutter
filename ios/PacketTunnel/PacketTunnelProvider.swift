@@ -1314,7 +1314,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.mtu = NSNumber(value: tun.mtu)
         var ipv4 = NEIPv4Settings(addresses: [tunnelAddress], subnetMasks: ["255.255.255.252"])
-        ipv4.includedRoutes = [NEIPv4Route.default()]
+        // Included routes from tunnel.json "route-address" (FlClash
+        // Network page "路由地址"): when the user named routes, only
+        // those go through the tunnel; empty still means the default
+        // route. Malformed entries are skipped, like the excluded
+        // routes below. IPv6 entries only apply when the IPv6
+        // interface itself is on (see the tun.ipv6 block below).
+        var includedV4: [NEIPv4Route] = []
+        var includedV6: [NEIPv6Route] = []
+        for cidr in tun.routeAddress {
+            let route = excludedRoute(from: cidr)
+            if let v4 = route.v4 { includedV4.append(v4) }
+            if let v6 = route.v6 { includedV6.append(v6) }
+        }
+        ipv4.includedRoutes = includedV4.isEmpty ? [NEIPv4Route.default()] : includedV4
         // Local network settings (FlClash: 本地网络设置）: excluded
         // routes bypass the tunnel — the standard private ranges when
         // bypass-private-route is on, plus the user's list.
@@ -1337,7 +1350,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let ipv6 = NEIPv6Settings(
                     addresses: [String(parts[0])],
                     networkPrefixLengths: [NSNumber(value: prefixLength)])
-                ipv6.includedRoutes = [NEIPv6Route.default()]
+                ipv6.includedRoutes = includedV6.isEmpty ? [NEIPv6Route.default()] : includedV6
                 if !excludedV6.isEmpty { ipv6.excludedRoutes = excludedV6 }
                 settings.ipv6Settings = ipv6
             }
@@ -2732,6 +2745,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let routeExcludeAddress: [String]
         let bypassPrivateRoute: Bool
         let dnsHijack: Bool
+        // Included routes (FlClash Network page "路由地址",
+        // tunnel.json "route-address"): the CIDRs that go through the
+        // tunnel. Empty means the default route — everything goes
+        // through it. Written by the Runner from
+        // VpnOptions.routeAddress, which Dart already computed as the
+        // user routes minus the excluded ranges, so it is consistent
+        // with routeExcludeAddress by construction.
+        let routeAddress: [String]
         // TUN override (FlClash tun.dart, via overrides.json): the
         // congestion controller for tun.start. mtu is overridden the
         // same way below; the other tun override keys travel in the
@@ -2772,13 +2793,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var dns = ["198.18.0.2"]
             if ipv6 { dns.append("fdfe:dcba:9876::2") }
             let routeExcludeAddress = json["route-exclude-address"] as? [String] ?? []
+            let routeAddress = json["route-address"] as? [String] ?? []
             let bypassPrivateRoute = json["bypass-private-route"] as? Bool ?? false
             let dnsHijack = json["dns-hijack"] as? Bool ?? true
             let congestionController = tunOverrides?["congestion-controller"] as? String
                 ?? json["congestion-controller"] as? String
-            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, congestionController: congestionController)
+            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, congestionController: congestionController, routeAddress: routeAddress)
         }
-        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, congestionController: nil)
+        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, congestionController: nil, routeAddress: [])
     }
 
     /// Parse a CIDR ("10.0.0.0/8" or "::1/128") into an excluded

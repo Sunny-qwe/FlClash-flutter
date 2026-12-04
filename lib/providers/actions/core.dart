@@ -10,9 +10,11 @@ class CoreAction extends _$CoreAction {
   /// Idle in-app Core shutdown (v0.1.7, iOS memory): while the VPN is off
   /// the in-app Core sits in the app process holding its applied config, DNS
   /// cache and runtime state. After the app has been in the background for
-  /// the grace period, shut the engine down and close the session to free
-  /// that memory; restart transparently when the app foregrounds.
-  /// Never fires while the tunnel is up or traffic is flowing.
+  /// the grace period, close the session to free that memory; restart
+  /// transparently when the app foregrounds. The memory release comes from
+  /// the session close, not from an engine RPC — the Core exposes no such
+  /// shutdown call (see CoreApi). Never fires while the tunnel is up or
+  /// traffic is flowing.
   static const _idleShutdownGrace = Duration(minutes: 5);
 
   Timer? _idleShutdownTimer;
@@ -67,16 +69,6 @@ class CoreAction extends _$CoreAction {
       return; // Conditions changed while the timer was pending.
     }
     final rssBefore = ProcessInfo.currentRss;
-    try {
-      // Best-effort: the session close below still frees the session even
-      // if the engine RPC is rejected on this Core pin.
-      await _core.api.shutdownEngine();
-    } catch (error) {
-      commonPrint.log(
-        'idle core shutdown: engine.shutdown failed: ${compactError(error)}',
-        logLevel: LogLevel.warning,
-      );
-    }
     try {
       await _core.stop();
     } catch (error) {

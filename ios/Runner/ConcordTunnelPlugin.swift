@@ -18,9 +18,11 @@ import Security
 ///   the location permission the SSID read needs.
 /// - `com.follow.clash/app`: `openCertificateSettings` opens the Settings
 ///   app (the Certificate Trust Settings page itself has no usable deep
-///   link); `verifyMitmLeaf` evaluates a Core-signed leaf against the
-///   system trust store with SecTrust, the same check the Swift app runs
-///   to tell whether the FlClash CA is installed and fully trusted.
+///   link); `openAppSettings` opens the app's own Settings page, where the
+///   camera switch and the other app permissions live; `verifyMitmLeaf`
+///   evaluates a Core-signed leaf against the system trust store with
+///   SecTrust, the same check the Swift app runs to tell whether the
+///   FlClash CA is installed and fully trusted.
 ///
 /// The in-app Core (v0.1.4) is the same ConcordCore.framework the extension
 /// links, started at `init` in this process: with no tunnel running there
@@ -105,6 +107,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       }
     case "syncState":
       handleSyncState(call, result: result)
+    case "setOnDemand":
+      OnDemandManager.handleSetOnDemand(call, result: result)
     case "syncConfig":
       handleSyncConfig(call, result: result)
     case "start":
@@ -138,6 +142,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       handleRequestWifiPermission(result: result)
     case "openCertificateSettings":
       handleOpenCertificateSettings(result: result)
+    case "openAppSettings":
+      handleOpenAppSettings(result: result)
     case "verifyMitmLeaf":
       handleVerifyMitmLeaf(call, result: result)
     default:
@@ -152,6 +158,19 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   /// Certificate Trust Settings. `userCredentials` (remove flow) has no
   /// distinct destination on iOS.
   private func handleOpenCertificateSettings(result: @escaping FlutterResult) {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else {
+      result(false)
+      return
+    }
+    UIApplication.shared.open(url, options: [:]) { opened in
+      result(opened)
+    }
+  }
+
+  /// Opens the app's own page in the Settings app, where the camera switch
+  /// (scan page) and the other app permissions live. There is no deeper
+  /// link a third-party app may open; the caller tells the user where to go.
+  private func handleOpenAppSettings(result: @escaping FlutterResult) {
     guard let url = URL(string: UIApplication.openSettingsURLString) else {
       result(false)
       return
@@ -292,6 +311,22 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     result(true)
   }
 
+  /// Writes the shared state the in-app Core reads at startup, and
+  /// derives `tunnel.json` from the same JSON for the PacketTunnel
+  /// extension (its `readTunnelSettings` is the only reader of the
+  /// Network page's MTU / congestion controller / route addresses:
+  /// `shared-state.json` itself is never read by the extension, so
+  /// writing the values only there left all four rows dead). The
+  /// tunnel write is best-effort and never fails the call: a stale
+  /// tunnel.json is picked up at the next sync, while a failed sync
+  /// would drop the Core session. The keys mirror the reader exactly
+  /// (`PacketTunnelProvider.readTunnelSettings`) and the Swift app's
+  /// `SettingsStore.saveSharedFiles` writer: `enabled` / `stack` /
+  /// `mtu` / `congestion-controller` / `route-address` /
+  /// `route-exclude-address` / `bypass-private-route` / `ipv6` /
+  /// `dns-hijack`. `dns` is deliberately not written (the reader
+  /// ignores it and hardcodes the Core's virtual 198.18.0.2), and
+  /// `ipv6-address` keeps the reader default (no Dart source owns it).
   private func handleSyncState(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
@@ -307,9 +342,62 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         atomically: true,
         encoding: .utf8
       )
+      writeTunnelSettings(fromSharedStateJSON: json, to: container)
       result("")
     } catch {
       result(error.localizedDescription)
+    }
+  }
+
+  /// Derives `tunnel.json` from the `vpnOptions` of the shared-state
+  /// JSON. Values the user controls come from the Dart side;
+  /// `stack` is fixed to the extension default (Dart has no stack
+  /// setting; the Swift app defaults to the same value), and
+  /// `dns-hijack` is fixed on: iOS has no UI for it, the extension
+  /// defaults to true, and `VpnOptions.dnsHijacking` must NOT drive
+  /// this key — it is the Android/desktop switch and defaults off,
+  /// so wiring it here would silently turn DNS hijacking off on iOS.
+  /// `route-address` is the effective included set Dart already
+  /// computed (user routes minus the excluded ranges, whole address
+  /// space when empty), so it is consistent with
+  /// `route-exclude-address` + `bypass-private-route` by
+  /// construction. Keys are omitted when Dart sends no usable value
+  /// (`mtu` 0, empty congestion controller) so the reader's defaults
+  /// apply instead of a clamped 0 / an empty controller string.
+  private func writeTunnelSettings(
+    fromSharedStateJSON json: String,
+    to container: URL
+  ) {
+    guard let data = json.data(using: .utf8),
+          let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let vpn = state["vpnOptions"] as? [String: Any] else {
+      NSLog("[ConcordTunnelPlugin] tunnel.json skipped: no vpnOptions in shared state")
+      return
+    }
+    var tunnel: [String: Any] = [
+      "enabled": vpn["enable"] as? Bool ?? true,
+      "stack": "gvisor",
+      "ipv6": vpn["ipv6"] as? Bool ?? false,
+      "dns-hijack": true,
+      "route-address": vpn["routeAddress"] as? [String] ?? [],
+      "route-exclude-address": vpn["routeExcludeAddress"] as? [String] ?? [],
+      "bypass-private-route": vpn["bypassPrivateRoute"] as? Bool ?? false,
+    ]
+    if let mtu = vpn["mtu"] as? NSNumber, mtu.intValue > 0 {
+      tunnel["mtu"] = mtu
+    }
+    if let congestion = vpn["congestionController"] as? String,
+       !congestion.isEmpty {
+      tunnel["congestion-controller"] = congestion
+    }
+    do {
+      let out = try JSONSerialization.data(
+        withJSONObject: tunnel, options: [.sortedKeys])
+      try out.write(
+        to: container.appendingPathComponent("tunnel.json"),
+        options: .atomic)
+    } catch {
+      NSLog("[ConcordTunnelPlugin] tunnel.json write failed: \(error.localizedDescription)")
     }
   }
 
@@ -493,6 +581,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result(true)
       return
     }
+    // An explicit stop must win over On-Demand: suspend the installed
+    // rules first, or iOS restarts the tunnel on the next network
+    // change (Swift v0.2.31 "VPN 关不了"). The Dart side re-arms them
+    // on the next manual start (`CoreIos.startListener`).
+    OnDemandManager.suspendRules()
     manager.connection.stopVPNTunnel()
     result(true)
   }

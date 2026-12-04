@@ -63,14 +63,14 @@ class AboutView extends ConsumerWidget {
               _buildLinkItem(
                 glyph: AppGlyphs.code,
                 title: appLocalizations.project,
-                url: 'https://github.com/Sunny-qwe/concord-flutter',
-                label: 'github.com/Sunny-qwe/concord-flutter',
+                url: 'https://github.com/Sunny-qwe/FlClash-flutter',
+                label: 'github.com/Sunny-qwe/FlClash-flutter',
               ),
               _buildLinkItem(
                 glyph: AppGlyphs.cpu,
                 title: appLocalizations.core,
-                url: 'https://github.com/chen08209/concord',
-                label: 'github.com/chen08209/concord',
+                url: 'https://github.com/concord-net/concord',
+                label: 'github.com/concord-net/concord',
               ),
               _buildLinkItem(
                 glyph: AppGlyphs.send,

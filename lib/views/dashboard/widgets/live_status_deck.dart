@@ -580,9 +580,22 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
 
   @override
   Widget build(BuildContext context) {
+    // iOS has no in-app updater: an update can never be ready to install
+    // here (CommonAction.installUpdate has no iOS branch and
+    // selfUpdateAsset is null on iOS), so the ready card would only ever
+    // offer a dead install button. The developer preview keeps its card:
+    // its actions are inert by design.
     final statuses =
-        widget.statuses ??
-        watchLiveStatuses(ref, separateCore: widget.separateCore);
+        (widget.statuses ??
+                watchLiveStatuses(ref, separateCore: widget.separateCore))
+            .where(
+              (status) =>
+                  !system.isIOS ||
+                  status.preview != null ||
+                  status is! UpdateStatus ||
+                  status.download is! UpdateReady,
+            )
+            .toList();
     _follow(statuses);
     final colorScheme = context.colorScheme;
     final appLocalizations = context.appLocalizations;
