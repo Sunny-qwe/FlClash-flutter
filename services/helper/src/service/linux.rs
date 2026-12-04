@@ -19,10 +19,10 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::time::Sleep;
 use tokio_stream::Stream;
 
-const SERVICE_NAME: &str = "flclash-helper";
-const UNIT_PATH: &str = "/etc/systemd/system/flclash-helper.service";
-const RUNTIME_DIR_NAME: &str = "flclash";
-const SOCKET_PATH: &str = "/run/flclash/helper.sock";
+const SERVICE_NAME: &str = "flclash-rs-helper";
+const UNIT_PATH: &str = "/etc/systemd/system/flclash-rs-helper.service";
+const RUNTIME_DIR_NAME: &str = "flclash-rs";
+const SOCKET_PATH: &str = "/run/flclash-rs/helper.sock";
 const OWNER_UID_ENV: &str = "FLCLASH_HELPER_OWNER_UID";
 const OWNER_GID_ENV: &str = "FLCLASH_HELPER_OWNER_GID";
 const SOCKET_MODE: u32 = 0o660;
@@ -76,7 +76,25 @@ pub(super) fn ensure_owner_socket(address: &str) -> Result<(), Error> {
             "Core address is not a socket owned by the Helper owner",
         ));
     }
+    let directory = Path::new(address)
+        .parent()
+        .ok_or_else(|| Error::other("Core address has no directory"))?;
+    let directory = fs::symlink_metadata(directory)?;
+    if !is_private_directory(
+        directory.is_dir(),
+        directory.uid(),
+        directory.mode(),
+        owner.uid,
+    ) {
+        return Err(Error::other(
+            "Core socket directory is not private to the Helper owner",
+        ));
+    }
     Ok(())
+}
+
+fn is_private_directory(is_directory: bool, uid: u32, mode: u32, owner: u32) -> bool {
+    is_directory && uid == owner && mode & 0o077 == 0
 }
 
 fn owner_from_env() -> Result<Owner> {
@@ -152,7 +170,7 @@ fn quoted_unit_argument(path: &Path) -> String {
 fn unit_contents(executable: &Path, owner: Owner) -> String {
     format!(
         "[Unit]\n\
-         Description=FlClash Helper starts the FlClash Core with the privileges TUN mode needs.\n\
+         Description=FlClash RS Helper starts the FlClash RS Core with the privileges TUN mode needs.\n\
          After=nftables.service iptables.service\n\
          StartLimitIntervalSec=60\n\
          StartLimitBurst=5\n\
@@ -353,6 +371,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_core_socket_directory_is_the_owners_and_closed_to_others() {
+        assert!(is_private_directory(true, 1000, 0o040_700, 1000));
+        assert!(!is_private_directory(true, 1000, 0o040_755, 1000));
+        assert!(!is_private_directory(true, 1000, 0o041_777, 1000));
+        assert!(!is_private_directory(true, 1001, 0o040_700, 1000));
+        assert!(!is_private_directory(false, 1000, 0o120_700, 1000));
+    }
+
+    #[test]
     fn parses_service_commands() {
         assert_eq!(service_command([]).unwrap(), ServiceCommand::Run);
         assert_eq!(
@@ -393,7 +420,7 @@ mod tests {
         assert!(unit.contains("Group=1001\n"));
         assert!(unit.contains("Environment=FLCLASH_HELPER_OWNER_UID=1000\n"));
         assert!(unit.contains("Environment=FLCLASH_HELPER_OWNER_GID=1001\n"));
-        assert!(unit.contains("RuntimeDirectory=flclash\n"));
+        assert!(unit.contains(&format!("RuntimeDirectory={RUNTIME_DIR_NAME}\n")));
         assert!(unit.contains("Restart=on-failure\n"));
         assert!(unit.contains("StartLimitBurst=5\n"));
         assert!(!unit.contains("network-online.target"));
