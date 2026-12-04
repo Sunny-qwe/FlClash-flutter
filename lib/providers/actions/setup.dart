@@ -255,6 +255,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
     MitmExtensionSync? mitmSync,
   }) async {
     if (!system.isIOS) return;
+    // The extension Core decrypts with the CA in the App Group home:
+    // mirror the app-private CA first, so the tunnel never starts
+    // with a forked CA (Swift 251 mirrorCAFiles at
+    // TunnelManager.start:603; MuYu syncIOSSharedFiles at
+    // setupConfig). Best-effort: a mirror failure only logs.
+    await mirrorMitmCAFiles();
     String error = '';
     try {
       error =

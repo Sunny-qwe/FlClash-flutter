@@ -33,6 +33,11 @@ Future<bool> _generateCertificate(MitmCa ca, String title) async {
   final res = await globalState.loadingRun<bool>(
     () async {
       await ca.generate();
+      // The Core just wrote a fresh CA into the app-private home;
+      // mirror it at once so the extension picks it up on the next
+      // start instead of decrypting with the stale one (Swift 251
+      // mirrorCAFiles after generation).
+      await mirrorMitmCAFiles();
       return true;
     },
     tag: LoadingTag.mitm,

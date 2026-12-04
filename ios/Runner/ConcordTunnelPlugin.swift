@@ -291,7 +291,10 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         self.startFramePolling()
         result("")
       case .failure(let error):
-        result(Self.startErrorDetail(for: error))
+        // The step prefix (e.g. "loadAllFromPreferences failed: …")
+        // is what lets the Dart guidance tell a device-side
+        // preferences failure apart from a signing problem.
+        result(self.managerFailureDetail(for: error))
       }
     }
   }
@@ -559,25 +562,84 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     withManager { managerResult in
       switch managerResult {
       case .success(let manager):
-        do {
-          let startupID = UUID().uuidString
-          try manager.connection.startVPNTunnel(options: [
-            "startupID": startupID as NSString,
-          ])
-          result(true)
-        } catch {
-          let detail = Self.startErrorDetail(for: error)
-          NSLog("[ConcordTunnelPlugin] startVPNTunnel failed: \(detail)")
-          self.reportStopped(
-            failure: self.failureCode(for: error), errorDetail: detail)
-          result(false)
-        }
+        // One startupID per start attempt: the extension's
+        // diagnostic record is keyed by it, and the retry below
+        // reuses it so the record still describes this one run.
+        let startupID = UUID().uuidString
+        self.startTunnel(
+          with: manager, startupID: startupID, retryAllowed: true,
+          result: result)
       case .failure(let error):
-        let detail = Self.startErrorDetail(for: error)
+        let detail = self.managerFailureDetail(for: error)
         NSLog("[ConcordTunnelPlugin] withManager failed at start: \(detail)")
         self.reportStopped(failure: "service", errorDetail: detail)
         result(false)
       }
+    }
+  }
+
+  /// The startVPNTunnel call with one retry on a stale/invalid saved
+  /// configuration (Swift TunnelManager.start, FlClash
+  /// startWithPreferenceRetry): drop the cached manager, reload fresh
+  /// (withManager re-arms), and try once more with the same
+  /// startupID. Any other error — including configurationDisabled,
+  /// which the arm step now fixes before the start — reports at once.
+  private func startTunnel(
+    with manager: NETunnelProviderManager,
+    startupID: String,
+    retryAllowed: Bool,
+    result: @escaping FlutterResult
+  ) {
+    do {
+      try manager.connection.startVPNTunnel(options: [
+        "startupID": startupID as NSString,
+      ])
+      result(true)
+    } catch {
+      if retryAllowed, Self.isRetryablePreferenceError(error) {
+        NSLog(
+          "[ConcordTunnelPlugin] startVPNTunnel failed with retryable error, retrying once: \(Self.startErrorDetail(for: error))"
+        )
+        self.manager = nil
+        withManager { retryResult in
+          switch retryResult {
+          case .success(let retryManager):
+            self.startTunnel(
+              with: retryManager, startupID: startupID,
+              retryAllowed: false, result: result)
+          case .failure(let retryError):
+            let detail = self.managerFailureDetail(for: retryError)
+            NSLog(
+              "[ConcordTunnelPlugin] withManager failed on start retry: \(detail)"
+            )
+            self.reportStopped(failure: "service", errorDetail: detail)
+            result(false)
+          }
+        }
+        return
+      }
+      let detail = Self.startErrorDetail(for: error)
+      NSLog("[ConcordTunnelPlugin] startVPNTunnel failed: \(detail)")
+      self.reportStopped(
+        failure: self.failureCode(for: error), errorDetail: detail)
+      result(false)
+    }
+  }
+
+  /// Swift TunnelManager.isRetryablePreferenceError: only
+  /// .configurationInvalid and .configurationStale are worth retrying
+  /// with a fresh load. NOTE: the initializer is on the nested
+  /// `NEVPNError.Code` — `NEVPNError(rawValue:)` does not exist
+  /// (v0.1.12 CI caught exactly this mistake).
+  private static func isRetryablePreferenceError(_ error: Error) -> Bool {
+    let ns = error as NSError
+    guard ns.domain == NEVPNErrorDomain,
+          let code = NEVPNError.Code(rawValue: ns.code) else { return false }
+    switch code {
+    case .configurationInvalid, .configurationStale:
+      return true
+    default:
+      return false
     }
   }
 
@@ -673,15 +735,102 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     result(nil)
   }
 
+  /// Which withManager step last failed ("loadAllFromPreferences",
+  /// "saveToPreferences", "loadFromPreferences", "arm
+  /// saveToPreferences"). Cleared at the start of every withManager
+  /// call; the failure reporting sites prepend it to the error detail
+  /// so the dialog can name the step (a loadAll failure is a
+  /// device-side preferences problem, not a signing problem).
+  /// Set-then-complete runs in one closure, and withManager calls
+  /// are serialized by the Dart start flow (init, then start), so
+  /// no race.
+  private var lastManagerErrorStep: String?
+
+  /// The withManager failure detail for the Dart side: the failing
+  /// step (when known) + the full start error.
+  private func managerFailureDetail(for error: Error) -> String {
+    if let step = lastManagerErrorStep {
+      return "\(step) failed: \(Self.startErrorDetail(for: error))"
+    }
+    return Self.startErrorDetail(for: error)
+  }
+
+  /// The six iOS-only NETunnelProviderProtocol switches (Swift
+  /// TunnelManager.applyNetworkSwitches, SettingsStore defaults).
+  /// Flutter has no user toggles for these — the Swift defaults are
+  /// the system defaults, so applying them changes nothing for a
+  /// user who never touched them. Called when the protocol is
+  /// created AND before every start (arm), so the values are
+  /// re-asserted on a manager the system already saved.
+  private static func applyNetworkSwitches(to proto: NETunnelProviderProtocol) {
+    proto.includeAllNetworks = false
+    proto.excludeLocalNetworks = true
+    proto.excludeAPNs = true
+    proto.excludeCellularServices = true
+    proto.enforceRoutes = false
+    // excludeDeviceCommunication is iOS 17.4+ only; on 17.0–17.3 it
+    // stays at the system default (the app targets 17.0).
+    if #available(iOS 17.4, *) {
+      proto.excludeDeviceCommunication = true
+    }
+  }
+
+  /// Mirror of Swift TunnelManager.armManagerForStart: re-enable the
+  /// manager, re-assert the six tunnel switches, save, then reload
+  /// tolerantly. The save must succeed — starting on a manager the
+  /// system will reject is pointless (v0.1.12 device failure:
+  /// a Swift-created Lumen config, found disabled, made
+  /// startVPNTunnel throw NEVPNErrorDomain:2 configurationDisabled
+  /// because Flutter never re-enabled it); a reload failure is
+  /// tolerated because the in-memory manager is still usable.
+  /// Runs before EVERY start, in all three withManager branches, so
+  /// the manager is enabled at the moment startVPNTunnel is called
+  /// no matter which path populated the cache.
+  private func armManagerForStart(
+    _ manager: NETunnelProviderManager,
+    completion: @escaping (Result<NETunnelProviderManager, Error>) -> Void
+  ) {
+    manager.isEnabled = true
+    if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
+      proto.disconnectOnSleep = false
+      Self.applyNetworkSwitches(to: proto)
+    }
+    manager.saveToPreferences { error in
+      if let error {
+        self.lastManagerErrorStep = "arm saveToPreferences"
+        NSLog(
+          "[ConcordTunnelPlugin] arm saveToPreferences failed: \(Self.startErrorDetail(for: error))"
+        )
+        completion(.failure(error))
+        return
+      }
+      manager.loadFromPreferences { error in
+        if let error {
+          // Tolerant: the in-memory manager is still usable.
+          NSLog(
+            "[ConcordTunnelPlugin] arm loadFromPreferences failed (tolerated): \(Self.startErrorDetail(for: error))"
+          )
+        }
+        completion(.success(manager))
+      }
+    }
+  }
+
   private func withManager(
     _ completion: @escaping (Result<NETunnelProviderManager, Error>) -> Void
   ) {
+    lastManagerErrorStep = nil
     if let manager {
-      completion(.success(manager))
+      // Arm even on the cached path: handleInit populates the cache
+      // before handleStart runs, so this is the branch the start
+      // call actually takes — and a cached manager can be disabled
+      // (v0.1.12 device failure: NEVPNErrorDomain:2).
+      armManagerForStart(manager, completion: completion)
       return
     }
     NETunnelProviderManager.loadAllFromPreferences { managers, error in
       if let error {
+        self.lastManagerErrorStep = "loadAllFromPreferences"
         NSLog(
           "[ConcordTunnelPlugin] loadAllFromPreferences failed: \(Self.startErrorDetail(for: error))"
         )
@@ -692,9 +841,19 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         (manager.protocolConfiguration as? NETunnelProviderProtocol)?
           .providerBundleIdentifier == Self.providerBundleID
       }) {
-        self.manager = existing
-        self.observeStatus(of: existing)
-        completion(.success(existing))
+        // The case that bit the user on v0.1.12: a found manager
+        // that is disabled. Arm it before returning — never hand
+        // a disabled manager to startVPNTunnel.
+        self.armManagerForStart(existing) { result in
+          switch result {
+          case .success(let armed):
+            self.manager = armed
+            self.observeStatus(of: armed)
+            completion(.success(armed))
+          case .failure(let armError):
+            completion(.failure(armError))
+          }
+        }
         return
       }
       let created = NETunnelProviderManager()
@@ -702,10 +861,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       let proto = NETunnelProviderProtocol()
       proto.providerBundleIdentifier = Self.providerBundleID
       proto.serverAddress = Self.serverAddress
+      Self.applyNetworkSwitches(to: proto)
       created.protocolConfiguration = proto
       created.isEnabled = true
       created.saveToPreferences { error in
         if let error {
+          self.lastManagerErrorStep = "saveToPreferences"
           NSLog(
             "[ConcordTunnelPlugin] saveToPreferences failed: \(Self.startErrorDetail(for: error))"
           )
@@ -714,15 +875,26 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         }
         created.loadFromPreferences { error in
           if let error {
+            self.lastManagerErrorStep = "loadFromPreferences"
             NSLog(
               "[ConcordTunnelPlugin] loadFromPreferences failed: \(Self.startErrorDetail(for: error))"
             )
             completion(.failure(error))
             return
           }
-          self.manager = created
-          self.observeStatus(of: created)
-          completion(.success(created))
+          // The post-save load stays (the MuYu reference does
+          // save→load on every start and works; it is not the
+          // suspect). Arm after it, like Swift's prepare→arm.
+          self.armManagerForStart(created) { result in
+            switch result {
+            case .success(let armed):
+              self.manager = armed
+              self.observeStatus(of: armed)
+              completion(.success(armed))
+            case .failure(let armError):
+              completion(.failure(armError))
+            }
+          }
         }
       }
     }

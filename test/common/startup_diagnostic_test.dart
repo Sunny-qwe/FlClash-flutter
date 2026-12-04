@@ -153,14 +153,36 @@ void main() {
     expect(record?.stoppedAfterRunning, isTrue);
   });
 
-  test('configurationInvalid gets the re-sign guidance, other errors do not',
-      () {
-    final guidance = startupFailureGuidance(
+  test('failure guidance is per-error and never mentions re-signing', () {
+    final disabled = startupFailureGuidance(
+      'NEVPNErrorDomain:2 (configurationDisabled) — The configuration is disabled.',
+    );
+    expect(disabled, isNotNull);
+    expect(disabled, contains('开关是关着的'));
+    expect(disabled, contains('Lumen'));
+    expect(disabled, isNot(contains('重新签名')));
+    expect(disabled, isNot(contains('描述文件')));
+
+    final invalid = startupFailureGuidance(
       'NEVPNErrorDomain:1 (configurationInvalid) — The configuration is invalid.',
     );
-    expect(guidance, isNotNull);
-    expect(guidance, contains('重新签名安装'));
-    expect(guidance, contains('com.lumen.ios.PacketTunnel'));
+    expect(invalid, isNotNull);
+    expect(invalid, contains('覆盖安装'));
+    expect(invalid, contains('Swift'));
+    expect(invalid, isNot(contains('重新签名')));
+    expect(invalid, isNot(contains('描述文件')));
+
+    // The Runner prefixes the failing withManager step (v0.1.13):
+    // a loadAll failure is a device-side preferences problem.
+    final loadAll = startupFailureGuidance(
+      'loadAllFromPreferences failed: NEVPNErrorDomain:5 '
+      '(configurationReadWriteFailed) — The configuration could not be read.',
+    );
+    expect(loadAll, isNotNull);
+    expect(loadAll, contains('设备侧'));
+    expect(loadAll, isNot(contains('重新签名')));
+    expect(loadAll, isNot(contains('描述文件')));
+
     expect(
       startupFailureGuidance(
         'NEVPNErrorDomain:3 (connectionFailed) — The connection failed.',

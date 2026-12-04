@@ -183,19 +183,40 @@ String startupDiagnosticDialogText(StartupDiagnostic? record) {
   ].join('\n');
 }
 
-/// Guidance appended to the failure dialog when the Runner reports
-/// configurationInvalid: the system refused to SAVE the VPN config,
-/// which almost always means the signing profile used for this install
-/// does not grant the Network Extension (packet-tunnel) capability.
-/// The app cannot fix a profile itself — the user must re-sign with
-/// the profile that worked for the Swift builds. Returns null for any
-/// other error, so only this one case gets the extra paragraph.
+/// Guidance appended to the failure dialog, keyed on the Runner's
+/// start error. Honest, per-error, and never about signing: the user
+/// confirmed 2026-12-04 that Flutter uses the SAME signing profile
+/// as Swift, so the v0.1.12 "re-sign with the Swift profile"
+/// paragraph was wrong and is deleted here — it must never come back.
+/// - configurationDisabled: the saved VPN configuration's switch was
+///   off (v0.1.12 device failure: a Swift-created Lumen config found
+///   disabled). v0.1.13 enables it before every start, so a repeat
+///   of this error means the enable did not stick — check Settings
+///   for a Lumen entry.
+/// - configurationInvalid: the system refused to create the VPN
+///   configuration. Do not delete anything first: install over the
+///   working Swift app instead (same bundle ID, the Lumen
+///   configuration survives the overwrite).
+/// - loadAllFromPreferences: the system could not read its saved VPN
+///   preferences at all — a device-side preferences problem, not
+///   something the app or its signing can fix.
+/// Returns null for any other error, so only these cases get the
+/// extra paragraph.
 String? startupFailureGuidance(String? detail) {
-  if (detail == null || !detail.contains('configurationInvalid')) {
+  if (detail == null || detail.isEmpty) {
     return null;
   }
-  return '系统拒绝保存 VPN 配置：本次安装的签名描述文件可能未包含 Network '
-      'Extension（packet-tunnel）授权。请用之前能正常建配置的 Swift 版所用的'
-      '同一个描述文件重新签名安装，或在 SideKite 中确认描述文件包含 '
-      'com.lumen.ios.PacketTunnel 的 Network Extension 能力。';
+  if (detail.contains('configurationDisabled')) {
+    return '系统 VPN 配置的开关是关着的，本版启动前会先把它打开再启动。'
+        '如果还报这个错，请到“设置 → 通用 → VPN 与设备管理 → VPN”确认有没有 Lumen 这一项。';
+  }
+  if (detail.contains('configurationInvalid')) {
+    return '系统拒绝创建 VPN 配置。请不要先删应用：直接在能正常用 VPN 的 Swift 版上覆盖安装本版，'
+        '同一个包名下 Swift 建好的 Lumen 配置会留下来。';
+  }
+  if (detail.contains('loadAllFromPreferences')) {
+    return '系统读不出已保存的 VPN 偏好设置，这是设备侧偏好设置的问题，与应用签名无关。'
+        '可以试试重启手机后再启动一次。';
+  }
+  return null;
 }

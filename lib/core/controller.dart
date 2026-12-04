@@ -235,6 +235,12 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     await ensureHomeDir();
     await initGeo();
     await ensureAppGroupGeo();
+    // The extension Core decrypts with the CA in the App Group home;
+    // mirror the app-private CA (the single source of truth) before
+    // the in-app Core starts, so the two can never fork (Swift 251
+    // mirrorCAFiles at ensureStarted; MuYu syncIOSSharedFiles).
+    // Best-effort: a mirror failure only logs, never fails init.
+    await mirrorMitmCAFiles();
     await cleanupLegacyOverlayFiles();
     await api.init(home: await appPath.homeDirPath, sdkInt: version);
   }
