@@ -97,6 +97,18 @@ extension RunnerTests {
     XCTAssertNil(router.incoming(event, source: .tunnel, current: .app))
   }
 
+  // v0.1.25: the snapshot poller drops watches Dart cancelled, keyed by
+  // the synthetic native sub the bypass allocated for the open reply.
+  func testHasSubscriptionTracksSyntheticWatchLifetime() throws {
+    let router = CoreFrameRouter()
+    _ = try openTraffic(router, id: 21, source: .tunnel, nativeSub: 1_000_001, totalDown: 100)
+    XCTAssertTrue(router.hasSubscription(nativeSub: 1_000_001, source: .tunnel))
+    XCTAssertFalse(router.hasSubscription(nativeSub: 1_000_001, source: .app))
+    XCTAssertFalse(router.hasSubscription(nativeSub: 999_999, source: .tunnel))
+    _ = router.retire(.tunnel)
+    XCTAssertFalse(router.hasSubscription(nativeSub: 1_000_001, source: .tunnel))
+  }
+
   func testCreditAndCancellationFollowOpeningCoreAcrossRouteChanges() throws {
     let router = CoreFrameRouter()
     let app = try openTraffic(router, id: 11, source: .app, nativeSub: 7, totalDown: 20800)

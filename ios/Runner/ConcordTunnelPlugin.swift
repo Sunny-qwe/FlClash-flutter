@@ -54,6 +54,16 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var connectedAt: Date?
   private var frameTimer: DispatchSourceTimer?
   private var lastFrameSeq = -1
+  // Snapshot bypass (v0.1.25) state — see the MARK section below.
+  // Synthetic native subscription ids, from 1,000,000 up: the Core
+  // numbers its own subs from 1, so these can never collide with a
+  // real one. Keyed by RPC method (latest sub only — Dart keeps one
+  // live watch per method).
+  private var nextSyntheticSub = 1_000_000
+  private var syntheticWatches: [String: Int] = [:]
+  private var syntheticWatchMtimes: [String: TimeInterval] = [:]
+  private var syntheticWatchDelivered: [String: Set<String>] = [:]
+  private var snapshotPollTick = 0
   private var appCoreSession: UInt64 = 0
   private var appCoreStarted = false
   private let frameRouter = CoreFrameRouter()
@@ -86,6 +96,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     guard next != rpcSource else { return }
     rpcSource = next
     providerMessages.invalidate()
+    clearSyntheticWatches()
     for frame in frameRouter.retire(.tunnel) {
       serviceChannel.invokeMethod("event", arguments: FlutterStandardTypedData(bytes: frame))
     }
@@ -346,6 +357,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     stopFramePolling()
     providerMessages.invalidate()
     frameRouter.reset()
+    clearSyntheticWatches()
     if appCoreSession != 0 {
       concord_ios_close_session(appCoreSession)
       appCoreSession = 0
@@ -750,6 +762,15 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       // bounded lane so a probe cannot withhold stream credit or cancellation.
       // This is bridge backpressure, not an assumption about system IPC limits.
       _ = session
+      // v0.1.25: the App -> extension XPC channel is dead on this device
+      // (fast nil reply, extension never sees the message). Answer the
+      // reads the extension already publishes as snapshot files instead
+      // of enqueueing them on the dead queue; anything else falls
+      // through to the queue and fails exactly as before.
+      if answerFromSnapshots(payload: payload) {
+        result(nil)
+        return
+      }
       providerMessages.enqueue(payload) { [weak self] outcome in
         guard let self else { return }
         switch outcome {
@@ -800,6 +821,243 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       return
     }
     result(nil)
+  }
+
+  // MARK: - Snapshot bypass (v0.1.25)
+  //
+  // The App -> extension XPC provider-message channel is dead on this
+  // device: every sendProviderMessage gets a fast nil reply and the
+  // extension never sees the message. 0.1.23 showed every method error
+  // == sent with zero replied; 0.1.24 kept the identical signature with
+  // a strictly single-slot queue, so concurrency was not the cause and
+  // Swift's reacquire-the-manager-on-every-send does not fix it either
+  // (the same nil replies were logged against Swift v0.2.122/125).
+  // The extension itself is healthy — data plane works, snapshots are
+  // fresh, the core answers in-process RPCs (the extension watchdog's
+  // own probes move lastRpcReplyAt). So when the tunnel is the serving
+  // core, answer the reads the extension already publishes as App Group
+  // snapshot files instead of enqueueing them on the dead IPC queue.
+  // Anything without a snapshot equivalent (probe.outboundIp,
+  // probe.services, delay.*, proxy.select, config.*, profile.build)
+  // still goes to the queue and fails exactly as before — that is the
+  // follow-up controller leg, not this change.
+  //
+  // The reply path is identical to an IPC success: the frame is handed
+  // to deliverCoreFrame(.tunnel), so CoreFrameRouter.incoming matches
+  // requests[id] (recorded by outgoing() at the top of handleSend),
+  // allocates a Dart-visible sub for the synthetic native sub, and
+  // translates later $/event frames for it. No Dart change.
+  //
+  // Watch opens are answered from the snapshot file whose `data` IS the
+  // core's watch snapshot by construction (the extension writes it from
+  // stream data): traffic / connections / proxies / route / engine.
+  // The snapshot watches are kept live by a poller (see
+  // pollSnapshotWatches): on a file change it emits a resync $/event,
+  // and Dart detaches + reopens, which re-reads the fresh file.
+  // log / dns / events watches carry no snapshot decoder in Dart — they
+  // only yield events — so the poller synthesises real $/event frames
+  // with the entries the file gained since the last poll, deduped by
+  // canonical entry JSON (the extension buffers are append-only, 500
+  // entries, so the delivered-key set stays bounded).
+  // Unary reads: proxy.groups from proxies.json verbatim, core.stats
+  // synthesised from vpn-diagnostics.json memoryMB (the extension
+  // process IS the core's host process — the core runs in-process
+  // there; the router still stamps hostProcess "tunnel").
+  // All access is on the Runner main queue.
+
+  /// RPC method -> snapshot file name (under <group>/snapshots/).
+  private static let snapshotWatchFiles: [String: String] = [
+    "traffic.watch": "traffic",
+    "connection.watch": "connections",
+    "proxy.watch": "proxies",
+    "route.watch": "route",
+    "engine.state": "engine",
+    "log.watch": "logs",
+    "dns.watch": "dns",
+    "events.watch": "events",
+  ]
+
+  /// Watches whose Dart side has no snapshot decoder and only yields
+  /// events (rpc_core_api.dart: log.watch / watchDns / watchEvents).
+  private static let eventOnlyWatchMethods: Set<String> = [
+    "log.watch", "dns.watch", "events.watch",
+  ]
+
+  private func clearSyntheticWatches() {
+    syntheticWatches.removeAll()
+    syntheticWatchMtimes.removeAll()
+    syntheticWatchDelivered.removeAll()
+  }
+
+  /// Reads one snapshot envelope {"updatedAt": ms, "data": ...} from the
+  /// App Group. The extension writes these files atomically, so a read
+  /// never sees a torn file. Returns the file mtime and the envelope.
+  private func readSnapshotEnvelope(_ name: String) -> (mtime: TimeInterval, envelope: [String: Any])? {
+    guard let container = appGroupContainer() else { return nil }
+    let url = container.appendingPathComponent("snapshots/\(name).json")
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970,
+          let data = try? Data(contentsOf: url),
+          let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return (mtime, envelope)
+  }
+
+  /// Canonical dedup key for one snapshot entry (log / dns / core-event
+  /// JSON). Sorted keys make the encoding independent of key order.
+  private func snapshotEntryKey(_ entry: Any) -> String? {
+    guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  /// Delivers one $/event frame for a synthetic watch. The router
+  /// translates the synthetic native sub to the Dart sub it allocated
+  /// for the open reply; if Dart already cancelled the watch the frame
+  /// is dropped by the router.
+  private func deliverSyntheticEvent(method: String, params: [String: Any]) {
+    guard let sub = syntheticWatches[method] else { return }
+    var eventParams = params
+    eventParams["sub"] = sub
+    let frame: [String: Any] = [
+      "jsonrpc": "2.0",
+      "method": "$/event",
+      "params": eventParams,
+    ]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: frame) else { return }
+    deliverCoreFrame(bytes, source: .tunnel)
+  }
+
+  /// Answers a tunnel-bound request from the snapshot files. Returns
+  /// true when the request was answered here — the caller must NOT
+  /// enqueue it on the IPC queue. Returns false to fall through to the
+  /// queue (unknown method, or the file the method needs is absent).
+  /// Called only when source == .tunnel, after outgoing() recorded the
+  /// request, so deliverCoreFrame() matches the reply to requests[id].
+  private func answerFromSnapshots(payload: Data) -> Bool {
+    guard let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+          let id = object["id"] as? Int,
+          let method = object["method"] as? String else { return false }
+
+    // Watch opens.
+    if let file = Self.snapshotWatchFiles[method] {
+      if Self.eventOnlyWatchMethods.contains(method) {
+        // No snapshot decoder in Dart: the open only needs a sub, and
+        // the current entries follow as an $/event. Answer even when
+        // the file does not exist yet (first event up to 5 s away) —
+        // the poller delivers the entries when the file appears.
+        nextSyntheticSub += 1
+        let sub = nextSyntheticSub
+        syntheticWatches[method] = sub
+        syntheticWatchMtimes[method] = 0
+        syntheticWatchDelivered[method] = []
+        guard let reply = try? JSONSerialization.data(withJSONObject: [
+          "jsonrpc": "2.0", "id": id,
+          "result": ["sub": sub],
+        ]) else { return false }
+        deliverCoreFrame(reply, source: .tunnel)
+        deliverNewSnapshotEntries(method: method)
+        return true
+      }
+      guard let (mtime, envelope) = readSnapshotEnvelope(file),
+            let snapshot = envelope["data"] else { return false }
+      nextSyntheticSub += 1
+      let sub = nextSyntheticSub
+      syntheticWatches[method] = sub
+      syntheticWatchMtimes[method] = mtime
+      guard let reply = try? JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0", "id": id,
+        "result": ["sub": sub, "snapshot": snapshot],
+      ]) else { return false }
+      deliverCoreFrame(reply, source: .tunnel)
+      return true
+    }
+
+    // Unary: proxy.groups — the proxies.json data IS the ProxyGroupsDto.
+    if method == "proxy.groups" {
+      guard let (_, envelope) = readSnapshotEnvelope("proxies"),
+            let groups = envelope["data"] else { return false }
+      guard let reply = try? JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0", "id": id, "result": groups,
+      ]) else { return false }
+      deliverCoreFrame(reply, source: .tunnel)
+      return true
+    }
+
+    // Unary: core.stats — rss from the extension's resident memory
+    // (vpn-diagnostics.json memoryMB, refreshed at tunnel-up and every
+    // 30 s). The router stamps hostProcess "tunnel".
+    if method == "core.stats" {
+      guard let container = appGroupContainer(),
+            let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
+            let diagnostics = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let memoryMB = diagnostics["memoryMB"] as? Int else { return false }
+      guard let reply = try? JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0", "id": id,
+        "result": ["rss": memoryMB * 1_048_576],
+      ]) else { return false }
+      deliverCoreFrame(reply, source: .tunnel)
+      return true
+    }
+
+    return false
+  }
+
+  /// Delivers the snapshot entries a log / dns / events watch has not
+  /// seen yet, as one $/event frame. Called at open time and on every
+  /// poll tick where the file changed.
+  private func deliverNewSnapshotEntries(method: String) {
+    guard let file = Self.snapshotWatchFiles[method],
+          let (mtime, envelope) = readSnapshotEnvelope(file),
+          let entries = (envelope["data"] as? [String: Any])?["entries"] as? [Any] else { return }
+    syntheticWatchMtimes[method] = mtime
+    var delivered = syntheticWatchDelivered[method] ?? []
+    var fresh: [Any] = []
+    var currentKeys: Set<String> = []
+    for entry in entries {
+      guard let key = snapshotEntryKey(entry) else { continue }
+      currentKeys.insert(key)
+      if !delivered.contains(key) {
+        fresh.append(entry)
+        delivered.insert(key)
+      }
+    }
+    // Prune keys that left the bounded buffer, so a re-added entry is
+    // delivered again instead of being mistaken for a duplicate.
+    syntheticWatchDelivered[method] = delivered.intersection(currentKeys)
+    guard !fresh.isEmpty else { return }
+    deliverSyntheticEvent(method: method, params: ["data": fresh])
+  }
+
+  /// Keeps the synthetic watches live. Runs on the 100 ms frame timer,
+  /// every 5th tick (500 ms); only stats mtimes, and only reads a file
+  /// whose mtime moved (the extension flushes at most every 5 s).
+  /// Snapshot watches get a resync $/event — Dart detaches + reopens,
+  /// which re-reads the fresh file. Event-only watches get the new
+  /// entries as a $/event. A watch Dart cancelled (router subscription
+  /// gone) is dropped from the map.
+  private func pollSnapshotWatches() {
+    guard rpcSource == .tunnel, !syntheticWatches.isEmpty else { return }
+    // Iterate a copy: the loop drops dead watches from the map.
+    for (method, sub) in Array(syntheticWatches) {
+      guard frameRouter.hasSubscription(nativeSub: sub, source: .tunnel) else {
+        syntheticWatches.removeValue(forKey: method)
+        syntheticWatchMtimes.removeValue(forKey: method)
+        syntheticWatchDelivered.removeValue(forKey: method)
+        continue
+      }
+      guard let file = Self.snapshotWatchFiles[method],
+            let (mtime, _) = readSnapshotEnvelope(file) else { continue }
+      let lastMtime = syntheticWatchMtimes[method] ?? 0
+      guard mtime > lastMtime else { continue }
+      // Record the new mtime BEFORE emitting: the reopen re-reads the
+      // file and records it again, but without this a slow reopen
+      // would make the next tick emit a duplicate resync.
+      syntheticWatchMtimes[method] = mtime
+      if Self.eventOnlyWatchMethods.contains(method) {
+        deliverNewSnapshotEntries(method: method)
+      } else {
+        deliverSyntheticEvent(method: method, params: ["resync": true])
+      }
+    }
   }
 
   /// Which withManager step last failed ("loadAllFromPreferences",
@@ -1072,6 +1330,9 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   }
 
   private func drainFrameQueue() {
+    // v0.1.25: keep the snapshot-backed watches live (500 ms cadence).
+    snapshotPollTick += 1
+    if snapshotPollTick % 5 == 0 { pollSnapshotWatches() }
     guard let container = appGroupContainer() else { return }
     let dir = container.appendingPathComponent("frames")
     guard let files = try? FileManager.default.contentsOfDirectory(
@@ -1244,6 +1505,15 @@ final class CoreFrameRouter {
         "error": ["code": -32001, "message": "Core session changed",
                   "data": ["kind": "transport_error"]],
       ])
+    }
+  }
+
+  /// True when a subscription with this native id is still live for the
+  /// source (used by the v0.1.25 snapshot poller to drop watches Dart
+  /// already cancelled).
+  func hasSubscription(nativeSub: Int, source: Source) -> Bool {
+    subscriptions.contains {
+      $0.value.source == source && $0.value.nativeID == nativeSub
     }
   }
 
