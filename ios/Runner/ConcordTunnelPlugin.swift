@@ -64,6 +64,15 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var syntheticWatchMtimes: [String: TimeInterval] = [:]
   private var syntheticWatchDelivered: [String: Set<String>] = [:]
   private var snapshotPollTick = 0
+  // Controller leg (v0.1.26) state — see the MARK section below.
+  private lazy var controllerClient = TunnelControllerClient(secret: { [weak self] in
+    self?.tunnelControllerSecret()
+  })
+  private var controllerTasks: [Int: URLSessionTask] = [:]
+  private var controllerDelayWatches: [Int: ControllerDelayRunner] = [:]
+  private var controllerProbers: [Int: OutboundIpProber] = [:]
+  private var observedStateSeq: Int = 0
+  private var cachedMixedPort: Int?
   private var appCoreSession: UInt64 = 0
   private var appCoreStarted = false
   private let frameRouter = CoreFrameRouter()
@@ -97,6 +106,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     rpcSource = next
     providerMessages.invalidate()
     clearSyntheticWatches()
+    cancelControllerLeg()
     for frame in frameRouter.retire(.tunnel) {
       serviceChannel.invokeMethod("event", arguments: FlutterStandardTypedData(bytes: frame))
     }
@@ -358,6 +368,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     providerMessages.invalidate()
     frameRouter.reset()
     clearSyntheticWatches()
+    cancelControllerLeg()
     if appCoreSession != 0 {
       concord_ios_close_session(appCoreSession)
       appCoreSession = 0
@@ -771,6 +782,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         result(nil)
         return
       }
+      // v0.1.26: methods with a controller equivalent go over HTTP to
+      // 127.0.0.1:9090 instead of the dead queue.
+      if answerFromController(payload: payload) {
+        result(nil)
+        return
+      }
       providerMessages.enqueue(payload) { [weak self] outcome in
         guard let self else { return }
         switch outcome {
@@ -1023,6 +1040,16 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     // Prune keys that left the bounded buffer, so a re-added entry is
     // delivered again instead of being mistaken for a duplicate.
     syntheticWatchDelivered[method] = delivered.intersection(currentKeys)
+    // The select leg's `seq` is the highest StateChanged seq actually
+    // observed (v0.1.26): scan the fresh core-event entries for it.
+    if method == "events.watch" {
+      for entry in fresh {
+        guard let event = entry as? [String: Any],
+              event["type"] as? String == "stateChanged",
+              let seq = (event["seq"] as? NSNumber)?.intValue else { continue }
+        observedStateSeq = max(observedStateSeq, seq)
+      }
+    }
     guard !fresh.isEmpty else { return }
     deliverSyntheticEvent(method: method, params: ["data": fresh])
   }
@@ -1058,6 +1085,467 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         deliverSyntheticEvent(method: method, params: ["resync": true])
       }
     }
+  }
+
+  // MARK: - Controller leg (v0.1.26)
+  //
+  // The App -> extension XPC channel is dead on this device, and the
+  // 0.1.25 snapshot bypass only covers reads the extension already
+  // publishes as files. The remaining broken methods — probe.outboundIp,
+  // probe.services, delay.*, proxy.select — have real equivalents on
+  // the extension Core's external controller, a mihomo-compatible REST
+  // API at http://127.0.0.1:9090 with Bearer auth (secret in the App
+  // Group file tunnel-controller.json, written by the extension at
+  // tunnel start). Route table: crates/controller/src/routes.rs;
+  // Swift reference client: TunnelController.swift in the Swift app.
+  //
+  // What moves here, and the shape each method takes:
+  // - probe.services -> GET /services?proxy=&names=&timeout= ; the
+  //   body {"items": [...]} IS the RPC result's own JSON, so it is
+  //   passed through verbatim.
+  // - delay.test -> GET /proxies/{name}/delay?url=&timeout= ; 200
+  //   {"delay": N} -> value N, 504 -> -1 (timeout), anything else -> -2.
+  // - delay.run -> one GET /proxies/{name}/delay per proxy, up to
+  //   `concurrency` at a time; each answer is emitted as a $/event
+  //   {"data": [{"type": "result", ...}]}, then a {"type": "done"}.
+  //   The controller's GET /group/{name}/delay is per-group only and
+  //   does not fit Dart's arbitrary proxy list, so it is not used.
+  // - proxy.select -> GET /proxies/{group} (before), PUT
+  //   /proxies/{group} {"name": proxy} (or DELETE for an empty proxy),
+  //   GET again (after); changed = after != before, seq = the highest
+  //   StateChanged seq actually observed in events.json (0 when none
+  //   was seen — a low watermark the state_sync gates pass; a
+  //   fabricated high seq would drop real events). REST select is
+  //   stricter than RPC: a first pin on a URLTest/Fallback group
+  //   returns 400 "Must be a Selector" — surfaced as a -32602 error
+  //   (Dart rolls back + shows the banner, exactly as for an RPC
+  //   failure); Selector groups and already-pinned groups work.
+  // - probe.outboundIp -> no controller endpoint. The Runner fetches
+  //   Dart's echo URLs itself through the tunnel core's mixed proxy
+  //   (localhost:<mixed-port>, read live from GET /configs, default
+  //   7890), racing them with the core's 800 ms stagger and accepting
+  //   the first HTTP 200 whose body mentions a public IP (the core's
+  //   mentions_ip rule). chains = [proxy], hits = [], and the stamp
+  //   comes from the live route.json snapshot (0/0 when the file is
+  //   absent) — the same accepted losses as Swift's v0.2.125 probe.
+  //   proxy == "DIRECT" fetches direct, with no proxy.
+  //
+  // NOT moved (no controller endpoint; left on the old path, see
+  // REPORT.md §16): config.general (GET /configs drops seq +
+  // selections, and no REST response carries seq), config.apply
+  // (PATCH /configs only patches live fields), profile.inspect /
+  // profile.build (pure file ops), mitm.issueCertificate.
+  //
+  // Replies travel the same path as the snapshot bypass:
+  // deliverCoreFrame(.tunnel), so the router matches requests[id].
+  // Unary legs are async — the function returns true as soon as the
+  // HTTP work starts; the reply lands when it finishes. A source flip
+  // or shutdown cancels the in-flight tasks (cancelControllerLeg);
+  // a late reply is dropped by the router because retire() already
+  // settled the request. All Dart-facing calls hop to the main queue,
+  // like the snapshot bypass.
+
+  /// The controller secret, read-only: the App Group file
+  /// `tunnel-controller.json`, written by the extension at tunnel start
+  /// (PacketTunnelProvider.tunnelControllerSecret). Nil when the file
+  /// is absent — the controller is not up — so no request is attempted
+  /// with a guessed secret. The Runner never generates one: a secret
+  /// the extension does not know would only buy 401s.
+  private func tunnelControllerSecret() -> String? {
+    guard let container = appGroupContainer(),
+          let data = try? Data(contentsOf: container.appendingPathComponent("tunnel-controller.json")),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let secret = json["secret"] as? String, !secret.isEmpty else { return nil }
+    return secret
+  }
+
+  /// The live route stamp (RouteStamp {epoch, version}) from the
+  /// route.json snapshot the extension keeps, or (0, 0) when the file
+  /// is absent. The outbound-IP probe stamps its answer with this so
+  /// Dart's RoutedProbe can show it immediately when the route has
+  /// not moved; 0/0 is only a fallback — the answer then lands
+  /// unverified instead of fresh.
+  private func liveRouteStamp() -> (epoch: Int, version: Int) {
+    guard let (_, envelope) = readSnapshotEnvelope("route"),
+          let data = envelope["data"] as? [String: Any],
+          let epoch = (data["epoch"] as? NSNumber)?.intValue,
+          let version = (data["version"] as? NSNumber)?.intValue else { return (0, 0) }
+    return (epoch, version)
+  }
+
+  /// Answers a tunnel-bound request over the controller leg. Returns
+  /// true when the request was taken here — the caller must NOT
+  /// enqueue it on the IPC queue. Unary legs are async: the function
+  /// returns true as soon as the HTTP work starts and the reply lands
+  /// via deliverCoreFrame when it finishes.
+  private func answerFromController(payload: Data) -> Bool {
+    guard let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+          let id = object["id"] as? Int,
+          let method = object["method"] as? String else { return false }
+    let params = object["params"] as? [String: Any] ?? [:]
+    switch method {
+    case "probe.services":
+      startServicesLeg(id: id, params: params)
+      return true
+    case "delay.test":
+      startDelayTestLeg(id: id, params: params)
+      return true
+    case "delay.run":
+      startDelayRunLeg(id: id, params: params)
+      return true
+    case "proxy.select":
+      startSelectLeg(id: id, params: params)
+      return true
+    case "probe.outboundIp":
+      startOutboundIpLeg(id: id, params: params)
+      return true
+    case "$/cancel":
+      return cancelControllerWatch(id: params["id"] as? Int)
+    default:
+      return false
+    }
+  }
+
+  /// Cancels a controller delay watch Dart detached. Returns true
+  /// only when the id belonged to one — every other $/cancel still
+  /// goes to the queue exactly as before.
+  private func cancelControllerWatch(id: Int?) -> Bool {
+    guard let id, let runner = controllerDelayWatches.removeValue(forKey: id) else { return false }
+    runner.cancel()
+    return true
+  }
+
+  /// Stops every in-flight controller task, delay watch and IP prober.
+  /// Called on a source flip and on shutdown; a late reply is dropped
+  /// by the router because retire() already settled the request.
+  private func cancelControllerLeg() {
+    for task in controllerTasks.values { task.cancel() }
+    controllerTasks.removeAll()
+    for runner in controllerDelayWatches.values { runner.cancel() }
+    controllerDelayWatches.removeAll()
+    for prober in controllerProbers.values { prober.cancel() }
+    controllerProbers.removeAll()
+    cachedMixedPort = nil
+  }
+
+  private func deliverControllerReply(id: Int, result: Any) {
+    guard let bytes = try? JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0", "id": id, "result": result,
+    ]) else { return }
+    controllerTasks.removeValue(forKey: id)
+    deliverCoreFrame(bytes, source: .tunnel)
+  }
+
+  /// A controller failure is a transport failure — the core is not
+  /// reachable on this leg — so Dart treats it as core-unavailable,
+  /// exactly like the dead queue's -32001.
+  private func deliverControllerTransportError(id: Int, message: String) {
+    guard let bytes = try? JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0", "id": id,
+      "error": ["code": -32001, "message": message,
+                "data": ["kind": "transport_error"]],
+    ]) else { return }
+    controllerTasks.removeValue(forKey: id)
+    deliverCoreFrame(bytes, source: .tunnel)
+  }
+
+  /// A semantic rejection from the controller (e.g. select on a
+  /// non-Selector group): -32602, not a transport error — the core is
+  /// up, the request was refused. Dart rolls the optimistic change
+  /// back and shows the banner.
+  private func deliverControllerRequestError(id: Int, message: String) {
+    guard let bytes = try? JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0", "id": id,
+      "error": ["code": -32602, "message": message,
+                "data": ["kind": "invalid_request"]],
+    ]) else { return }
+    controllerTasks.removeValue(forKey: id)
+    deliverCoreFrame(bytes, source: .tunnel)
+  }
+
+  /// The controller's own error message when the body carries one,
+  /// else the HTTP status.
+  private static func controllerErrorMessage(status: Int, data: Data) -> String {
+    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let message = json["error"] as? String, !message.isEmpty {
+      return message
+    }
+    return "HTTP \(status)"
+  }
+
+  // MARK: Controller legs
+
+  private func startServicesLeg(id: Int, params: [String: Any]) {
+    guard let url = TunnelControllerClient.servicesURL(
+      proxy: params["proxy"] as? String ?? "",
+      names: params["names"] as? [String] ?? [],
+      timeoutMs: (params["timeout"] as? NSNumber)?.intValue ?? 10_000
+    ) else {
+      deliverControllerTransportError(id: id, message: "Bad services URL")
+      return
+    }
+    let task = controllerClient.request(method: "GET", url: url, timeout: 90) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((200, let data)):
+          guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            self.deliverControllerTransportError(id: id, message: "Bad services body")
+            return
+          }
+          // The body {"items": [...]} IS the RPC result's own JSON.
+          self.deliverControllerReply(id: id, result: json)
+        case .success((let status, let data)):
+          self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    controllerTasks[id] = task
+  }
+
+  private func startDelayTestLeg(id: Int, params: [String: Any]) {
+    guard let name = params["proxy"] as? String else {
+      deliverControllerTransportError(id: id, message: "Bad delay params")
+      return
+    }
+    let url = params["url"] as? String
+    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 5_000
+    guard let requestURL = TunnelControllerClient.delayURL(name: name, url: url, timeoutMs: timeoutMs) else {
+      deliverControllerTransportError(id: id, message: "Bad delay URL")
+      return
+    }
+    let task = controllerClient.request(
+      method: "GET", url: requestURL,
+      timeout: TunnelControllerClient.delayTimeoutInterval(timeoutMs: timeoutMs)
+    ) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((let status, let data)):
+          let value = TunnelControllerClient.delayValue(status: status, data: data)
+          self.deliverControllerReply(id: id, result: [
+            "name": name,
+            "url": url ?? TunnelControllerClient.defaultTestURL,
+            "value": value,
+          ])
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    controllerTasks[id] = task
+  }
+
+  private func startDelayRunLeg(id: Int, params: [String: Any]) {
+    guard let proxies = params["proxies"] as? [String], !proxies.isEmpty else {
+      // No targets: answer an empty watch (sub + done) so Dart's
+      // runDelays stream completes instead of hanging.
+      nextSyntheticSub += 1
+      let sub = nextSyntheticSub
+      guard let reply = try? JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0", "id": id, "result": ["sub": sub],
+      ]) else { return }
+      deliverCoreFrame(reply, source: .tunnel)
+      deliverControllerDelayEvent(sub: sub, event: ["type": "done"])
+      return
+    }
+    nextSyntheticSub += 1
+    let sub = nextSyntheticSub
+    let url = params["url"] as? String
+    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 5_000
+    let concurrency = (params["concurrency"] as? NSNumber)?.intValue ?? 32
+    let runner = ControllerDelayRunner(
+      client: controllerClient,
+      proxies: proxies, url: url, timeoutMs: timeoutMs, concurrency: concurrency,
+      onResult: { [weak self] name, resultURL, value in
+        guard let self else { return }
+        self.deliverControllerDelayEvent(sub: sub, event: [
+          "type": "result", "name": name, "url": resultURL, "value": value,
+        ])
+      },
+      onDone: { [weak self] in
+        guard let self else { return }
+        self.controllerDelayWatches.removeValue(forKey: id)
+        self.deliverControllerDelayEvent(sub: sub, event: ["type": "done"])
+      },
+      isCancelled: { [weak self] in
+        guard let self else { return true }
+        return !self.frameRouter.hasSubscription(nativeSub: sub, source: .tunnel)
+      }
+    )
+    controllerDelayWatches[id] = runner
+    guard let reply = try? JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0", "id": id, "result": ["sub": sub],
+    ]) else { return }
+    deliverCoreFrame(reply, source: .tunnel)
+    runner.start()
+  }
+
+  private func deliverControllerDelayEvent(sub: Int, event: [String: Any]) {
+    let frame: [String: Any] = [
+      "jsonrpc": "2.0", "method": "$/event",
+      "params": ["sub": sub, "data": [event]],
+    ]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: frame) else { return }
+    deliverCoreFrame(bytes, source: .tunnel)
+  }
+
+  private func startSelectLeg(id: Int, params: [String: Any]) {
+    guard let group = params["group"] as? String,
+          let proxy = params["proxy"] as? String,
+          let groupURL = TunnelControllerClient.proxyURL(name: group) else {
+      deliverControllerTransportError(id: id, message: "Bad select params")
+      return
+    }
+    // GET before -> PUT/DELETE -> GET after; changed = after != before.
+    let task = controllerClient.request(method: "GET", url: groupURL, timeout: 10) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((200, let data)):
+          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+          let before = dict?["now"] as? String ?? ""
+          self.applySelect(id: id, group: group, proxy: proxy, before: before)
+        case .success((let status, let data)):
+          if (400...499).contains(status) {
+            self.deliverControllerRequestError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          } else {
+            self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          }
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    controllerTasks[id] = task
+  }
+
+  private func applySelect(id: Int, group: String, proxy: String, before: String) {
+    guard let groupURL = TunnelControllerClient.proxyURL(name: group) else {
+      deliverControllerTransportError(id: id, message: "Bad select URL")
+      return
+    }
+    let completion: (Result<(status: Int, data: Data), Error>) -> Void = { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((204, _)):
+          self.finishSelect(id: id, group: group, before: before)
+        case .success((let status, let data)):
+          if (400...499).contains(status) {
+            self.deliverControllerRequestError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          } else {
+            self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          }
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    let task: URLSessionTask
+    if proxy.isEmpty {
+      task = controllerClient.request(method: "DELETE", url: groupURL, timeout: 10, completion: completion)
+    } else {
+      guard let body = try? JSONSerialization.data(withJSONObject: ["name": proxy]) else {
+        deliverControllerTransportError(id: id, message: "Bad select body")
+        return
+      }
+      task = controllerClient.request(method: "PUT", url: groupURL, body: body, timeout: 10, completion: completion)
+    }
+    controllerTasks[id] = task
+  }
+
+  private func finishSelect(id: Int, group: String, before: String) {
+    guard let groupURL = TunnelControllerClient.proxyURL(name: group) else {
+      deliverControllerTransportError(id: id, message: "Bad select URL")
+      return
+    }
+    let task = controllerClient.request(method: "GET", url: groupURL, timeout: 10) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((200, let data)):
+          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+          let after = dict?["now"] as? String ?? ""
+          self.deliverControllerReply(id: id, result: [
+            "changed": after != before,
+            "seq": self.observedStateSeq,
+          ])
+        case .success((let status, let data)):
+          if (400...499).contains(status) {
+            self.deliverControllerRequestError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          } else {
+            self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          }
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    controllerTasks[id] = task
+  }
+
+  private func startOutboundIpLeg(id: Int, params: [String: Any]) {
+    guard let proxy = params["proxy"] as? String,
+          let urls = params["urls"] as? [String], !urls.isEmpty else {
+      deliverOutboundIpResult(id: id, proxy: params["proxy"] as? String ?? "", error: "failed")
+      return
+    }
+    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 6_000
+    let stamp = liveRouteStamp()
+    let run = { [weak self] (mixedPort: Int) in
+      guard let self else { return }
+      let prober = OutboundIpProber(
+        client: self.controllerClient,
+        proxy: proxy, urls: urls, timeoutMs: timeoutMs, mixedPort: mixedPort,
+        stamp: stamp
+      ) { [weak self] outcome in
+        guard let self else { return }
+        DispatchQueue.main.async {
+          self.controllerProbers.removeValue(forKey: id)
+          switch outcome {
+          case .success(let answer):
+            self.deliverControllerReply(id: id, result: answer)
+          case .failure(let kind):
+            self.deliverOutboundIpResult(id: id, proxy: proxy, error: kind, stamp: stamp)
+          }
+        }
+      }
+      self.controllerProbers[id] = prober
+      prober.start()
+    }
+    if let port = cachedMixedPort {
+      run(port)
+    } else {
+      // Resolve the live mixed-port first; fall back to the default
+      // when the controller does not answer.
+      let task = controllerClient.fetchMixedPort { [weak self] port in
+        guard let self else { return }
+        DispatchQueue.main.async {
+          // A flip/shutdown in between cancels the leg (the entry is
+          // gone) — do not start a prober for a retired request.
+          guard self.controllerTasks[id] != nil else { return }
+          let resolved = port ?? TunnelControllerClient.defaultMixedPort
+          self.cachedMixedPort = resolved
+          run(resolved)
+        }
+      }
+      controllerTasks[id] = task
+    }
+  }
+
+  /// A probe failure is a RESULT with an error, not an error frame —
+  /// the core's outbound_ip returns OutboundIpResult with error set,
+  /// and Dart reads `result.error` for the timed-out flag.
+  private func deliverOutboundIpResult(id: Int, proxy: String, error: String, stamp: (epoch: Int, version: Int) = (0, 0)) {
+    deliverControllerReply(id: id, result: [
+      "url": "", "body": "", "delay": 0, "chains": [proxy],
+      "error": error,
+      "epoch": stamp.epoch, "version": stamp.version,
+      "hits": [], "nodeHits": [],
+    ])
   }
 
   /// Which withManager step last failed ("loadAllFromPreferences",
@@ -1732,5 +2220,486 @@ final class CoreProviderMessageQueue {
         "methods": self.counters,
       ])
     }
+  }
+}
+
+// MARK: - Controller leg (v0.1.26): HTTP client + delay runner + IP prober
+
+/// Errors the controller client itself can raise (as opposed to HTTP
+/// statuses, which arrive as values).
+enum TunnelControllerError: Error {
+  case noResponse
+}
+
+/// Minimal HTTP client for the extension Core's external controller
+/// (v0.1.26): a mihomo-compatible REST API at http://127.0.0.1:9090
+/// with Bearer auth. Route table: crates/controller/src/routes.rs;
+/// Swift reference client: TunnelController.swift in the Swift app.
+///
+/// The session is ephemeral with `connectionProxyDictionary = [:]`,
+/// so loopback calls never go through the system proxy. The session
+/// and the session provider are injectable so tests can stub the
+/// controller with a URLProtocol.
+final class TunnelControllerClient {
+  static let baseURL = URL(string: "http://127.0.0.1:9090")!
+  static let defaultMixedPort = 7890
+  /// The core's default test URL (crates/config/src/profile.rs:34).
+  static let defaultTestURL = "https://www.gstatic.com/generate_204"
+  /// The core's probe User-Agent (crates/engine/src/probe/mod.rs:33).
+  static let browserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+  private let session: URLSession
+  private let sessionProvider: (URLSessionConfiguration) -> URLSession
+  private let secret: () -> String?
+
+  init(
+    session: URLSession? = nil,
+    sessionProvider: ((URLSessionConfiguration) -> URLSession)? = nil,
+    secret: @escaping () -> String?
+  ) {
+    self.sessionProvider = sessionProvider ?? { URLSession(configuration: $0) }
+    if let session {
+      self.session = session
+    } else {
+      let config = URLSessionConfiguration.ephemeral
+      config.connectionProxyDictionary = [:]
+      self.session = self.sessionProvider(config)
+    }
+    self.secret = secret
+  }
+
+  /// One controller call. The completion runs on an arbitrary queue.
+  /// A missing secret still sends the request without auth (the
+  /// controller answers 401, which the caller reports as a transport
+  /// failure) — never invent a secret.
+  func request(
+    method: String,
+    url: URL,
+    body: Data? = nil,
+    timeout: TimeInterval,
+    completion: @escaping (Result<(status: Int, data: Data), Error>) -> Void
+  ) -> URLSessionTask {
+    var urlRequest = URLRequest(url: url)
+    urlRequest.httpMethod = method
+    urlRequest.timeoutInterval = timeout
+    if let secret = secret() {
+      urlRequest.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+    }
+    if let body {
+      urlRequest.httpBody = body
+      urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
+    let task = session.dataTask(with: urlRequest) { data, response, error in
+      if let error {
+        completion(.failure(error))
+        return
+      }
+      guard let http = response as? HTTPURLResponse, let data else {
+        completion(.failure(TunnelControllerError.noResponse))
+        return
+      }
+      completion(.success((http.statusCode, data)))
+    }
+    task.resume()
+    return task
+  }
+
+  /// The tunnel core's live mixed-port, from GET /configs. Nil when
+  /// the controller does not answer.
+  func fetchMixedPort(completion: @escaping (Int?) -> Void) -> URLSessionTask {
+    request(method: "GET", url: Self.baseURL.appendingPathComponent("configs"), timeout: 5) { result in
+      switch result {
+      case .success((200, let data)):
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        completion((json?["mixed-port"] as? NSNumber)?.intValue)
+      default:
+        completion(nil)
+      }
+    }
+  }
+
+  /// The session an outbound-IP fetch uses: direct when the probe is
+  /// pinned to DIRECT, otherwise the tunnel core's mixed proxy on
+  /// localhost:<port>.
+  func fetchSession(proxy: String, mixedPort: Int) -> URLSession {
+    if proxy == "DIRECT" { return session }
+    let config = URLSessionConfiguration.ephemeral
+    config.connectionProxyDictionary = [
+      "HTTPEnable": true,
+      "HTTPProxy": "127.0.0.1",
+      "HTTPPort": mixedPort,
+      "HTTPSEnable": true,
+      "HTTPSProxy": "127.0.0.1",
+      "HTTPSPort": mixedPort,
+    ]
+    return sessionProvider(config)
+  }
+
+  // MARK: URL builders (pure; covered by RunnerTests)
+
+  static func delayURL(name: String, url: String?, timeoutMs: Int) -> URL? {
+    var components = URLComponents(
+      url: baseURL
+        .appendingPathComponent("proxies")
+        .appendingPathComponent(name)
+        .appendingPathComponent("delay"),
+      resolvingAgainstBaseURL: false)
+    var items: [URLQueryItem] = []
+    if let url { items.append(URLQueryItem(name: "url", value: url)) }
+    items.append(URLQueryItem(name: "timeout", value: String(timeoutMs)))
+    components?.queryItems = items
+    return components?.url
+  }
+
+  static func servicesURL(proxy: String, names: [String], timeoutMs: Int) -> URL? {
+    var components = URLComponents(
+      url: baseURL.appendingPathComponent("services"),
+      resolvingAgainstBaseURL: false)
+    components?.queryItems = [
+      URLQueryItem(name: "proxy", value: proxy),
+      URLQueryItem(name: "names", value: names.joined(separator: ",")),
+      URLQueryItem(name: "timeout", value: String(timeoutMs)),
+    ]
+    return components?.url
+  }
+
+  static func proxyURL(name: String) -> URL? {
+    baseURL.appendingPathComponent("proxies").appendingPathComponent(name)
+  }
+
+  // MARK: Response translators (pure; covered by RunnerTests)
+
+  /// Translates one controller delay answer into the DelayResult
+  /// value Dart expects: 200 {"delay": N} -> N, 504 -> -1 (timeout),
+  /// anything else -> -2 (failure). Matches the controller's delay()
+  /// in crates/controller/src/routes.rs.
+  static func delayValue(status: Int, data: Data?) -> Int {
+    guard status == 200, let data,
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let delay = (json["delay"] as? NSNumber)?.intValue else {
+      return status == 504 ? -1 : -2
+    }
+    return delay
+  }
+
+  /// Swift's delay session formula (TunnelController.swift): the
+  /// test timeout plus a 10 s margin, capped at 25 s — inside Dart's
+  /// 30 s delayTestGuardDuration.
+  static func delayTimeoutInterval(timeoutMs: Int) -> TimeInterval {
+    min(TimeInterval(timeoutMs) / 1000 + 10, 25)
+  }
+
+  /// The core's mentions_ip (crates/engine/src/probe/outbound_ip.rs):
+  /// split the body on anything but '.', ':' or ASCII-alphanumeric,
+  /// parse each token as an IP, accept when one is public. A
+  /// rate-limit or captcha page can still answer 200, and Dart cannot
+  /// fall back once the race is decided, so a body without a public
+  /// address must not win it.
+  static func mentionsPublicIP(_ body: String) -> Bool {
+    let allowed = CharacterSet(charactersIn: ".:").union(.alphanumerics)
+    for token in body.components(separatedBy: allowed.inverted) {
+      guard !token.isEmpty else { continue }
+      if isPublicIPToken(token) { return true }
+    }
+    return false
+  }
+
+  /// One token is a public IP: an IPv4 address outside the
+  /// non-public ranges, or an IPv6 literal outside the well-known
+  /// non-public prefixes. The IPv6 test is a conservative prefix
+  /// check, not a full parser — echo services answer IPv4 in
+  /// practice, and Dart parses the body itself afterwards.
+  static func isPublicIPToken(_ token: String) -> Bool {
+    if let ipv4 = parseIPv4(token) { return isPublicIPv4(ipv4) }
+    guard token.contains(":"),
+          token.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) else { return false }
+    let lower = token.lowercased()
+    // Unspecified, loopback, multicast, link-local, unique-local.
+    if lower == "::1" || lower == "::" { return false }
+    if lower.hasPrefix("ff") { return false }
+    if lower.hasPrefix("fe8") || lower.hasPrefix("fe9")
+        || lower.hasPrefix("fea") || lower.hasPrefix("feb") { return false }
+    if lower.hasPrefix("fc") || lower.hasPrefix("fd") { return false }
+    return true
+  }
+
+  /// Strict IPv4 parse (Rust's IpAddr parser rejects leading zeros;
+  /// so does this — "01.2.3.4" is not an address).
+  static func parseIPv4(_ token: String) -> (UInt8, UInt8, UInt8, UInt8)? {
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 4 else { return nil }
+    var bytes: [UInt8] = []
+    for part in parts {
+      guard part.count >= 1, part.count <= 3,
+            part.allSatisfy({ $0.isNumber }),
+            !(part.count > 1 && part.first == "0"),
+            let value = UInt8(part) else { return nil }
+      bytes.append(value)
+    }
+    return (bytes[0], bytes[1], bytes[2], bytes[3])
+  }
+
+  /// Global unicast the way Go defines it, minus private, ULA and
+  /// the RFC 6598 space (crates/engine/src/probe/outbound_ip.rs).
+  static func isPublicIPv4(_ addr: (UInt8, UInt8, UInt8, UInt8)) -> Bool {
+    let (a, b, _, _) = addr
+    if a == 0 { return false } // unspecified
+    if a == 10 { return false } // private 10/8
+    if a == 127 { return false } // loopback
+    if a == 169 && b == 254 { return false } // link-local
+    if a == 172 && (16...31).contains(Int(b)) { return false } // private 172.16/12
+    if a == 192 && b == 168 { return false } // private 192.168/16
+    if a == 100 && (64...127).contains(Int(b)) { return false } // CGNAT 100.64/10
+    if a >= 224 { return false } // multicast + broadcast + reserved
+    return true
+  }
+}
+
+/// Runs one delay.run watch over the controller (v0.1.26): one
+/// GET /proxies/{name}/delay per proxy, up to `concurrency` at a
+/// time, emitting a result per answer and a done when the last one
+/// lands. All state lives on a private serial queue; onResult/onDone
+/// are invoked on the main queue, like the snapshot bypass. cancel()
+/// stops the in-flight tasks promptly on $/cancel; a result for a
+/// cancelled watch is never emitted (isCancelled is consulted on the
+/// main queue right before each emission).
+final class ControllerDelayRunner {
+  private let client: TunnelControllerClient
+  private let proxies: [String]
+  private let url: String?
+  private let timeoutMs: Int
+  private let concurrency: Int
+  private let onResult: (String, String, Int) -> Void
+  private let onDone: () -> Void
+  private let isCancelled: () -> Bool
+
+  private let queue = DispatchQueue(label: "controller-delay-runner")
+  private var nextIndex = 0
+  private var outstanding = 0
+  private var tasks: [URLSessionTask] = []
+  private var finished = false
+  private var cancelled = false
+
+  init(
+    client: TunnelControllerClient,
+    proxies: [String],
+    url: String?,
+    timeoutMs: Int,
+    concurrency: Int,
+    onResult: @escaping (String, String, Int) -> Void,
+    onDone: @escaping () -> Void,
+    isCancelled: @escaping () -> Bool
+  ) {
+    self.client = client
+    self.proxies = proxies
+    self.url = url
+    self.timeoutMs = timeoutMs
+    self.concurrency = concurrency
+    self.onResult = onResult
+    self.onDone = onDone
+    self.isCancelled = isCancelled
+  }
+
+  func start() {
+    queue.async { [weak self] in self?.pump() }
+  }
+
+  func cancel() {
+    queue.async { [weak self] in
+      guard let self, !self.finished else { return }
+      self.cancelled = true
+      self.tasks.forEach { $0.cancel() }
+    }
+  }
+
+  /// Starts tasks until the fan-out is full. Called on `queue`.
+  private func pump() {
+    guard !finished, !cancelled else { return }
+    while outstanding < concurrency && nextIndex < proxies.count {
+      let name = proxies[nextIndex]
+      nextIndex += 1
+      outstanding += 1
+      startOne(name: name)
+    }
+    if !finished, outstanding == 0, nextIndex >= proxies.count {
+      finished = true
+      DispatchQueue.main.async { [weak self] in self?.onDone() }
+    }
+  }
+
+  private func startOne(name: String) {
+    guard let requestURL = TunnelControllerClient.delayURL(name: name, url: url, timeoutMs: timeoutMs) else {
+      finishOne(name: name, resultURL: url ?? TunnelControllerClient.defaultTestURL, value: -2)
+      return
+    }
+    let task = client.request(
+      method: "GET", url: requestURL,
+      timeout: TunnelControllerClient.delayTimeoutInterval(timeoutMs: timeoutMs)
+    ) { [weak self] result in
+      guard let self else { return }
+      let value: Int
+      switch result {
+      case .success((let status, let data)):
+        value = TunnelControllerClient.delayValue(status: status, data: data)
+      case .failure:
+        value = -2
+      }
+      self.queue.async {
+        self.finishOne(name: name, resultURL: self.url ?? TunnelControllerClient.defaultTestURL, value: value)
+      }
+    }
+    tasks.append(task)
+  }
+
+  /// One proxy settled: emit its result (unless cancelled) and pump
+  /// the next one. Called on `queue`.
+  private func finishOne(name: String, resultURL: String, value: Int) {
+    outstanding -= 1
+    tasks.removeAll { $0.state == .completed || $0.state == .canceling }
+    guard !finished else { return }
+    if !cancelled {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.isCancelled() else { return }
+        self.onResult(name, resultURL, value)
+      }
+    }
+    pump()
+  }
+}
+
+/// Fetches Dart's echo URLs through the tunnel core's mixed proxy and
+/// returns the first HTTP 200 whose body mentions a public IP
+/// (v0.1.26). Mirrors the core's outbound_ip race
+/// (crates/engine/src/probe/outbound_ip.rs): sources start 800 ms
+/// apart — a fast failure also pulls the next source forward, as the
+/// core does — the first usable answer wins and cancels the losers,
+/// and the whole race ends at the probe timeout ('timeout') or when
+/// every source has failed ('failed'). All state lives on a private
+/// serial queue; the completion runs on that queue and the plugin
+/// hops to main.
+final class OutboundIpProber {
+  private let client: TunnelControllerClient
+  private let proxy: String
+  private let urls: [String]
+  private let timeoutMs: Int
+  private let mixedPort: Int
+  private let stamp: (epoch: Int, version: Int)
+  private let completion: (Result<[String: Any], String>) -> Void
+  /// One session for the whole race: direct for a DIRECT probe,
+  /// otherwise the tunnel core's mixed proxy (created once here, not
+  /// once per source).
+  private let fetchSession: URLSession
+
+  private let queue = DispatchQueue(label: "outbound-ip-prober")
+  private var nextIndex = 0
+  private var remaining: Int
+  private var tasks: [URLSessionTask] = []
+  private var settled = false
+
+  init(
+    client: TunnelControllerClient,
+    proxy: String,
+    urls: [String],
+    timeoutMs: Int,
+    mixedPort: Int,
+    stamp: (epoch: Int, version: Int),
+    completion: @escaping (Result<[String: Any], String>) -> Void
+  ) {
+    self.client = client
+    self.proxy = proxy
+    self.urls = urls
+    self.timeoutMs = timeoutMs
+    self.mixedPort = mixedPort
+    self.stamp = stamp
+    self.completion = completion
+    self.remaining = urls.count
+    self.fetchSession = client.fetchSession(proxy: proxy, mixedPort: mixedPort)
+  }
+
+  func start() {
+    queue.async { [weak self] in self?.startNext() }
+    queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) { [weak self] in
+      self?.settleFailure(kind: "timeout")
+    }
+  }
+
+  func cancel() {
+    queue.async { [weak self] in
+      guard let self, !self.settled else { return }
+      self.settled = true
+      self.tasks.forEach { $0.cancel() }
+    }
+  }
+
+  /// Starts the next unstarted source, if any, and schedules the
+  /// following stagger tick. Called on `queue`.
+  private func startNext() {
+    guard !settled, nextIndex < urls.count else { return }
+    let urlString = urls[nextIndex]
+    nextIndex += 1
+    startOne(urlString: urlString)
+    if nextIndex < urls.count {
+      queue.asyncAfter(deadline: .now() + .milliseconds(800)) { [weak self] in
+        self?.startNext()
+      }
+    }
+  }
+
+  private func startOne(urlString: String) {
+    guard let url = URL(string: urlString) else {
+      finishOne()
+      return
+    }
+    var request = URLRequest(url: url)
+    request.timeoutInterval = TimeInterval(timeoutMs) / 1000
+    request.setValue(TunnelControllerClient.browserUserAgent, forHTTPHeaderField: "User-Agent")
+    let startedAt = Date()
+    let task = fetchSession.dataTask(with: request) { [weak self] data, response, error in
+      guard let self else { return }
+      self.queue.async {
+        self.handleOne(urlString: urlString, startedAt: startedAt, data: data, response: response, error: error)
+      }
+    }
+    tasks.append(task)
+    task.resume()
+  }
+
+  private func handleOne(urlString: String, startedAt: Date, data: Data?, response: URLResponse?, error: Error?) {
+    guard !settled else { return }
+    defer { finishOne() }
+    guard error == nil,
+          let http = response as? HTTPURLResponse, http.statusCode == 200,
+          let data, !data.isEmpty else {
+      // A fast failure pulls the next source forward, like the core.
+      startNext()
+      return
+    }
+    let body = String(data: data.prefix(4096), encoding: .utf8) ?? ""
+    guard TunnelControllerClient.mentionsPublicIP(body) else {
+      startNext()
+      return
+    }
+    let delayMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+    settled = true
+    tasks.forEach { $0.cancel() }
+    completion(.success([
+      "url": urlString, "body": body, "delay": delayMs, "chains": [proxy],
+      "epoch": stamp.epoch, "version": stamp.version,
+      "hits": [], "nodeHits": [],
+    ]))
+  }
+
+  private func finishOne() {
+    remaining -= 1
+    if remaining <= 0 && !settled {
+      settleFailure(kind: "failed")
+    }
+  }
+
+  private func settleFailure(kind: String) {
+    guard !settled else { return }
+    settled = true
+    tasks.forEach { $0.cancel() }
+    completion(.failure(kind))
   }
 }

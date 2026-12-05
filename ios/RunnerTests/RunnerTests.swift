@@ -381,4 +381,261 @@ extension RunnerTests {
     wait(for: [done], timeout: 1)
     XCTAssertEqual(queue.pendingCount, 0)
   }
+
+  // MARK: - Controller leg (v0.1.26)
+
+  func testControllerDelayURLPercentEncodesProxyName() throws {
+    let url = try XCTUnwrap(TunnelControllerClient.delayURL(
+      name: "良心云 香港 01", url: "http://www.gstatic.com/generate_204", timeoutMs: 5000))
+    // No raw space may survive in the wire URL, and the decoded path
+    // must still name the proxy as one segment.
+    XCTAssertFalse(url.absoluteString.contains(" "))
+    XCTAssertEqual(url.path, "/proxies/良心云 香港 01/delay")
+    let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    XCTAssertTrue(query.contains(URLQueryItem(name: "timeout", value: "5000")))
+    XCTAssertTrue(query.contains(URLQueryItem(name: "url", value: "http://www.gstatic.com/generate_204")))
+  }
+
+  func testControllerServicesURLJoinsNames() throws {
+    let url = try XCTUnwrap(TunnelControllerClient.servicesURL(
+      proxy: "良心云", names: ["google", "youtube"], timeoutMs: 10_000))
+    XCTAssertEqual(url.path, "/services")
+    let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    XCTAssertTrue(query.contains(URLQueryItem(name: "proxy", value: "良心云")))
+    XCTAssertTrue(query.contains(URLQueryItem(name: "names", value: "google,youtube")))
+    XCTAssertTrue(query.contains(URLQueryItem(name: "timeout", value: "10000")))
+  }
+
+  func testControllerProxyURLKeepsNameAsOneSegment() throws {
+    let url = try XCTUnwrap(TunnelControllerClient.proxyURL(name: "a/b"))
+    // The slash inside the name must be one encoded segment, not a
+    // second path level.
+    XCTAssertEqual(url.absoluteString, "http://127.0.0.1:9090/proxies/a%2Fb")
+  }
+
+  func testControllerDelayValueTranslation() throws {
+    let ok = try XCTUnwrap("{\"delay\": 42}".data(using: .utf8))
+    XCTAssertEqual(TunnelControllerClient.delayValue(status: 200, data: ok), 42)
+    XCTAssertEqual(TunnelControllerClient.delayValue(status: 504, data: nil), -1)
+    XCTAssertEqual(TunnelControllerClient.delayValue(status: 503, data: nil), -2)
+    XCTAssertEqual(TunnelControllerClient.delayValue(status: 404, data: nil), -2)
+    let bad = try XCTUnwrap("{}".data(using: .utf8))
+    XCTAssertEqual(TunnelControllerClient.delayValue(status: 200, data: bad), -2)
+  }
+
+  func testControllerDelayTimeoutInterval() {
+    XCTAssertEqual(TunnelControllerClient.delayTimeoutInterval(timeoutMs: 5000), 15)
+    XCTAssertEqual(TunnelControllerClient.delayTimeoutInterval(timeoutMs: 8000), 18)
+    XCTAssertEqual(TunnelControllerClient.delayTimeoutInterval(timeoutMs: 30_000), 25)
+  }
+
+  func testMentionsPublicIPMirrorsCoreRule() {
+    XCTAssertTrue(TunnelControllerClient.mentionsPublicIP("1.2.3.4"))
+    XCTAssertTrue(TunnelControllerClient.mentionsPublicIP("{\"ip\":\"203.0.113.7\"}"))
+    XCTAssertTrue(TunnelControllerClient.mentionsPublicIP("ip=8.8.4.4\n"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("captcha page, try again later"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("your ip is 192.168.1.5"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("your ip is 10.0.0.1"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("your ip is 100.64.0.1"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("your ip is 172.16.0.9"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP("your ip is ::1"))
+    XCTAssertFalse(TunnelControllerClient.mentionsPublicIP(""))
+  }
+
+  func testParseIPv4RejectsLeadingZeros() {
+    XCTAssertNil(TunnelControllerClient.parseIPv4("01.2.3.4"))
+    XCTAssertNotNil(TunnelControllerClient.parseIPv4("1.2.3.4"))
+    XCTAssertNil(TunnelControllerClient.parseIPv4("1.2.3"))
+    XCTAssertNil(TunnelControllerClient.parseIPv4("1.2.3.256"))
+    XCTAssertNil(TunnelControllerClient.parseIPv4("1.2.3.4.5"))
+  }
+
+  func testControllerRequestSendsBearerSecret() throws {
+    let session = stubSession()
+    var seenAuth: String?
+    StubURLProtocol.handler = { request in
+      seenAuth = request.value(forHTTPHeaderField: "Authorization")
+      return (200, "{\"items\": []}".data(using: .utf8), nil)
+    }
+    defer { StubURLProtocol.handler = nil }
+    let client = TunnelControllerClient(session: session, secret: { "s3cr3t" })
+    let done = expectation(description: "request finished")
+    _ = client.request(
+      method: "GET",
+      url: TunnelControllerClient.baseURL.appendingPathComponent("services"),
+      timeout: 5
+    ) { result in
+      if case .success((200, _)) = result { done.fulfill() }
+    }
+    wait(for: [done], timeout: 5)
+    XCTAssertEqual(seenAuth, "Bearer s3cr3t")
+  }
+
+  func testDelayRunnerEmitsResultsThenDoneOnce() throws {
+    let session = stubSession()
+    StubURLProtocol.handler = { request in
+      if request.url?.path.contains("node-a") == true {
+        return (200, "{\"delay\": 42}".data(using: .utf8), nil)
+      }
+      return (504, nil, nil)
+    }
+    defer { StubURLProtocol.handler = nil }
+    let client = TunnelControllerClient(session: session, secret: { nil })
+    var results: [String: Int] = [:]
+    var doneCount = 0
+    let finished = expectation(description: "run finished")
+    let runner = ControllerDelayRunner(
+      client: client,
+      proxies: ["node-a", "node-b"],
+      url: "http://www.gstatic.com/generate_204",
+      timeoutMs: 5000,
+      concurrency: 2,
+      onResult: { name, _, value in results[name] = value },
+      onDone: {
+        doneCount += 1
+        finished.fulfill()
+      },
+      isCancelled: { false }
+    )
+    runner.start()
+    wait(for: [finished], timeout: 5)
+    XCTAssertEqual(results, ["node-a": 42, "node-b": -1])
+    XCTAssertEqual(doneCount, 1)
+  }
+
+  func testDelayRunnerCancelDropsLateResults() throws {
+    let session = stubSession()
+    StubURLProtocol.handler = { _ in (200, "{\"delay\": 7}".data(using: .utf8), nil) }
+    defer { StubURLProtocol.handler = nil }
+    let client = TunnelControllerClient(session: session, secret: { nil })
+    var results: [String: Int] = [:]
+    var doneCount = 0
+    let runner = ControllerDelayRunner(
+      client: client,
+      proxies: ["node-a", "node-b", "node-c"],
+      url: nil,
+      timeoutMs: 5000,
+      concurrency: 1,
+      onResult: { name, _, value in results[name] = value },
+      onDone: { doneCount += 1 },
+      isCancelled: { true }
+    )
+    runner.start()
+    runner.cancel()
+    let settled = expectation(description: "cancel settled")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { settled.fulfill() }
+    wait(for: [settled], timeout: 5)
+    // isCancelled is consulted before every emission, so nothing lands.
+    XCTAssertTrue(results.isEmpty)
+    XCTAssertEqual(doneCount, 0)
+  }
+
+  func testOutboundIpProberTakesFirstAnswerWithPublicIP() throws {
+    let session = stubSession()
+    StubURLProtocol.handler = { request in
+      if request.url?.host == "first.invalid" {
+        return (200, "captcha page, try again later".data(using: .utf8), nil)
+      }
+      return (200, "203.0.113.7".data(using: .utf8), nil)
+    }
+    defer { StubURLProtocol.handler = nil }
+    let client = TunnelControllerClient(
+      session: session,
+      sessionProvider: { _ in stubSession() },
+      secret: { nil }
+    )
+    let finished = expectation(description: "probe finished")
+    let prober = OutboundIpProber(
+      client: client,
+      proxy: "良心云",
+      urls: ["https://first.invalid/ip", "https://second.invalid/ip"],
+      timeoutMs: 5000,
+      mixedPort: 7890,
+      stamp: (epoch: 7, version: 42)
+    ) { outcome in
+      switch outcome {
+      case .success(let answer):
+        XCTAssertEqual(answer["url"] as? String, "https://second.invalid/ip")
+        XCTAssertEqual(answer["body"] as? String, "203.0.113.7")
+        XCTAssertEqual(answer["chains"] as? [String], ["良心云"])
+        XCTAssertEqual(answer["epoch"] as? Int, 7)
+        XCTAssertEqual(answer["version"] as? Int, 42)
+        XCTAssertEqual((answer["hits"] as? [Any])?.count, 0)
+        XCTAssertEqual((answer["nodeHits"] as? [Any])?.count, 0)
+        finished.fulfill()
+      case .failure(let kind):
+        XCTFail("expected a win, got failure \(kind)")
+      }
+    }
+    prober.start()
+    wait(for: [finished], timeout: 5)
+  }
+
+  func testOutboundIpProberFailsWhenNoSourceAnswers() throws {
+    let session = stubSession()
+    StubURLProtocol.handler = { _ in (500, nil, nil) }
+    defer { StubURLProtocol.handler = nil }
+    let client = TunnelControllerClient(
+      session: session,
+      sessionProvider: { _ in stubSession() },
+      secret: { nil }
+    )
+    let finished = expectation(description: "probe failed")
+    let prober = OutboundIpProber(
+      client: client,
+      proxy: "",
+      urls: ["https://first.invalid/ip", "https://second.invalid/ip"],
+      timeoutMs: 5000,
+      mixedPort: 7890,
+      stamp: (epoch: 0, version: 0)
+    ) { outcome in
+      switch outcome {
+      case .success:
+        XCTFail("expected failure, got a win")
+      case .failure(let kind):
+        XCTAssertEqual(kind, "failed")
+        finished.fulfill()
+      }
+    }
+    prober.start()
+    wait(for: [finished], timeout: 5)
+  }
 }
+
+/// Stubs every request a test session makes. Set `handler` before the
+/// call under test and clear it in `defer`.
+private final class StubURLProtocol: URLProtocol {
+  static var handler: ((URLRequest) -> (Int, Data?, Error?))?
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let handler = Self.handler else {
+      client?.urlProtocol(self, didFailWithError: NSError(domain: "stub", code: 0))
+      return
+    }
+    let (status, data, error) = handler(request)
+    if let error {
+      client?.urlProtocol(self, didFailWithError: error)
+      return
+    }
+    guard let url = request.url,
+          let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil) else {
+      client?.urlProtocol(self, didFailWithError: NSError(domain: "stub", code: 0))
+      return
+    }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    if let data { client?.urlProtocol(self, didLoad: data) }
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+}
+
+private func stubSession() -> URLSession {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [StubURLProtocol.self]
+  return URLSession(configuration: config)
+}
+
