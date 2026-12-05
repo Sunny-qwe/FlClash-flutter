@@ -2337,13 +2337,18 @@ final class TunnelControllerClient {
 
   // MARK: URL builders (pure; covered by RunnerTests)
 
+  /// One path segment's allowed characters: the component set, minus
+  /// "/" so a name containing one stays a single segment.
+  /// appendingPathComponent treats "/" as a separator and does NOT
+  /// encode it, so a proxy/group name with "/" would silently become
+  /// a second path level and misroute (testControllerProxyURLKeepsNameAsOneSegment caught exactly that).
+  private static let pathComponentAllowed = CharacterSet.urlPathComponentAllowed
+    .subtracting(CharacterSet(charactersIn: "/"))
+
   static func delayURL(name: String, url: String?, timeoutMs: Int) -> URL? {
-    var components = URLComponents(
-      url: baseURL
-        .appendingPathComponent("proxies")
-        .appendingPathComponent(name)
-        .appendingPathComponent("delay"),
-      resolvingAgainstBaseURL: false)
+    guard let encoded = name.addingPercentEncoding(withAllowedCharacters: Self.pathComponentAllowed) else { return nil }
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+    components?.percentEncodedPath = "/proxies/\(encoded)/delay"
     var items: [URLQueryItem] = []
     if let url { items.append(URLQueryItem(name: "url", value: url)) }
     items.append(URLQueryItem(name: "timeout", value: String(timeoutMs)))
@@ -2364,7 +2369,10 @@ final class TunnelControllerClient {
   }
 
   static func proxyURL(name: String) -> URL? {
-    baseURL.appendingPathComponent("proxies").appendingPathComponent(name)
+    guard let encoded = name.addingPercentEncoding(withAllowedCharacters: Self.pathComponentAllowed) else { return nil }
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+    components?.percentEncodedPath = "/proxies/\(encoded)"
+    return components?.url
   }
 
   // MARK: Response translators (pure; covered by RunnerTests)
