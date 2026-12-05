@@ -2337,12 +2337,14 @@ final class TunnelControllerClient {
 
   // MARK: URL builders (pure; covered by RunnerTests)
 
-  /// One path segment's allowed characters: the component set, minus
+  /// One path segment's allowed characters: the path set, minus
   /// "/" so a name containing one stays a single segment.
   /// appendingPathComponent treats "/" as a separator and does NOT
   /// encode it, so a proxy/group name with "/" would silently become
   /// a second path level and misroute (testControllerProxyURLKeepsNameAsOneSegment caught exactly that).
-  private static let pathComponentAllowed = CharacterSet.urlPathComponentAllowed
+  /// (There is no urlPathComponentAllowed on CharacterSet — the
+  /// component set is urlPathAllowed minus "/".)
+  private static let pathComponentAllowed = CharacterSet.urlPathAllowed
     .subtracting(CharacterSet(charactersIn: "/"))
 
   static func delayURL(name: String, url: String?, timeoutMs: Int) -> URL? {
