@@ -377,6 +377,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
       return applied;
     }
 
+    // The extension boots from the shared config.yaml; a file deleted by
+    // an earlier failed build (or never written on a resumed app) leaves
+    // it on MinimalConfig with no proxies, and the live re-apply cannot
+    // repair it (its profile path is unreadable from the extension).
+    // Sync the current profile first, so the tunnel always boots from a
+    // fresh file. Best effort: a failed build keeps the previous file
+    // (see _setupConfig) and the tunnel still starts.
+    await globalState.safeRun(() => applyProfile(silence: true));
     try {
       await _startCoreRunning(request);
     } catch (_) {
@@ -1167,7 +1175,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }
     // Before the apply (and its concurrent tunnel start): the extension
     // boots from the shared file, so it must already hold this config.
-    await _syncExtensionConfig(yamlString, mitmSync: mitmSync);
+    // A failed build must not sync an empty config and delete the
+    // extension's last-good file: the tunnel would then boot MinimalConfig
+    // (no proxies) until the next successful build, and the live re-apply
+    // cannot repair it (its profile path is unreadable from the
+    // extension). Only a genuine no-profile state clears the file.
+    if (profile == null || !profileFailed) {
+      await _syncExtensionConfig(yamlString, mitmSync: mitmSync);
+    }
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
       globalState.lastConfigCounts = realProfile.counts;
