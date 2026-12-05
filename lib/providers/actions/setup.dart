@@ -1205,12 +1205,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // base, with an empty overlay. A failed build keeps the last-good
     // base: the next start still forwards it instead of booting nothing.
     if (!profileFailed) {
-      var appliedBase = realProfile?.base;
-      if (appliedBase == null && realProfile != null) {
-        appliedBase =
-            SetupBase(path: await appPath.configFilePath, overlay: const {});
-      }
-      _appliedBase = appliedBase;
+      // realProfile is non-null here (profileFailed is false); only its
+      // base may be null (script / custom profile).
+      _appliedBase = realProfile.base ??
+          SetupBase(path: await appPath.configFilePath, overlay: const {});
     }
     final inputs = switch (setupState) {
       final state? when !profileFailed => (
