@@ -1,8 +1,8 @@
 diff --git a/crates/mitm/src/facade.rs b/crates/mitm/src/facade.rs
-index 0326dc8f..fe3e6522 100644
+index 8f97c4e..f3ff0f7 100644
 --- a/crates/mitm/src/facade.rs
 +++ b/crates/mitm/src/facade.rs
-@@ -131,7 +131,8 @@ pub struct MitmEnv {
+@@ -103,7 +103,8 @@ pub struct MitmEnv {
      pub events: Arc<dyn EventSink>,
      /// Where the engines of the sections committed before the next `commit` run.
      pub tasks: Tasks,
@@ -13,10 +13,10 @@ index 0326dc8f..fe3e6522 100644
  }
  
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 386b5ae8..8e4dd770 100644
+index 8344f0a..2b5fe0a 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
-@@ -17,6 +17,16 @@ pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
+@@ -18,6 +18,16 @@ pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
  pub(crate) const DESKTOP_CAPTURE_ENTRIES: i64 = 2000;
  pub(crate) const ANDROID_CAPTURE_ENTRIES: i64 = 500;
  
@@ -33,7 +33,7 @@ index 386b5ae8..8e4dd770 100644
  const BODY_PERMITS_PER_SCRIPT: i64 = 2;
  const BODY_REWRITE_PEAK_FACTOR: i64 = 3;
  const SCRIPT_HEAP_PER_BODY: i64 = 12;
-@@ -36,19 +46,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
+@@ -37,19 +47,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
  pub enum LimitsProfile {
      Desktop,
      Android,
@@ -65,7 +65,7 @@ index 386b5ae8..8e4dd770 100644
              LimitsProfile::Android
          } else {
              LimitsProfile::Desktop
-@@ -59,6 +80,7 @@ impl LimitsProfile {
+@@ -60,6 +81,7 @@ impl LimitsProfile {
          match self {
              LimitsProfile::Desktop => DESKTOP_MEMORY_BUDGET,
              LimitsProfile::Android => ANDROID_MEMORY_BUDGET,
@@ -73,7 +73,7 @@ index 386b5ae8..8e4dd770 100644
          }
      }
  }
-@@ -169,8 +191,18 @@ impl Limits {
+@@ -170,8 +192,18 @@ impl Limits {
                      ANDROID_MAX_SESSIONS,
                      ANDROID_CAPTURE_ENTRIES,
                  ),
@@ -93,27 +93,31 @@ index 386b5ae8..8e4dd770 100644
          let body_buffer = BODY_PERMITS_PER_SCRIPT * c * max_body_size;
          let script_memory = (SCRIPT_HEAP_PER_BODY * c * max_body_size) as u64;
          let fixed = match fixed_footprint_checked(
-@@ -724,6 +756,23 @@ mod tests {
-         assert_eq!(limits.capture_bytes, 16 << 20);
-     }
+diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
+index 39c08eb..1fb8c74 100644
+--- a/crates/mitm/src/limits_tests.rs
++++ b/crates/mitm/src/limits_tests.rs
+@@ -32,6 +32,23 @@ fn android_defaults_follow_combo_1_and_keep_16_mib_capture() {
+     assert_eq!(limits.capture_bytes, 16 << 20);
+ }
  
-+    #[test]
-+    fn ios_defaults_fit_32_mib_and_keep_capture_headroom() {
-+        // 32 MiB budget, fixed footprint 25.28 MiB, capture residual ~6.73 MiB.
-+        let limits = RawLimits::default()
-+            .resolve_for(LimitsProfile::Ios)
-+            .unwrap();
-+        assert_eq!(limits.max_body_size, 512 << 10);
-+        assert_eq!(limits.script_concurrency, 1);
-+        assert_eq!(limits.body_buffer, 1 << 20);
-+        assert_eq!(limits.script_memory, 6 << 20);
-+        assert_eq!(limits.script_memory_per_slot(), 6 << 20);
-+        assert_eq!(limits.certificate_cache, 128);
-+        assert_eq!(limits.max_sessions, 64);
-+        assert_eq!(limits.capture_entries, 128);
-+        assert_eq!(limits.capture_bytes, 7_051_648);
-+    }
++#[test]
++fn ios_defaults_fit_32_mib_and_keep_capture_headroom() {
++    // 32 MiB budget, fixed footprint 25.28 MiB, capture residual ~6.73 MiB.
++    let limits = RawLimits::default()
++        .resolve_for(LimitsProfile::Ios)
++        .unwrap();
++    assert_eq!(limits.max_body_size, 512 << 10);
++    assert_eq!(limits.script_concurrency, 1);
++    assert_eq!(limits.body_buffer, 1 << 20);
++    assert_eq!(limits.script_memory, 6 << 20);
++    assert_eq!(limits.script_memory_per_slot(), 6 << 20);
++    assert_eq!(limits.certificate_cache, 128);
++    assert_eq!(limits.max_sessions, 64);
++    assert_eq!(limits.capture_entries, 128);
++    assert_eq!(limits.capture_bytes, 7_051_648);
++}
 +
-     #[test]
-     fn capture_residual_uses_effective_overrides_and_rejects_invalid_or_insufficient_budget() {
-         for budget in [None, Some(ANDROID_MEMORY_BUDGET)] {
+ #[test]
+ fn capture_residual_uses_effective_overrides_and_rejects_invalid_or_insufficient_budget() {
+     for budget in [None, Some(ANDROID_MEMORY_BUDGET)] {
