@@ -25,12 +25,16 @@ class MemorySnapshot {
     this.coreTotal = 0,
     this.core,
     this.coreInProcess = false,
+    this.coreUnavailable = false,
   });
 
   final int app;
   final int coreTotal;
   final CoreMemoryStats? core;
   final bool coreInProcess;
+
+  /// A connected Core whose sample failed is unknown, not a measured 0 B.
+  final bool coreUnavailable;
 
   int get total => app + coreTotal;
 
@@ -42,9 +46,14 @@ class MemorySnapshot {
     required int rss,
     required CoreMemoryStats? core,
     required bool coreInProcess,
+    bool coreUnavailable = false,
   }) {
     if (core == null) {
-      return MemorySnapshot(app: rss, coreInProcess: coreInProcess);
+      return MemorySnapshot(
+        app: rss,
+        coreInProcess: coreInProcess,
+        coreUnavailable: coreUnavailable,
+      );
     }
     if (coreInProcess) {
       final runtime = core.runtimeTotal;
@@ -60,6 +69,17 @@ class MemorySnapshot {
 }
 
 typedef MemoryReader = Future<MemorySnapshot> Function();
+
+String? _lastMemorySampleState;
+
+void _traceMemorySample(String state, String detail, {bool unavailable = false}) {
+  if (state == _lastMemorySampleState) return;
+  _lastMemorySampleState = state;
+  commonPrint.log(
+    'memory sample $detail',
+    logLevel: unavailable ? LogLevel.warning : LogLevel.info,
+  );
+}
 
 Future<MemorySnapshot?> _readMemory(WidgetRef ref, MemoryReader? reader) async {
   try {
@@ -77,47 +97,61 @@ Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
   final rss = ProcessInfo.currentRss;
   final coreConnected = ref.read(coreStatusProvider) == CoreStatus.connected;
   CoreMemoryStats? core;
+  var coreInProcess = system.isAndroid;
+  var coreUnavailable = false;
   if (coreConnected) {
     try {
-      core = await ref.read(coreHandlerProvider).api.getMemoryStats();
+      // Read the DTO before mapping: the iOS host identifies the actual
+      // answering process. Equal RSS values do not imply a shared process.
+      final stats = await ref.read(coreHandlerProvider).api.stats();
+      coreInProcess = system.isAndroid ||
+          stats.hostProcess == CoreStatsProcess.app;
+      core = memoryOf(stats);
+      if (stats.rss == 0 ||
+          (system.isIOS && stats.hostProcess == CoreStatsProcess.unknown)) {
+        coreUnavailable = true;
+        core = null;
+        _traceMemorySample(
+          'invalid:${stats.hostProcess.name}',
+          'unavailable: core.stats rss=${stats.rss} '
+          'hostProcess=${stats.hostProcess.name}',
+          unavailable: true,
+        );
+      } else {
+        _traceMemorySample(
+          'ok:${stats.hostProcess.name}',
+          'received: core.stats rss=${stats.rss} '
+          'hostProcess=${stats.hostProcess.name} appRSS=$rss',
+        );
+      }
     } catch (error) {
-      // v0.1.17: a failed stats call degrades only the Core half of
-      // the card. Before, the throw escaped _readSnapshot, _readMemory
-      // discarded the whole snapshot, and the card froze at its
-      // all-zero initial state — the app half read 0 B too, even
-      // though the RSS above is a local reading that never failed.
-      commonPrint.log(
-        'updateMemory error: $error',
-        logLevel: coreFailureLogLevel(error),
+      coreUnavailable = true;
+      // Keep the local app RSS live. A failed RPC must not masquerade as
+      // measured 0 B or disappear from the exported warning-level log.
+      _traceMemorySample(
+        'failed:${error.runtimeType}',
+        'unavailable: core.stats: ${compactError(error)}',
+        unavailable: true,
       );
     }
+  }
+  if (!coreConnected && ref.read(runTimeProvider) != null) {
+    coreUnavailable = true;
+    _traceMemorySample(
+      'skipped:${ref.read(coreStatusProvider).name}',
+      'skipped: coreStatus=${ref.read(coreStatusProvider).name} '
+      'while tunnel runtime is present',
+      unavailable: true,
+    );
+  } else if (!coreConnected) {
+    _traceMemorySample('stopped', 'skipped: Core disconnected and tunnel stopped');
   }
   return MemorySnapshot.resolve(
     rss: rss,
     core: core,
-    // v0.1.6 (iOS): the Core that answers `core.stats` is whichever one
-    // the plugin routes to — the in-app Core while the tunnel is down,
-    // the extension Core once it is up. The in-app Core shares this
-    // process, so its `rss` is the same reading as the app's; adding it
-    // on top counted one process twice (the card showed 129.6 + 129.6 =
-    // 259.2 MB for a single 129.6 MB process). Upstream only marks
-    // Android as in-process, so on iOS detect it from the numbers
-    // instead: two separate processes essentially never report the
-    // same RSS, while the same process read twice in one tick agrees
-    // within a few MB (see _sharesProcess).
-    coreInProcess: system.isAndroid || _sharesProcess(rss, core),
+    coreInProcess: coreInProcess,
+    coreUnavailable: coreUnavailable,
   );
-}
-
-/// Whether [core]'s `rss` is a second reading of this process's RSS
-/// rather than a separate process's. Same-process readings taken
-/// milliseconds apart agree within a few MB; the extension Core's RSS
-/// sits tens of MB away from the app's, so a 5% / 8 MB band separates
-/// the two cases with room to spare.
-bool _sharesProcess(int rss, CoreMemoryStats? core) {
-  if (core == null) return false;
-  final tolerance = max(rss ~/ 20, 8 * 1024 * 1024);
-  return (rss - core.rss).abs() <= tolerance;
 }
 
 class MemoryInfo extends ConsumerStatefulWidget {
@@ -251,12 +285,14 @@ class _MemorySummary extends StatelessWidget {
             ? appLocalizations.memoryAppShared
             : appLocalizations.app,
         bytes: memory.app,
+        unavailable: false,
         color: colorScheme.primary,
       ),
-      if (!memory.coreInProcess || memory.coreTotal > 0)
+      if (!memory.coreInProcess || memory.coreTotal > 0 || memory.coreUnavailable)
         (
           label: appLocalizations.core,
           bytes: memory.coreTotal,
+          unavailable: memory.coreUnavailable,
           color: DashboardColors.of(context).series2,
         ),
     ];
@@ -304,7 +340,9 @@ class _MemorySummary extends StatelessWidget {
                   ),
                   Text(part.label, style: DashboardText.label(context)),
                   Text(
-                    '${part.bytes.traffic.value} ${part.bytes.traffic.unit}',
+                    part.unavailable
+                        ? appLocalizations.unknown
+                        : '${part.bytes.traffic.value} ${part.bytes.traffic.unit}',
                     style: AppTextStyle.footnote
                         .of(context, emphasized: true)
                         .toTabular,
@@ -416,7 +454,15 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
   ) {
     final core = snapshot.core;
     if (core == null) {
-      return [ListItem(title: Text(appLocalizations.memoryCoreNotRunning))];
+      return [
+        ListItem(
+          title: Text(
+            snapshot.coreUnavailable
+                ? appLocalizations.unknown
+                : appLocalizations.memoryCoreNotRunning,
+          ),
+        ),
+      ];
     }
     final total = snapshot.coreTotal;
     final reported = [
@@ -471,6 +517,7 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
             _MemorySection(
               title: appLocalizations.core,
               bytes: _snapshot.coreTotal,
+              unavailable: _snapshot.coreUnavailable,
               contentKey: ValueKey(_snapshot.core != null),
               items: coreItems,
             ),
@@ -486,11 +533,13 @@ class _MemorySection extends StatelessWidget {
     required this.bytes,
     required this.items,
     this.contentKey,
+    this.unavailable = false,
   });
 
   final String title;
   final int bytes;
   final List<Widget> items;
+  final bool unavailable;
 
   /// A change cross-fades the rows instead of swapping them in place.
   final Key? contentKey;
@@ -502,7 +551,7 @@ class _MemorySection extends StatelessWidget {
         ListHeader(
           title: title,
           trailing: Text(
-            bytes.traffic.show,
+            unavailable ? context.appLocalizations.unknown : bytes.traffic.show,
             style: AppTextStyle.footnote
                 .of(context)
                 .copyWith(color: context.colorScheme.onSurfaceVariant),

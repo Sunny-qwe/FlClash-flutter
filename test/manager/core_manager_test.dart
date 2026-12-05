@@ -62,6 +62,13 @@ class _ApplyRecordingSetupAction extends SetupAction {
 class _RecordingProxiesAction extends ProxiesAction {
   final delays = <Delay>[];
   int groupUpdates = 0;
+  int cancellations = 0;
+
+  @override
+  void cancelDelayTests() {
+    cancellations++;
+    super.cancelDelayTests();
+  }
 
   @override
   void setDelay(Delay delay) => delays.add(delay);
@@ -486,6 +493,28 @@ void main() {
       greaterThan(extensionHostEpoch),
     );
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a tunnel flip cancels delay work owned by the previous Core', (
+    tester,
+  ) async {
+    final harness = _harness();
+    final proxies = _RecordingProxiesAction();
+    final container = await _pumpConnected(tester, harness, overrides: [
+      proxiesActionProvider.overrideWith(() => proxies),
+    ]);
+    container.read(proxiesActionProvider.notifier);
+    final before = proxies.cancellations;
+    final listener =
+        tester.state<State>(find.byType(CoreManager)) as ServiceListener;
+    listener.onTunnelStatus(true);
+    await tester.pump();
+    expect(proxies.cancellations, before + 1);
+    expect(container.read(coreStatusProvider), CoreStatus.connected);
+    listener.onTunnelStatus(false);
+    await tester.pump();
+    expect(proxies.cancellations, before + 2);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

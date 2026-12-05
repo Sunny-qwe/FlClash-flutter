@@ -533,6 +533,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// tracked across writeVPNDiagnostics calls (v0.2.169). Only
     /// touched from writeVPNDiagnostics itself.
     private var peakResidentBytes: UInt64 = 0
+    // Protected by stateLock: app-message Tasks are not coreQueue-owned.
+    // Only counters, method and byte counts; never request params/payloads.
+    private var memoryForwarding: [String: Any] = ["method": "core.stats"]
+
+    private func recordMemoryForwarding(_ outcome: String, rss: UInt64? = nil) {
+        locked {
+            memoryForwarding[outcome] = (memoryForwarding[outcome] as? Int ?? 0) + 1
+            memoryForwarding["updatedAt"] = Int64(Date().timeIntervalSince1970 * 1000)
+            if let rss { memoryForwarding["lastRSS"] = rss }
+        }
+    }
 
     /// Running-state diagnostics history (v0.2.194): the peak
     /// extension CPU% observed while stage == running, with the
@@ -843,6 +854,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // whether the snapshot writer is still armed.
             "lastRpcReplyAt": lastRpcReplyAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
             "pendingRpc": pending.count,
+            "memoryForwarding": locked { memoryForwarding },
+            "bundleVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+            "bridgeRevision": "ios-ipc-v3",
             "adoptedTunFd": adoptedTunFd as Any,
             "tunStartResult": tunStartResultText as Any,
             "tunStartAt": tunStartAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
@@ -1079,6 +1093,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         resetRunState()
         recordStartup("extension-entered")
         appendStartupStep("process.bootCount: \(nextBootCount())")
+        appendStartupStep("process.bundleVersion: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown")")
+        appendStartupStep("process.bridgeRevision: ios-ipc-v3")
         let context = Unmanaged.passRetained(self).toOpaque()
         Task {
             do {
@@ -1126,6 +1142,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         delayRun = nil
         clearFrameQueue()
         lastCoreMessageAt = nil
+        locked { memoryForwarding = ["method": "core.stats"] }
         watchdogFailures = 0
         packetsIn = 0
         packetsOut = 0
@@ -1926,15 +1943,32 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// and the extension share one core session) and restored in the
     /// reply by handleCoreMessage.
     private func forwardAppRequest(_ request: [String: Any], appID: Int) async throws -> Data {
-        let data = try await sendRawJSONRPC(request, appID: appID)
+        let isMemory = request["method"] as? String == "core.stats"
+        if isMemory { recordMemoryForwarding("received") }
+        let data: Data
+        do {
+            data = try await sendRawJSONRPC(request, appID: appID)
+            if isMemory { recordMemoryForwarding("replied") }
+        } catch {
+            if isMemory { recordMemoryForwarding("failed") }
+            throw error
+        }
         // The UI needs this process's resident bytes. Use the same Mach
         // measurement as diagnostics, without rounding to MB or substituting
         // the Runner's RSS. Preserve every other statistic and RPC errors.
         guard request["method"] as? String == "core.stats",
-              let rss = residentMemoryBytes(),
               var response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var result = response["result"] as? [String: Any] else { return data }
-        result["rss"] = rss
+              var result = response["result"] as? [String: Any] else {
+            if isMemory { recordMemoryForwarding("withoutResult") }
+            return data
+        }
+        if let rss = residentMemoryBytes() {
+            result["rss"] = rss
+            recordMemoryForwarding("measured", rss: rss)
+        } else {
+            recordMemoryForwarding("measurementFailed")
+        }
+        result["hostProcess"] = "tunnel"
         response["result"] = result
         return try JSONSerialization.data(withJSONObject: response)
     }

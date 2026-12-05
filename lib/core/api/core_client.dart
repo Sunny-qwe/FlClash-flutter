@@ -583,7 +583,10 @@ final class _Watch<S, E> {
         _method,
         _params,
         _openedDecoder(_decodeSnapshot),
-        _defaultTimeout,
+        // Opening a watch only allocates a subscription and reads its current
+        // snapshot. The stream's work (including delay.run) happens after this
+        // reply, so a lost opening must not pin route probes for three minutes.
+        _client.connectTimeout,
       );
       _requestId = call.id;
       final opened = await call.result;

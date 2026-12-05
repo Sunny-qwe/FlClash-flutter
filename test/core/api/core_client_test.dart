@@ -375,6 +375,66 @@ void main() {
       await subscription.cancel();
     });
 
+    testWidgets('a lost opening times out and cancels within the connection budget', (
+      tester,
+    ) async {
+      await client.close();
+      client = CoreClient(channel, connectTimeout: const Duration(seconds: 2));
+      channel.connect();
+      channel.sentListener = (message) {
+        if (message['method'] == 'core.hello') channel.answerHello();
+      };
+      final errors = <Object>[];
+      var done = false;
+      client.watch<JsonMap, int>(
+        'route.watch',
+        decodeSnapshot: _object,
+        decodeEvent: (event) => event['version'] as int,
+      ).listen((_) {}, onError: errors.add, onDone: () => done = true);
+      await tester.pump();
+      final id = channel.lastCall('route.watch')['id'];
+      expect(channel.lastCall('route.watch')['params'], {'credit': 0});
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(errors, [isA<TimeoutException>()]);
+      expect(done, isTrue);
+      expect(client.pendingCount, 0);
+      expect(client.watchCount, 0);
+      expect(channel.lastCall(r'$/cancel')['params'], {'id': id});
+      // A delayed opening cannot revive the expired subscription or send credit.
+      channel.answer(id, {'sub': 7, 'snapshot': {'epoch': 1, 'version': 2}});
+      await tester.pump();
+      expect(channel.calls(r'$/credit'), isEmpty);
+    });
+
+    testWidgets('the opening deadline does not limit an established stream', (
+      tester,
+    ) async {
+      await client.close();
+      client = CoreClient(channel, connectTimeout: const Duration(seconds: 2));
+      channel.connect();
+      channel.sentListener = (message) {
+        if (message['method'] == 'core.hello') channel.answerHello();
+        if (message['method'] == 'route.watch') {
+          channel.answer(message['id'], {
+            'sub': 7, 'snapshot': {'epoch': 1, 'version': 2, 'running': true},
+          });
+        }
+      };
+      final frames = <WatchFrame<RouteStampDto, RouteStampDto>>[];
+      final subscription = client.watch<RouteStampDto, RouteStampDto>(
+        'route.watch',
+        decodeSnapshot: (value) => RouteStampDto.fromJson(value as JsonMap),
+        decodeEvent: RouteStampDto.fromJson,
+      ).listen(frames.add);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 4));
+      channel.event(7, [{'epoch': 1, 'version': 3, 'running': true}]);
+      expect(frames.last.events.single.version, 3);
+      expect(client.watchCount, 1);
+      await subscription.cancel();
+    });
+
     test('delivers events and gives credit back in chunks', () async {
       final (stream, _) = await open();
       final frames = <WatchFrame<JsonMap, int>>[];

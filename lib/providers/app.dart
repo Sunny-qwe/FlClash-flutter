@@ -172,6 +172,9 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
     logString +=
         diagnosticsRaw ??
         '(no $vpnDiagnosticsFileName: the extension left no diagnostics)';
+    final bridgeRaw = await readBridgeDiagnosticsRaw();
+    logString += '\n\n--- $bridgeDiagnosticsFileName ---\n';
+    logString += bridgeRaw ?? '(no bridge diagnostics)';
     final snapshots = await readExtensionSnapshots();
     if (snapshots.isEmpty) {
       logString += '\n\n--- $extensionSnapshotsDirName/ ---\n';

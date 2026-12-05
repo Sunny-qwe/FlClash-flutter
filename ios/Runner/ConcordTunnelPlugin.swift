@@ -58,6 +58,25 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var appCoreStarted = false
   private let frameRouter = CoreFrameRouter()
   private var rpcSource: CoreFrameRouter.Source = .app
+  private lazy var providerMessages = CoreProviderMessageQueue(
+    transport: { [weak self] data, reply in
+      guard let self, self.rpcSource == .tunnel,
+            self.manager?.connection.status == .connected,
+            let session = self.manager?.connection as? NETunnelProviderSession else {
+        throw CoreProviderMessageQueue.Failure.sessionChanged
+      }
+      try session.sendProviderMessage(data, responseHandler: reply)
+    },
+    diagnostics: { [weak self] snapshot in
+      guard let self, let file = self.appGroupContainer()?
+        .appendingPathComponent("bridge-diagnostics.json") else { return }
+      var report = snapshot
+      report["currentRpcSource"] = self.rpcSource == .tunnel ? "tunnel" : "app"
+      report["runtimeVersion"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+      report["runtimeBuild"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+      guard let bytes = try? JSONSerialization.data(withJSONObject: report) else { return }
+      try? bytes.write(to: file, options: .atomic)
+    })
 
   /// Route and announce atomically on the main queue before forwarding frames.
   /// Also covers a tunnel already connected when the app attaches.
@@ -66,6 +85,10 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       manager?.connection.status == .connected ? .tunnel : .app
     guard next != rpcSource else { return }
     rpcSource = next
+    providerMessages.invalidate()
+    for frame in frameRouter.retire(.tunnel) {
+      serviceChannel.invokeMethod("event", arguments: FlutterStandardTypedData(bytes: frame))
+    }
     if next == .tunnel { lastFrameSeq = -1 }
     serviceChannel.invokeMethod("status", arguments: next == .tunnel)
   }
@@ -321,6 +344,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
 
   private func handleShutdown(result: @escaping FlutterResult) {
     stopFramePolling()
+    providerMessages.invalidate()
     frameRouter.reset()
     if appCoreSession != 0 {
       concord_ios_close_session(appCoreSession)
@@ -722,22 +746,27 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         result(nil)
         return
       }
-      do {
-        try session.sendProviderMessage(payload) { [weak self] reply in
-          guard let self, let reply else { return }
-          DispatchQueue.main.async {
-            self.deliverCoreFrame(reply, source: .tunnel)
-          }
+      // Unary replies can take seconds; control notifications have their own
+      // bounded lane so a probe cannot withhold stream credit or cancellation.
+      // This is bridge backpressure, not an assumption about system IPC limits.
+      _ = session
+      providerMessages.enqueue(payload) { [weak self] outcome in
+        guard let self else { return }
+        switch outcome {
+        case .success(let reply):
+          if let reply { self.deliverCoreFrame(reply, source: .tunnel) }
+        case .failure(let error):
+          // A failed notification has no JSON-RPC response. A failed request
+          // must settle in Dart instead of leaving a three-minute pending call.
+          guard let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                let id = object["id"] as? Int,
+                let bytes = try? JSONSerialization.data(withJSONObject: [
+                  "jsonrpc": "2.0", "id": id,
+                  "error": ["code": -32001, "message": error.localizedDescription,
+                            "data": ["kind": "transport_error"]],
+                ]) else { return }
+          self.deliverCoreFrame(bytes, source: .tunnel)
         }
-      } catch {
-        result(
-          FlutterError(
-            code: "send_failed",
-            message: error.localizedDescription,
-            details: nil
-          )
-        )
-        return
       }
       result(nil)
       return
@@ -1181,18 +1210,41 @@ final class CoreFrameRouter {
       requests.removeValue(forKey: id)
       if var result = frame["result"] as? [String: Any] {
         if let nativeID = result["sub"] as? Int {
+          // A restarted Core numbers subscriptions from one again. Never let
+          // an older watch steal events or send credit into that reused ID.
+          subscriptions = subscriptions.filter {
+            $0.value.source != source || $0.value.nativeID != nativeID
+          }
           nextSubscription += 1
           subscriptions[nextSubscription] = Subscription(
             source: source, nativeID: nativeID, requestID: id)
           result["sub"] = nextSubscription
         }
-        if request.method == "core.stats", let rss = residentBytes() {
-          result["rss"] = rss
+        if request.method == "core.stats" {
+          // Source is the session that answered this request, not the current
+          // VPN state (which may have changed while the reply was in flight).
+          result["hostProcess"] = source == .app ? "app" : "tunnel"
+          if let rss = residentBytes() { result["rss"] = rss }
         }
         frame["result"] = result
       }
     }
     return try? JSONSerialization.data(withJSONObject: frame)
+  }
+
+  /// Returns explicit errors for unanswered requests; opened watches have
+  /// already received their response and are cancelled by Dart on status flip.
+  func retire(_ source: Source) -> [Data] {
+    let oldRequests = requests.filter { $0.value.source == source }
+    requests = requests.filter { $0.value.source != source }
+    subscriptions = subscriptions.filter { $0.value.source != source }
+    return oldRequests.keys.compactMap { id in
+      try? JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0", "id": id,
+        "error": ["code": -32001, "message": "Core session changed",
+                  "data": ["kind": "transport_error"]],
+      ])
+    }
   }
 
   func reset() {
@@ -1212,4 +1264,193 @@ func currentResidentMemoryBytes() -> UInt64? {
     }
   }
   return status == KERN_SUCCESS ? UInt64(info.resident_size) : nil
+}
+
+/// Main-queue-owned bridge backpressure. Bounded concurrent requests and an
+/// independent control lane keep slow probes from blocking watches or credit.
+/// System IPC has no cancellation API; an expired call's eventual reply is ignored.
+final class CoreProviderMessageQueue {
+  enum Failure: LocalizedError {
+    case full, expired, noReply, sessionChanged
+    var errorDescription: String? {
+      switch self {
+      case .full: return "Tunnel IPC queue is full"
+      case .expired: return "Tunnel IPC deadline expired"
+      case .noReply: return "Tunnel IPC request returned no response"
+      case .sessionChanged: return "Tunnel IPC session changed"
+      }
+    }
+  }
+  typealias Completion = (Result<Data?, Error>) -> Void
+  typealias Transport = (Data, @escaping (Data?) -> Void) throws -> Void
+  typealias Scheduler = (TimeInterval, @escaping () -> Void) -> Void
+  private struct Message {
+    let id: UUID
+    let data: Data
+    let method: String
+    let control: Bool
+    let generation: Int
+    let completion: Completion
+  }
+  private let transport: Transport
+  private let schedule: Scheduler
+  private let diagnostics: (([String: Any]) -> Void)?
+  private let capacity: Int
+  private let maxRequests: Int
+  private var waiting: [Message] = []
+  private var active: [UUID: Message] = [:]
+  private var generation = 0
+  private var counters: [String: [String: Int]] = [:]
+  private var diagnosticsScheduled = false
+
+  init(capacity: Int = 128, maxRequests: Int = 16, transport: @escaping Transport,
+       schedule: @escaping Scheduler = { delay, work in
+         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+       }, diagnostics: (([String: Any]) -> Void)? = nil) {
+    self.capacity = capacity
+    self.maxRequests = max(1, maxRequests)
+    self.transport = transport
+    self.schedule = schedule
+    self.diagnostics = diagnostics
+  }
+
+  var pendingCount: Int { waiting.count + active.count }
+  var activeCount: Int { active.count }
+
+  func enqueue(_ data: Data, timeout: TimeInterval? = nil,
+               completion: @escaping Completion) {
+    let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    let rawMethod = object?["method"] as? String ?? "unknown"
+    // Record protocol method names only, never params, URLs, IDs or frame bodies.
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.$/_")
+    let method = rawMethod.count <= 64 && rawMethod.unicodeScalars.allSatisfy({ allowed.contains($0) })
+      ? rawMethod : "unknown"
+    let control = object?["id"] == nil && (method == "$/credit" || method == "$/cancel")
+    let message = Message(id: UUID(), data: data, method: method,
+      control: control, generation: generation, completion: completion)
+    if method == "$/cancel",
+       let params = object?["params"] as? [String: Any], let requestID = params["id"] as? Int,
+       let index = waiting.firstIndex(where: {
+         let request = (try? JSONSerialization.jsonObject(with: $0.data)) as? [String: Any]
+         return request?["id"] as? Int == requestID
+       }) {
+      // A control lane may overtake a queued request. Remove that request
+      // locally, or the Core would ignore the cancel and open a leaked watch.
+      let cancelled = waiting.remove(at: index)
+      count("cancelled", cancelled)
+      cancelled.completion(.failure(Failure.sessionChanged))
+      completion(.success(nil))
+      return
+    }
+    guard pendingCount < capacity else {
+      count("dropped", message)
+      completion(.failure(Failure.full))
+      return
+    }
+    waiting.append(message)
+    count("enqueued", message)
+    let deadlineID = message.id
+    schedule(timeout ?? Self.timeoutForMethod(method)) { [weak self] in
+      self?.expire(deadlineID)
+    }
+    drain()
+  }
+
+  func invalidate() {
+    generation += 1
+    let abandoned = waiting + Array(active.values)
+    waiting.removeAll()
+    active.removeAll()
+    for message in abandoned {
+      count("dropped", message)
+      message.completion(.failure(Failure.sessionChanged))
+    }
+  }
+
+  private func drain() {
+    for lane in [true, false] {
+      let limit = lane ? 1 : maxRequests
+      while active.values.filter({ $0.control == lane }).count < limit,
+            let index = waiting.firstIndex(where: { $0.control == lane }) {
+        let message = waiting.remove(at: index)
+        active[message.id] = message
+        count("sent", message)
+        do {
+          try transport(message.data) { [weak self] reply in
+            DispatchQueue.main.async { self?.received(reply, message: message) }
+          }
+        } catch {
+          finish(message, outcome: .failure(error), counter: "error")
+        }
+      }
+    }
+  }
+
+  private func received(_ reply: Data?, message: Message) {
+    guard message.generation == generation,
+          active[message.id] != nil else {
+      count("late", message)
+      return
+    }
+    if reply == nil { count("nil", message) }
+    if let reply,
+       let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
+       let error = object["error"] as? [String: Any], let code = error["code"] as? Int {
+      count("rpcError", message)
+      // Numeric protocol code only; the error message may contain a URL.
+      if counters["tunnel/\(message.method)"]?["lastErrorCode"] != code {
+        counters["tunnel/\(message.method)", default: [:]]["lastErrorCode"] = code
+      }
+    }
+    if reply == nil && !message.control {
+      finish(message, outcome: .failure(Failure.noReply), counter: "error")
+    } else {
+      finish(message, outcome: .success(reply), counter: "replied")
+    }
+  }
+
+  private func finish(_ message: Message, outcome: Result<Data?, Error>, counter: String) {
+    guard active[message.id] != nil else { return }
+    active.removeValue(forKey: message.id)
+    count(counter, message)
+    message.completion(outcome)
+    drain()
+  }
+
+  private func expire(_ id: UUID) {
+    if let message = active.values.first(where: { $0.id == id }) {
+      finish(message, outcome: .failure(Failure.expired), counter: "timeout")
+    } else if let index = waiting.firstIndex(where: { $0.id == id }) {
+      let message = waiting.remove(at: index)
+      count("timeout", message)
+      message.completion(.failure(Failure.expired))
+      drain()
+    }
+  }
+
+  private static func timeoutForMethod(_ method: String) -> TimeInterval {
+    if method == "$/credit" || method == "$/cancel" { return 5 }
+    if method.hasPrefix("delay.") || method.hasPrefix("probe.") { return 35 }
+    if ["config.", "profile.", "provider.", "geo.", "ruleSet.", "convert."].contains(where: { method.hasPrefix($0) }) { return 65 }
+    return 20
+  }
+
+  private func count(_ event: String, _ message: Message) {
+    let proposedKey = "tunnel/\(message.method)"
+    let key = counters[proposedKey] != nil || counters.count < 127
+      ? proposedKey : "tunnel/other"
+    counters[key, default: [:]][event, default: 0] += 1
+    guard diagnostics != nil, !diagnosticsScheduled else { return }
+    diagnosticsScheduled = true
+    schedule(1) { [weak self] in
+      guard let self else { return }
+      self.diagnosticsScheduled = false
+      self.diagnostics?([
+        "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
+        "generation": self.generation, "active": self.active.count,
+        "queued": self.waiting.count, "queueDepth": self.pendingCount,
+        "maxRequests": self.maxRequests, "methods": self.counters,
+      ])
+    }
+  }
 }

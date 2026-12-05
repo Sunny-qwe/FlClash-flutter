@@ -191,14 +191,36 @@ class HelloResult {
   }
 }
 
+/// Added by the iOS host after routing the RPC, not by the Rust Core.
+/// RSS alone cannot identify a process: two processes can use the same bytes.
+enum CoreStatsProcess { app, tunnel, unknown }
+
 @immutable
 class CoreStats {
   final int rss;
+  final CoreStatsProcess hostProcess;
 
-  const CoreStats({required this.rss});
+  const CoreStats({
+    required this.rss,
+    this.hostProcess = CoreStatsProcess.unknown,
+  });
 
-  factory CoreStats.fromJson(JsonMap json) =>
-      CoreStats(rss: json['rss'] as int);
+  factory CoreStats.fromJson(JsonMap json) {
+    final rss = json['rss'];
+    // The pinned Rust Core (including patch 11) returns a uint64 here.
+    // Missing/malformed values must fail, not become a plausible 0 B sample.
+    if (rss is! int || rss < 0) {
+      throw const FormatException('core.stats.rss must be a non-negative integer');
+    }
+    return CoreStats(
+      rss: rss,
+      hostProcess: _enum(
+        CoreStatsProcess.values,
+        json['hostProcess'],
+        CoreStatsProcess.unknown,
+      ),
+    );
+  }
 }
 
 @immutable

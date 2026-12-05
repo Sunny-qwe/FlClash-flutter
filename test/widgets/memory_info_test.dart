@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:fl_clash/core/api/core_client.dart';
+import 'package:fl_clash/core/api/rpc_core_api.dart';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -15,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import '../core/api/fake_channel.dart';
 import '../helpers/core_mocks.dart';
 import '../helpers/test_app.dart';
 import '../helpers/host_scaffold.dart';
@@ -361,7 +366,7 @@ void main() {
     final mocks = coreMocks();
     when(
       () => mocks.api.stats(),
-    ).thenAnswer((_) async => const CoreStats(rss: 4096));
+    ).thenAnswer((_) async => const CoreStats(rss: 4096, hostProcess: CoreStatsProcess.tunnel));
     final container = _containerWith(mocks.controller, CoreStatus.connected);
     addTearDown(container.dispose);
 
@@ -381,17 +386,18 @@ void main() {
   });
 
   testWidgets(
-    'the default reader treats a Core reporting the app RSS as in-process',
+    'the default reader treats an app-source Core as in-process',
     (tester) async {
-      // v0.1.6: on iOS the in-app Core shares the app process, so its
-      // `rss` is the same reading as the app's — it must not be added
-      // on top (the card showed 129.6 + 129.6 = 259.2 MB for a single
-      // 129.6 MB process).
+      // Source identity is explicit; a shared process must not be counted
+      // twice even if its RSS drifts between the two readings.
       final mocks = coreMocks();
       final rss = ProcessInfo.currentRss;
       when(
         () => mocks.api.stats(),
-      ).thenAnswer((_) async => CoreStats(rss: rss));
+      ).thenAnswer((_) async => CoreStats(
+        rss: rss,
+        hostProcess: CoreStatsProcess.app,
+      ));
       final container = _containerWith(mocks.controller, CoreStatus.connected);
       addTearDown(container.dispose);
 
@@ -425,7 +431,7 @@ void main() {
     final mocks = coreMocks();
     when(
       () => mocks.api.stats(),
-    ).thenAnswer((_) async => const CoreStats(rss: 4096));
+    ).thenAnswer((_) async => const CoreStats(rss: 4096, hostProcess: CoreStatsProcess.tunnel));
     final container = _containerWith(mocks.controller, CoreStatus.connected);
     addTearDown(container.dispose);
 
@@ -444,6 +450,75 @@ void main() {
     expect(find.text('App & shared'), findsNothing);
     expect(tester.takeException(), isNull);
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the default reader displays a stats reply through the full RPC path', (
+    tester,
+  ) async {
+    final channel = FakeFrameChannel();
+    final client = CoreClient(channel);
+    final fixture = jsonDecode(
+      File('test/fixtures/core_rpc/memory_stats.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    channel.sentListener = (message) {
+      if (message['method'] == 'core.hello') channel.answerHello();
+      if (message['method'] == 'core.stats') {
+        channel.push({
+          ...fixture,
+          'id': message['id'],
+          'result': {
+            ...(fixture['result'] as Map<String, dynamic>),
+            'hostProcess': 'tunnel',
+          },
+        });
+      }
+    };
+    channel.connect();
+    final mocks = coreMocks();
+    when(() => mocks.backend.api).thenReturn(RpcCoreApi(client));
+    final container = _containerWith(mocks.controller, CoreStatus.connected);
+    addTearDown(() async {
+      container.dispose();
+      await client.close();
+      await channel.close();
+    });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const TestApp(homeBuilder: _scaffoldBody, child: MemoryInfo()),
+    ));
+    await tester.pump();
+    await tester.pump();
+    final bytes = 48 * 1024 * 1024;
+    expect(find.text('${bytes.traffic.value} ${bytes.traffic.unit}'), findsOneWidget);
+    expect(find.text('Core'), findsOneWidget);
+    expect(channel.calls('core.stats'), isNotEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an extension with the same RSS is still a separate process', (
+    tester,
+  ) async {
+    final mocks = coreMocks();
+    final rss = ProcessInfo.currentRss;
+    when(() => mocks.api.stats()).thenAnswer((_) async => CoreStats(
+      rss: rss,
+      hostProcess: CoreStatsProcess.tunnel,
+    ));
+    final container = _containerWith(mocks.controller, CoreStatus.connected);
+    addTearDown(container.dispose);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const TestApp(homeBuilder: _scaffoldBody, child: MemoryInfo()),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('App'), findsOneWidget);
+    expect(find.text('Core'), findsOneWidget);
+    expect(find.text('App & shared'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -473,6 +548,7 @@ void main() {
 
     verify(() => mocks.api.stats()).called(greaterThan(0));
     expect(tester.takeException(), isNull);
+    expect(find.text('Unknown'), findsOneWidget);
     // Some figure on the card is a real, non-zero size: the app
     // segment (and with it the total) carries the live RSS even
     // though the Core half degraded to zero.
@@ -497,7 +573,7 @@ void main() {
     final mocks = coreMocks();
     when(
       () => mocks.api.stats(),
-    ).thenAnswer((_) async => const CoreStats(rss: 4096));
+    ).thenAnswer((_) async => const CoreStats(rss: 4096, hostProcess: CoreStatsProcess.tunnel));
     final container = _containerWith(mocks.controller, CoreStatus.disconnected);
     addTearDown(container.dispose);
 

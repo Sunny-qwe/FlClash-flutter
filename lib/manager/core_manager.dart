@@ -122,6 +122,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   @override
   void onTunnelStatus(bool connected) {
     if (!mounted) return;
+    // Delay streams belong to the opening Core too. The native router drops
+    // events from the previous source, so waiting for its done would only
+    // leave the old run spinning until its guard fires.
+    ref.read(proxiesActionProvider.notifier).cancelDelayTests();
     // The route watch belongs to RouteTracker, outside _openFeeds. Rebind
     // it too: otherwise IP probes retain the app Core's running=false and
     // explicitly query DIRECT even after RPCs switch to the VPN extension.

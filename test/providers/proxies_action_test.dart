@@ -817,6 +817,33 @@ void main() {
       expect(container.read(delayDataSourceProvider), isEmpty);
     });
 
+    testWidgets('a run guard releases both running and queued pending keys', (
+      tester,
+    ) async {
+      final runs = _stubRuns(mocks.api, (_) {});
+      final container = _delayContainer(buildContainer);
+      container.read(appSettingProvider.notifier).update(
+        (state) => state.copyWith(delayTestTimeout: 2000),
+      );
+      final proxies = List.generate(
+        maxConcurrentDelayTests + 1,
+        (index) => Proxy(name: 'HK-$index', type: 'ss'),
+      );
+      final run = actionOf(container).delayTest(proxies);
+      await tester.pump();
+      expect(container.read(pendingDelayTestsProvider), hasLength(proxies.length));
+      expect(
+        container.read(pendingDelayTestsProvider)[delayTestKey(_testUrl, 'HK-32')],
+        DelayTestPhase.queued,
+      );
+      await tester.pump(coreGuardFor(2000, budgetFactor: 4));
+      await tester.pump();
+      await run;
+      expect(runs.single.cancelled, isTrue);
+      expect(container.read(pendingDelayTestsProvider), isEmpty);
+      expect(container.read(delayDataSourceProvider), isEmpty);
+    });
+
     test('drops every spinner when the Core goes away mid-run', () async {
       final runs = _stubRuns(mocks.api, (_) {});
       final container = _delayContainer(buildContainer);

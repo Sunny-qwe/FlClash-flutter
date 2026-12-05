@@ -1,0 +1,9 @@
+{
+  "route.open": {"jsonrpc":"2.0","id":1,"result":{"sub":7,"snapshot":{"epoch":1,"version":2,"running":true}}},
+  "route.event": {"jsonrpc":"2.0","method":"$/event","params":{"sub":7,"seq":1,"data":[{"epoch":1,"version":3,"running":true}]}},
+  "ip.result": {"jsonrpc":"2.0","id":2,"result":{"url":"https://www.cloudflare.com/cdn-cgi/trace","body":"ip=203.0.113.7\nloc=SG\n","delay":120,"chains":["VPN node","Proxy"],"epoch":1,"version":2,"hits":[{"host":"www.cloudflare.com:443","exit":"VPN node"}],"nodeHits":[{"host":"www.cloudflare.com:443","proxy":"VPN node","exit":"VPN node"}]}},
+  "route.check": {"jsonrpc":"2.0","id":3,"result":{"epoch":1,"version":3,"held":[true]}},
+  "delay.open": {"jsonrpc":"2.0","id":4,"result":{"sub":8}},
+  "delay.event": {"jsonrpc":"2.0","method":"$/event","params":{"sub":8,"seq":1,"data":[{"type":"result","name":"node-a","url":"https://www.gstatic.com/generate_204","value":126},{"type":"result","name":"node-b","url":"https://www.gstatic.com/generate_204","value":-1},{"type":"done"}]}},
+  "ip.error": {"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"params must be an object","data":{"kind":"invalid_params"}}}
+}

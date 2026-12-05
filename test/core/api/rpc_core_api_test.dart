@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:fl_clash/core/api/core_client.dart';
+import 'package:fl_clash/core/api/dto.dart';
+import 'package:fl_clash/core/api/errors.dart';
 import 'package:fl_clash/core/api/model_api.dart';
 import 'package:fl_clash/core/api/rpc_core_api.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -134,6 +140,57 @@ void main() {
       await client.close();
       await channel.close();
     });
+  });
+
+  test('memory uses core.stats and maps the patched Rust response in bytes', () async {
+    final fixture = jsonDecode(
+      File('test/fixtures/core_rpc/memory_stats.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    var hostProcess = false;
+    channel.sentListener = (message) {
+      if (message['method'] == 'core.hello') channel.answerHello();
+      if (message['method'] == 'core.stats') {
+        channel.push({
+          ...fixture,
+          'id': message['id'],
+          'result': {
+            ...(fixture['result'] as Map<String, dynamic>),
+            if (hostProcess) 'hostProcess': 'tunnel',
+          },
+        });
+      }
+    };
+    // An ordinary Rust/desktop reply has no host metadata.
+    expect((await api.stats()).hostProcess, CoreStatsProcess.unknown);
+    hostProcess = true;
+    expect((await api.stats()).hostProcess, CoreStatsProcess.tunnel);
+    expect((await api.getMemoryStats()).rss, 48 * 1024 * 1024);
+    expect(channel.calls('core.stats').length, 3);
+    expect(channel.calls('core.memory'), isEmpty);
+  });
+
+  test('malformed stats do not decode to a successful zero sample', () async {
+    channel.sentListener = (message) {
+      if (message['method'] == 'core.hello') channel.answerHello();
+      if (message['method'] == 'core.stats') {
+        channel.answer(message['id'], {'tunRxPackets': 99});
+      }
+    };
+    await expectLater(
+      api.stats(),
+      throwsA(isA<CoreMethodException>().having(
+        (error) => error.code, 'code', 'invalid_response')),
+    );
+  });
+
+  testWidgets('an unanswered stats call cancels after five seconds', (tester) async {
+    final future = api.stats();
+    final expectation = expectLater(future, throwsA(isA<TimeoutException>()));
+    await tester.pump();
+    final id = channel.lastCall('core.stats')['id'];
+    await tester.pump(const Duration(seconds: 5));
+    await expectation;
+    expect(channel.lastCall(r'$/cancel')['params'], {'id': id});
   });
 
   test('an MITM answer reaches the caller without its envelope', () async {

@@ -178,6 +178,19 @@ Future<String?> readVpnDiagnosticsRaw() async {
   }
 }
 
+/// Runner-side request delivery counters, separate from extension liveness.
+const bridgeDiagnosticsFileName = 'bridge-diagnostics.json';
+
+Future<String?> readBridgeDiagnosticsRaw() async {
+  try {
+    final container = await appGroupContainerPath();
+    if (container == null) return null;
+    return await File('$container/$bridgeDiagnosticsFileName').readAsString();
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The directory the extension writes its stream snapshots into
 /// (writeSnapshot in PacketTunnelProvider.swift): traffic,
 /// connections, logs, dns, proxies, delay, route, engine. Those

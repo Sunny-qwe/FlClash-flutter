@@ -124,9 +124,10 @@ extension RunnerTests {
     let response = try frame(["id": 21, "result": ["rss": 0, "tunRxPackets": 99]])
     let output = try object(router.incoming(response, source: .app, current: .app,
                                           residentBytes: { 43_123_456 }))
-    let result = try XCTUnwrap(output["result"] as? [String: Int])
-    XCTAssertEqual(result["rss"], 43_123_456)
-    XCTAssertEqual(result["tunRxPackets"], 99)
+    let result = try XCTUnwrap(output["result"] as? [String: Any])
+    XCTAssertEqual(result["rss"] as? Int, 43_123_456)
+    XCTAssertEqual(result["tunRxPackets"] as? Int, 99)
+    XCTAssertEqual(result["hostProcess"] as? String, "app")
 
     _ = router.outgoing(request, current: .app)
     let failure = try frame(["id": 21, "error": ["code": -32001, "message": "unavailable"]])
@@ -138,10 +139,189 @@ extension RunnerTests {
     _ = router.outgoing(request, current: .app)
     let existing = try frame(["id": 21, "result": ["rss": 123456]])
     let kept = try object(router.incoming(existing, source: .app, current: .app))
-    XCTAssertEqual((kept["result"] as? [String: Int])?["rss"], 123456)
+    XCTAssertEqual((kept["result"] as? [String: Any])?["rss"] as? Int, 123456)
+  }
+
+  func testStatsIdentityFollowsAnsweringProcessAcrossRouteChanges() throws {
+    let router = CoreFrameRouter()
+    let request = try frame(["id": 22, "method": "core.stats"])
+    _ = router.outgoing(request, current: .tunnel)
+    // The app and extension can have exactly the same RSS. Identity still
+    // comes from the responding session, even after the tunnel stops.
+    let response = try frame(["id": 22, "result": ["rss": 43_123_456, "tunRxPackets": 99]])
+    let output = try object(router.incoming(response, source: .tunnel, current: .app))
+    let result = try XCTUnwrap(output["result"] as? [String: Any])
+    XCTAssertEqual(result["rss"] as? Int, 43_123_456)
+    XCTAssertEqual(result["tunRxPackets"] as? Int, 99)
+    XCTAssertEqual(result["hostProcess"] as? String, "tunnel")
   }
 
   func testResidentMemoryIsReadFromThisProcess() throws {
     XCTAssertGreaterThan(try XCTUnwrap(currentResidentMemoryBytes()), 0)
+  }
+}
+
+extension RunnerTests {
+  func testProviderQueueBoundsRequestsAndForwardsCreditDuringSlowProbe() throws {
+    var sent: [Data] = []
+    var replies: [(Data?) -> Void] = []
+    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { data, reply in
+      sent.append(data)
+      replies.append(reply)
+    }, schedule: { _, _ in })
+    let probe = try frame(["jsonrpc": "2.0", "id": 1, "method": "probe.outboundIp"])
+    let watch = try frame(["jsonrpc": "2.0", "id": 2, "method": "traffic.watch", "params": ["credit": 0]])
+    let credit = try frame(["jsonrpc": "2.0", "method": "$/credit", "params": ["sub": 9, "n": 4]])
+    let cancel = try frame(["jsonrpc": "2.0", "method": "$/cancel", "params": ["id": 99]])
+    queue.enqueue(probe) { _ in }
+    queue.enqueue(watch) { _ in }
+    let credited = expectation(description: "nil notification reply is accepted")
+    queue.enqueue(credit) { outcome in
+      if case .failure(let error) = outcome { XCTFail("credit failed: \(error)") }
+      credited.fulfill()
+    }
+    queue.enqueue(cancel) { _ in }
+    XCTAssertEqual(sent.count, 2) // one unary + one control, never two unaries
+    XCTAssertEqual(queue.activeCount, 2)
+    let creditObject = try object(sent[1])
+    XCTAssertEqual(creditObject["method"] as? String, "$/credit")
+    XCTAssertEqual((creditObject["params"] as? [String: Int])?["n"], 4)
+    replies[1](nil)
+    wait(for: [credited], timeout: 1)
+    XCTAssertEqual(sent.count, 3)
+    XCTAssertEqual(try object(sent[2])["method"] as? String, "$/cancel")
+    let drained = expectation(description: "queued unary starts after first reply")
+    replies[0](try frame(["id": 1, "result": [:]]))
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 1)
+    XCTAssertEqual(sent.count, 4)
+    XCTAssertEqual(try object(sent[3])["method"] as? String, "traffic.watch")
+  }
+
+  func testProviderQueueDeadlineAndLateReplySettleExactlyOnce() throws {
+    var deadlines: [() -> Void] = []
+    var replies: [(Data?) -> Void] = []
+    var completions = 0
+    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, reply in replies.append(reply) },
+      schedule: { _, action in deadlines.append(action) })
+    queue.enqueue(try frame(["id": 1, "method": "core.stats"]), timeout: 1) { outcome in
+      completions += 1
+      if case .success = outcome { XCTFail("expected deadline failure") }
+    }
+    queue.enqueue(try frame(["id": 2, "method": "route.watch"])) { _ in }
+    XCTAssertEqual(replies.count, 1)
+    deadlines[0]()
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(replies.count, 2)
+    replies[0](try frame(["id": 1, "result": ["rss": 123]]))
+    let delivered = expectation(description: "late callback processed")
+    DispatchQueue.main.async { delivered.fulfill() }
+    wait(for: [delivered], timeout: 1)
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(queue.pendingCount, 1)
+  }
+
+  func testProviderQueueRejectsOverflowAndInvalidatesOldSession() throws {
+    var replies: [(Data?) -> Void] = []
+    var oldCompletions = 0
+    let queue = CoreProviderMessageQueue(capacity: 2, maxRequests: 1,
+      transport: { _, reply in replies.append(reply) }, schedule: { _, _ in })
+    for id in 1...2 {
+      queue.enqueue(try frame(["id": id, "method": "route.watch"])) { _ in oldCompletions += 1 }
+    }
+    var overflow = false
+    queue.enqueue(try frame(["id": 3, "method": "core.stats"])) { outcome in
+      if case .failure(let error) = outcome,
+         let failure = error as? CoreProviderMessageQueue.Failure,
+         case .full = failure { overflow = true }
+    }
+    XCTAssertTrue(overflow)
+    XCTAssertEqual(replies.count, 1)
+    queue.invalidate()
+    XCTAssertEqual(oldCompletions, 2)
+    XCTAssertEqual(queue.pendingCount, 0)
+    queue.enqueue(try frame(["id": 4, "method": "route.watch"])) { _ in }
+    replies[0](try frame(["id": 1, "result": ["sub": 1]]))
+    let delivered = expectation(description: "old generation callback ignored")
+    DispatchQueue.main.async { delivered.fulfill() }
+    wait(for: [delivered], timeout: 1)
+    XCTAssertEqual(oldCompletions, 2)
+    XCTAssertEqual(queue.pendingCount, 1)
+  }
+
+  func testProviderQueueNilUnaryReplyFailsAndUnblocksNextRequest() throws {
+    var replies: [(Data?) -> Void] = []
+    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, reply in replies.append(reply) }, schedule: { _, _ in })
+    let failed = expectation(description: "nil unary is an error")
+    queue.enqueue(try frame(["id": 1, "method": "core.stats"])) { outcome in
+      if case .success = outcome { XCTFail("nil unary must fail") }
+      failed.fulfill()
+    }
+    queue.enqueue(try frame(["id": 2, "method": "route.watch"])) { _ in }
+    replies[0](nil)
+    wait(for: [failed], timeout: 1)
+    XCTAssertEqual(replies.count, 2)
+  }
+}
+
+extension RunnerTests {
+  func testProviderQueueCancelsUnsentRequestBeforeControlLaneOvertakesIt() throws {
+    var sends = 0
+    var cancelled = false
+    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, _ in sends += 1 }, schedule: { _, _ in })
+    queue.enqueue(try frame(["id": 1, "method": "probe.services"])) { _ in }
+    queue.enqueue(try frame(["id": 2, "method": "traffic.watch"])) { outcome in
+      if case .failure = outcome { cancelled = true }
+    }
+    queue.enqueue(try frame(["method": "$/cancel", "params": ["id": 2]])) { _ in }
+    XCTAssertTrue(cancelled)
+    XCTAssertEqual(sends, 1)
+    XCTAssertEqual(queue.pendingCount, 1)
+  }
+}
+
+extension RunnerTests {
+  func testTunnelRetirementPreventsOldCreditsAndCancelsFromHittingReusedNativeSub() throws {
+    let router = CoreFrameRouter()
+    let old = try openTraffic(router, id: 101, source: .tunnel, nativeSub: 9, totalDown: 10)
+    _ = router.outgoing(try frame(["id": 102, "method": "probe.outboundIp"]), current: .tunnel)
+    let retired = router.retire(.tunnel)
+    XCTAssertEqual(retired.count, 1)
+    let failure = try object(retired[0])
+    XCTAssertEqual(failure["id"] as? Int, 102)
+    XCTAssertNotNil(failure["error"])
+    let fresh = try openTraffic(router, id: 201, source: .tunnel, nativeSub: 9, totalDown: 20)
+    XCTAssertNotEqual(old, fresh)
+    XCTAssertNil(router.outgoing(try frame(["method": "$/credit", "params": ["sub": old, "n": 4]]), current: .tunnel))
+    XCTAssertNil(router.outgoing(try frame(["method": "$/cancel", "params": ["id": 101]]), current: .tunnel))
+    let event = try frame(["method": "$/event", "params": ["sub": 9, "seq": 1, "data": [["up": 1, "down": 2, "totalUp": 1, "totalDown": 22]]]])
+    let received = try object(router.incoming(event, source: .tunnel, current: .tunnel))
+    XCTAssertEqual((received["params"] as? [String: Any])?["sub"] as? Int, fresh)
+    XCTAssertNil(router.incoming(try frame(["id": 102, "result": [:]]), source: .tunnel, current: .tunnel))
+  }
+
+  func testNewSubscriptionSupersedesOldMappingEvenWhenSourceTransitionWasMissed() throws {
+    let router = CoreFrameRouter()
+    let old = try openTraffic(router, id: 301, source: .tunnel, nativeSub: 9, totalDown: 10)
+    let fresh = try openTraffic(router, id: 302, source: .tunnel, nativeSub: 9, totalDown: 20)
+    XCTAssertNil(router.outgoing(try frame(["method": "$/credit", "params": ["sub": old, "n": 4]]), current: .tunnel))
+    XCTAssertNil(router.outgoing(try frame(["method": "$/cancel", "params": ["id": 301]]), current: .tunnel))
+    let event = try frame(["method": "$/event", "params": ["sub": 9, "seq": 1, "data": []]])
+    let received = try object(router.incoming(event, source: .tunnel, current: .tunnel))
+    XCTAssertEqual((received["params"] as? [String: Any])?["sub"] as? Int, fresh)
+  }
+}
+
+extension RunnerTests {
+  func testDefaultProviderQueueDoesNotBlockFastWatchesBehindSlowProbe() throws {
+    var sent: [Data] = []
+    let queue = CoreProviderMessageQueue(transport: { data, _ in sent.append(data) }, schedule: { _, _ in })
+    for (id, method) in ["probe.outboundIp", "probe.services", "route.watch", "core.stats", "traffic.watch"].enumerated() {
+      queue.enqueue(try frame(["id": id + 1, "method": method])) { _ in }
+    }
+    queue.enqueue(try frame(["method": "$/credit", "params": ["sub": 9, "n": 4]])) { _ in }
+    XCTAssertEqual(sent.count, 6)
+    XCTAssertEqual(queue.activeCount, 6)
+    XCTAssertEqual(queue.pendingCount, 6)
   }
 }
