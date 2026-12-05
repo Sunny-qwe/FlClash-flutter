@@ -32,7 +32,10 @@ class ServiceStatus extends _$ServiceStatus
   ) async {
     final checks = await checkServices(
       ref.read(coreHandlerProvider),
-      proxyName: route.proxied ? '' : directOutbound,
+      // Same unsynced trap as the outbound-IP probe (0.1.26): before the
+      // first route snapshot proxied is still false, and DIRECT would pin
+      // the service checks to the direct egress instead of the node.
+      proxyName: route.synced && !route.proxied ? directOutbound : '',
       targets: [target],
     );
     final check = checks[target];

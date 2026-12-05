@@ -69,6 +69,19 @@ class ApplicationState extends ConsumerState<Application> {
   void initState() {
     super.initState();
     SystemNavigator.setFrameworkHandlesBack(true);
+    // iOS has no network observer: ConnectivityManager subscribes to an
+    // empty stream there, so _handleConnectivityChanged never runs and
+    // updateLocalIp() is never called — the 内网 IP card stays a skeleton
+    // forever (0.1.26). Ask once at startup and again whenever the app
+    // comes to the foreground; the observer still owns Android/desktop.
+    if (system.isIOS) {
+      unawaited(ref.read(systemActionProvider.notifier).updateLocalIp());
+      ref.listenManual(appVisibleProvider, (_, visible) {
+        if (visible) {
+          unawaited(ref.read(systemActionProvider.notifier).updateLocalIp());
+        }
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
       if (globalState.navigatorKey.currentContext != null) {
         await bootstrap.attach();

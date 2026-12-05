@@ -35,8 +35,10 @@ Future<IpQuality> ipQuality(Ref ref, String ip) async {
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   try {
+    // IPv4-only: the plain Dio's IPv6 connections bypass the IPv4-only
+    // tunnel and fail (see Request.dioV4).
     final quality = await lookupIpQuality(
-      request.dio,
+      request.dioV4,
       ip,
       cancelToken: cancelToken,
     );

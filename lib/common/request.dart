@@ -19,6 +19,17 @@ class Request {
   static const _releasePages = 5;
 
   late final Dio dio;
+
+  /// Same headers as [dio], but every connection resolves its host to IPv4
+  /// only. The tunnel is IPv4-only, so a plain Dio resolves the six
+  /// IP-quality hosts to IPv6, iOS prefers it, and the connection bypasses
+  /// the tunnel over the device's native IPv6 — on 0.1.26 all six lookups
+  /// failed at once that way (and the core log shows no connection to any
+  /// of them). IPv4 goes through the TUN and out the node when the VPN is
+  /// up, direct when it is off; either way the service is reachable, and
+  /// the lookup is about the queried IP, not the connection's egress.
+  late final Dio dioV4;
+
   late final Dio _clashDio;
 
   /// Refuses an untrusted certificate even with the certificate check turned
@@ -35,6 +46,26 @@ class Request {
 
   Request() {
     dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
+    dioV4 = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
+    dioV4.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        // HttpClient layers TLS itself with the URI host for SNI and
+        // certificate verification, so connecting the transport socket to
+        // the resolved IPv4 address is transparent to HTTPS.
+        client.connectionFactory = (uri, _, _) async {
+          final addresses = await InternetAddress.lookup(
+            uri.host,
+            type: InternetAddressType.IPv4,
+          );
+          if (addresses.isNotEmpty) {
+            return await Socket.startConnect(addresses.first, uri.port);
+          }
+          return await Socket.startConnect(uri.host, uri.port);
+        };
+        return client;
+      },
+    );
     _clashDio = Dio();
     _clashDio.httpClientAdapter = IOHttpClientAdapter(
       createHttpClient: () {

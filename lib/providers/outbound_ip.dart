@@ -21,9 +21,18 @@ class OutboundIpProbe extends _$OutboundIpProbe
     String target,
     RouteState route,
   ) async {
-    final proxyName = target == routedOutbound && !route.proxied
-        ? directOutbound
-        : target;
+    // Unsynced is not "not proxied": before the first route snapshot the
+    // tracker still reports proxied=false, and asking DIRECT then fetches
+    // the echo URLs straight from the app process — iOS prefers IPv6 and
+    // the tunnel is IPv4-only, so the answer is the device's own IPv6
+    // instead of the node egress (0.1.26 showed 2408:894e:...). Only claim
+    // DIRECT once the route state has synced and says the core is not
+    // proxying; before that the routed path (mixed proxy) is correct in
+    // both states, and it self-corrects to DIRECT after the sync lands.
+    final proxyName =
+        target == routedOutbound && route.synced && !route.proxied
+            ? directOutbound
+            : target;
     final result = await lookupOutboundIp(
       ref.read(coreHandlerProvider),
       proxyName,
