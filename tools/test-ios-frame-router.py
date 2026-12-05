@@ -28,6 +28,12 @@ with tempfile.TemporaryDirectory(prefix='ios-frame-router-') as directory:
         'import Foundation\nimport Darwin\nimport XCTest\n'
         + helper + '\nfinal class RunnerTests: XCTestCase {}\n' + cases + main
     )
-    subprocess.run(['xcrun', 'swiftc', str(path / 'main.swift'),
+    platform = subprocess.check_output(
+        ['xcrun', '--sdk', 'macosx', '--show-sdk-platform-path'], text=True
+    ).strip()
+    frameworks = str(Path(platform) / 'Developer/Library/Frameworks')
+    subprocess.run(['xcrun', '--sdk', 'macosx', 'swiftc',
+                    '-F', frameworks, '-Xlinker', '-rpath', '-Xlinker', frameworks,
+                    str(path / 'main.swift'),
                     '-o', str(path / 'router-tests')], check=True)
     subprocess.run([str(path / 'router-tests')], check=True)
