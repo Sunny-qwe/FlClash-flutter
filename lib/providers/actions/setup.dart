@@ -63,6 +63,15 @@ class SetupAction extends _$SetupAction with ServiceListener {
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
 
+  /// The config.yaml + module files the extension boots from, as last
+  /// synced by a successful _setupConfig. A plain VPN start re-syncs
+  /// exactly this (no profile rebuild, no core apply), so the tunnel
+  /// always boots from a fresh file even when the App Group copy was
+  /// deleted by an earlier failed build or never written on a resumed
+  /// app. Null until the first successful sync, and cleared when there
+  /// is genuinely no profile.
+  ({String yaml, MitmExtensionSync? mitmSync})? _lastExtensionSync;
+
   /// The last startup diagnostic already logged and shown, so the sync
   /// start failure and the Runner's stopped report for the same run do
   /// not produce two identical dialogs.
@@ -377,14 +386,17 @@ class SetupAction extends _$SetupAction with ServiceListener {
       return applied;
     }
 
-    // The extension boots from the shared config.yaml; a file deleted by
-    // an earlier failed build (or never written on a resumed app) leaves
-    // it on MinimalConfig with no proxies, and the live re-apply cannot
-    // repair it (its profile path is unreadable from the extension).
-    // Sync the current profile first, so the tunnel always boots from a
-    // fresh file. Best effort: a failed build keeps the previous file
-    // (see _setupConfig) and the tunnel still starts.
-    await globalState.safeRun(() => applyProfile(silence: true));
+    // The extension boots from the shared config.yaml; re-sync the last
+    // good config first, so a file deleted by an earlier failed build
+    // (or never written on a resumed app) cannot leave the tunnel on
+    // MinimalConfig with no proxies. Sync-only: no profile rebuild, no
+    // core apply, and no effect on the start sequencing below or on the
+    // "apply only when inputs changed" rule (_syncExtensionConfig is a
+    // fast file sync; on non-iOS it returns immediately).
+    final lastSync = _lastExtensionSync;
+    if (lastSync != null) {
+      await _syncExtensionConfig(lastSync.yaml, mitmSync: lastSync.mitmSync);
+    }
     try {
       await _startCoreRunning(request);
     } catch (_) {
@@ -1182,6 +1194,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // extension). Only a genuine no-profile state clears the file.
     if (profile == null || !profileFailed) {
       await _syncExtensionConfig(yamlString, mitmSync: mitmSync);
+      // Remember what the extension boots from: a plain VPN start
+      // re-syncs exactly this, without rebuilding the profile or
+      // re-applying to the core (see _start). An empty yaml (no profile)
+      // clears the memory, so a removed profile is never resurrected.
+      _lastExtensionSync = yamlString.isEmpty
+          ? null
+          : (yaml: yamlString, mitmSync: mitmSync);
     }
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
