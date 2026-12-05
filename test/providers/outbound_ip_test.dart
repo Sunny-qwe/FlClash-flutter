@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/providers/app.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/core.dart';
@@ -83,6 +88,79 @@ void main() {
     container.read(outboundIpProbeProvider.notifier).watch(routedOutbound);
 
     expect((await asked()).proxy, directOutbound);
+  });
+
+  testWidgets('a tunnel Core switch replaces the direct IP via policy routing', (
+    tester,
+  ) async {
+    final feeds = <StreamController<RouteStampDto>>[];
+    when(() => mocks.api.watchRoute()).thenAnswer((_) {
+      final feed = StreamController<RouteStampDto>();
+      feeds.add(feed);
+      return feed.stream;
+    });
+    stubOutboundIp(mocks.api, (ask) async {
+      asks.add(ask);
+      return outboundIpOf(
+        url: 'https://www.cloudflare.com/cdn-cgi/trace',
+        body: ask.proxy == directOutbound
+            ? 'ip=61.242.155.211\nloc=CN\n'
+            : 'ip=203.0.113.7\nloc=SG\n',
+        chains: [ask.proxy == directOutbound ? directOutbound : 'VPN node'],
+      );
+    });
+    final container = ProviderContainer(
+      overrides: [
+        safeModeProvider.overrideWithValue(false),
+        initProvider.overrideWithBuild((_, _) => true),
+        coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
+        coreHandlerProvider.overrideWithValue(mocks.controller),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      for (final feed in feeds) {
+        unawaited(feed.close());
+      }
+    });
+    container.listen(outboundIpProbeProvider, (_, _) {});
+    final probe = container.read(outboundIpProbeProvider.notifier);
+    probe.watch(routedOutbound);
+    feeds.single.add(const RouteStampDto(epoch: 1, version: 1));
+    await tester.pump();
+    expect(asks.single.proxy, directOutbound);
+    expect(
+      container.read(outboundIpProbeProvider).valueOf(routedOutbound)?.countryCode,
+      'CN',
+    );
+
+    container.read(routeTrackerProvider.notifier).coreChanged();
+    await tester.pump(const Duration(seconds: 10));
+    // No request may use the old running=false while the extension's
+    // first snapshot is still pending. Independent Core counters coincide.
+    expect(asks, hasLength(1));
+    expect(feeds.first.hasListener, isFalse);
+    feeds.last.add(const RouteStampDto(epoch: 1, version: 1, running: true));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(asks, hasLength(2));
+    expect(asks.last.proxy, routedOutbound);
+    expect(
+      container.read(outboundIpProbeProvider).valueOf(routedOutbound),
+      const IpInfo(ip: '203.0.113.7', countryCode: 'SG'),
+    );
+
+    container.read(routeTrackerProvider.notifier).coreChanged();
+    feeds.last.add(const RouteStampDto(epoch: 1, version: 1));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(asks.last.proxy, directOutbound);
+    expect(
+      container.read(outboundIpProbeProvider).valueOf(routedOutbound)?.countryCode,
+      'CN',
+    );
   });
 
   test('looks a node up through itself', () async {

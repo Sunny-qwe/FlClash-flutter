@@ -13,6 +13,7 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/mitm.dart';
+import 'package:fl_clash/providers/route_state.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
@@ -469,14 +470,21 @@ void main() {
     // The flip, delivered the way Service delivers it to listeners.
     final listener =
         tester.state<State>(find.byType(CoreManager)) as ServiceListener;
+    final initialHostEpoch = container.read(routeTrackerProvider).hostEpoch;
     listener.onTunnelStatus(true);
     await tester.pump();
     expect(trafficOpens, 2);
+    final extensionHostEpoch = container.read(routeTrackerProvider).hostEpoch;
+    expect(extensionHostEpoch, greaterThan(initialHostEpoch));
 
     // And back down, while the Core stays connected.
     listener.onTunnelStatus(false);
     await tester.pump();
     expect(trafficOpens, 3);
+    expect(
+      container.read(routeTrackerProvider).hostEpoch,
+      greaterThan(extensionHostEpoch),
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

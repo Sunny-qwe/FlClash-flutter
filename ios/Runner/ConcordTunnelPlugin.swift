@@ -56,6 +56,29 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var lastFrameSeq = -1
   private var appCoreSession: UInt64 = 0
   private var appCoreStarted = false
+  private let frameRouter = CoreFrameRouter()
+  private var rpcSource: CoreFrameRouter.Source = .app
+
+  /// Route and announce atomically on the main queue before forwarding frames.
+  /// Also covers a tunnel already connected when the app attaches.
+  private func syncRpcSource() {
+    let next: CoreFrameRouter.Source =
+      manager?.connection.status == .connected ? .tunnel : .app
+    guard next != rpcSource else { return }
+    rpcSource = next
+    if next == .tunnel { lastFrameSeq = -1 }
+    serviceChannel.invokeMethod("status", arguments: next == .tunnel)
+  }
+
+  private func deliverCoreFrame(_ data: Data, source: CoreFrameRouter.Source) {
+    syncRpcSource()
+    guard let frame = frameRouter.incoming(
+      data, source: source, current: rpcSource,
+      residentBytes: { source == .app ? currentResidentMemoryBytes() : nil }
+    ) else { return }
+    serviceChannel.invokeMethod(
+      "event", arguments: FlutterStandardTypedData(bytes: frame))
+  }
   private var locationManager: CLLocationManager?
   private var wifiPermissionResult: FlutterResult?
 
@@ -233,10 +256,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       .takeUnretainedValue()
     let bytes = Data(bytes: UnsafeRawPointer(data), count: len)
     DispatchQueue.main.async {
-      plugin.serviceChannel.invokeMethod(
-        "event",
-        arguments: FlutterStandardTypedData(bytes: bytes)
-      )
+      plugin.deliverCoreFrame(bytes, source: .app)
     }
     return true
   }
@@ -301,6 +321,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
 
   private func handleShutdown(result: @escaping FlutterResult) {
     stopFramePolling()
+    frameRouter.reset()
     if appCoreSession != 0 {
       concord_ios_close_session(appCoreSession)
       appCoreSession = 0
@@ -689,15 +710,24 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     // Tunnel up: the extension Core answers. Otherwise the in-app Core
     // answers; routing by status keeps every frame on a Core that is
     // actually running, instead of dropping it into a tunnel that is down.
-    if manager?.connection.status == .connected,
-      let session = manager?.connection as? NETunnelProviderSession {
+    syncRpcSource()
+    guard let (source, payload) = frameRouter.outgoing(data.data, current: rpcSource) else {
+      result(nil)
+      return
+    }
+    if source == .tunnel {
+      guard manager?.connection.status == .connected,
+            let session = manager?.connection as? NETunnelProviderSession else {
+        // A notification for a dead tunnel must never hit the app Core.
+        result(nil)
+        return
+      }
       do {
-        try session.sendProviderMessage(data.data) { [weak self] reply in
+        try session.sendProviderMessage(payload) { [weak self] reply in
           guard let self, let reply else { return }
-          self.serviceChannel.invokeMethod(
-            "event",
-            arguments: FlutterStandardTypedData(bytes: reply)
-          )
+          DispatchQueue.main.async {
+            self.deliverCoreFrame(reply, source: .tunnel)
+          }
         }
       } catch {
         result(
@@ -722,12 +752,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       )
       return
     }
-    let sent = data.data.withUnsafeBytes { raw in
+    let sent = payload.withUnsafeBytes { raw in
       guard let base = raw.baseAddress else { return Int32(0) }
       return concord_ios_send(
         appCoreSession,
         base.assumingMemoryBound(to: UInt8.self),
-        data.data.count
+        payload.count
       )
     }
     guard sent != 0 else {
@@ -914,7 +944,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       object: manager.connection,
       queue: .main
     ) { [weak self] _ in
-      guard let self else { return }
+      guard let self, self.manager === manager else { return }
+      self.syncRpcSource()
       switch manager.connection.status {
       case .connected:
         if self.connectedAt == nil {
@@ -1025,10 +1056,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
             let data = try? Data(contentsOf: file) else { continue }
       lastFrameSeq = seq
       try? FileManager.default.removeItem(at: file)
-      serviceChannel.invokeMethod(
-        "event",
-        arguments: FlutterStandardTypedData(bytes: data)
-      )
+      deliverCoreFrame(data, source: .tunnel)
     }
   }
 
@@ -1094,4 +1122,94 @@ extension ConcordTunnelPlugin: CLLocationManagerDelegate {
   ) {
     completeWifiPermissionRequest()
   }
+}
+
+/// Subscription IDs belong to one Core session, not to the VPN as a whole.
+/// Give Dart bridge-wide IDs, and route credit/cancel to the opening session.
+/// All access is on the Runner main queue.
+final class CoreFrameRouter {
+  enum Source: Hashable { case app, tunnel }
+  private struct Subscription {
+    let source: Source
+    let nativeID: Int
+    let requestID: Int
+  }
+  private var requests: [Int: (source: Source, method: String)] = [:]
+  private var subscriptions: [Int: Subscription] = [:]
+  private var nextSubscription = 0
+
+  func outgoing(_ data: Data, current: Source) -> (Source, Data)? {
+    guard var frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let method = frame["method"] as? String else { return nil }
+    if let id = frame["id"] as? Int {
+      requests[id] = (current, method)
+      return (current, data)
+    }
+    var params = frame["params"] as? [String: Any] ?? [:]
+    if method == "$/credit", let id = params["sub"] as? Int {
+      guard let sub = subscriptions[id] else { return nil }
+      params["sub"] = sub.nativeID
+      frame["params"] = params
+      guard let encoded = try? JSONSerialization.data(withJSONObject: frame) else { return nil }
+      return (sub.source, encoded)
+    }
+    if method == "$/cancel", let id = params["id"] as? Int {
+      let request = requests.removeValue(forKey: id)
+      let sub = subscriptions.first { $0.value.requestID == id }
+      if let sub { subscriptions.removeValue(forKey: sub.key) }
+      guard let source = request?.source ?? sub?.value.source else { return nil }
+      return (source, data)
+    }
+    return (current, data)
+  }
+
+  func incoming(_ data: Data, source: Source, current: Source,
+                residentBytes: () -> UInt64? = { nil }) -> Data? {
+    guard var frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    if frame["method"] as? String == "$/event" {
+      guard source == current,
+            var params = frame["params"] as? [String: Any],
+            let nativeID = params["sub"] as? Int,
+            let sub = subscriptions.first(where: {
+              $0.value.source == source && $0.value.nativeID == nativeID
+            }) else { return nil }
+      params["sub"] = sub.key
+      frame["params"] = params
+    } else {
+      guard let id = frame["id"] as? Int,
+            let request = requests[id], request.source == source else { return nil }
+      requests.removeValue(forKey: id)
+      if var result = frame["result"] as? [String: Any] {
+        if let nativeID = result["sub"] as? Int {
+          nextSubscription += 1
+          subscriptions[nextSubscription] = Subscription(
+            source: source, nativeID: nativeID, requestID: id)
+          result["sub"] = nextSubscription
+        }
+        if request.method == "core.stats", let rss = residentBytes() {
+          result["rss"] = rss
+        }
+        frame["result"] = result
+      }
+    }
+    return try? JSONSerialization.data(withJSONObject: frame)
+  }
+
+  func reset() {
+    requests.removeAll()
+    subscriptions.removeAll()
+    // Do not reuse Dart-visible IDs while late frames may still be queued.
+  }
+}
+
+/// Read bytes from the process answering the RPC, never from diagnostics' rounded MB.
+func currentResidentMemoryBytes() -> UInt64? {
+  var info = task_basic_info()
+  var count = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<integer_t>.size)
+  let status = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+      task_info(mach_task_self_, task_flavor_t(TASK_BASIC_INFO), $0, &count)
+    }
+  }
+  return status == KERN_SUCCESS ? UInt64(info.resident_size) : nil
 }

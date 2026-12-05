@@ -215,6 +215,16 @@ class RouteTracker extends _$RouteTracker {
   /// carries a newer epoch than the state, which means an event was missed.
   void resync() => _subscribe();
 
+  /// iOS switches RPCs between two independent Cores without disconnecting
+  /// the channel. Their counters can coincide, so neither an ordinary resync
+  /// nor comparing coreEpoch alone invalidates the previous Core's answers.
+  /// Stop probing until the new Core supplies its running state and counters.
+  void coreChanged() {
+    _dropSync();
+    bumpHostEpoch();
+    _subscribe();
+  }
+
   void applySnapshot(RouteSnapshot snapshot) {
     state = state.copyWith(
       coreEpoch: snapshot.coreEpoch,

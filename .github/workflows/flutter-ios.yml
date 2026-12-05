@@ -83,6 +83,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Test iOS frame routing and resident memory
+        run: python3 tools/test-ios-frame-router.py
+
       - name: Read pinned core commit
         run: echo "UPSTREAM_REF=$(cat core/UPSTREAM_REF)" >> "$GITHUB_ENV"
 

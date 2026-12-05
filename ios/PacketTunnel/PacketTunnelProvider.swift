@@ -1926,7 +1926,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// and the extension share one core session) and restored in the
     /// reply by handleCoreMessage.
     private func forwardAppRequest(_ request: [String: Any], appID: Int) async throws -> Data {
-        try await sendRawJSONRPC(request, appID: appID)
+        let data = try await sendRawJSONRPC(request, appID: appID)
+        // The UI needs this process's resident bytes. Use the same Mach
+        // measurement as diagnostics, without rounding to MB or substituting
+        // the Runner's RSS. Preserve every other statistic and RPC errors.
+        guard request["method"] as? String == "core.stats",
+              let rss = residentMemoryBytes(),
+              var response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var result = response["result"] as? [String: Any] else { return data }
+        result["rss"] = rss
+        response["result"] = result
+        return try JSONSerialization.data(withJSONObject: response)
     }
 
     private func errorEnvelope(id: Int?, message: String) -> Data {

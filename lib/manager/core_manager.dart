@@ -121,6 +121,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   @override
   void onTunnelStatus(bool connected) {
     if (!mounted) return;
+    // The route watch belongs to RouteTracker, outside _openFeeds. Rebind
+    // it too: otherwise IP probes retain the app Core's running=false and
+    // explicitly query DIRECT even after RPCs switch to the VPN extension.
+    ref.read(routeTrackerProvider.notifier).coreChanged();
     if (ref.read(coreStatusProvider) == CoreStatus.connected) {
       _openFeeds();
     }

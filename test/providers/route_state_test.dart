@@ -165,6 +165,54 @@ void main() {
       expect(stateOf(container).proxied, isFalse);
     });
 
+    test('a Core switch drops sync and reopens even with equal counters', () async {
+      final container = build();
+      final tracker = trackerOf(container)..attach();
+      await pumpEventQueue();
+      final old = stateOf(container);
+      final stamp = RouteStamp(
+        coreEpoch: old.coreEpoch,
+        routeVersion: old.routeVersion,
+        hostEpoch: old.hostEpoch,
+        proxied: old.proxied,
+      );
+      onFeed = (_) {};
+
+      tracker.coreChanged();
+      expect(stateOf(container).synced, isFalse);
+      expect(stateOf(container).live, isFalse);
+      expect(stateOf(container).isFresh(stamp), isFalse);
+      await pumpEventQueue();
+      expect(feeds, hasLength(2));
+      expect(feeds.first.hasListener, isFalse);
+
+      feeds.last.add(_firstStamp);
+      await pumpEventQueue();
+      expect(stateOf(container).synced, isTrue);
+      expect(stateOf(container).live, isTrue);
+      expect(stateOf(container).coreEpoch, old.coreEpoch);
+      expect(stateOf(container).routeVersion, old.routeVersion);
+      expect(stateOf(container).hasMovedSince(stamp), isTrue);
+    });
+
+    test('a Core switch while unwatched invalidates without opening a feed', () async {
+      final container = build();
+      final tracker = trackerOf(container);
+      tracker.applySnapshot(
+        const RouteSnapshot(coreEpoch: 3, routeVersion: 1),
+      );
+      final oldEpoch = stateOf(container).hostEpoch;
+
+      tracker.coreChanged();
+      expect(stateOf(container).hostEpoch, greaterThan(oldEpoch));
+      expect(stateOf(container).synced, isFalse);
+      expect(feeds, isEmpty);
+      tracker.attach();
+      await pumpEventQueue();
+      expect(feeds, hasLength(1));
+      expect(stateOf(container).synced, isTrue);
+    });
+
     test('in safe mode proxied follows the run the app shows', () async {
       final container = build(running: false, safeMode: true);
       expect(stateOf(container).proxied, isFalse);
