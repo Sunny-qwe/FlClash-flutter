@@ -593,7 +593,7 @@ extension RunnerTests {
       case .success:
         XCTFail("expected failure, got a win")
       case .failure(let kind):
-        XCTAssertEqual(kind, "failed")
+        XCTAssertEqual(kind, .failed)
         finished.fulfill()
       }
     }

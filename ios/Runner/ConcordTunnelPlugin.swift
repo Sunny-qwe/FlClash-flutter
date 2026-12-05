@@ -1509,7 +1509,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
           case .success(let answer):
             self.deliverControllerReply(id: id, result: answer)
           case .failure(let kind):
-            self.deliverOutboundIpResult(id: id, proxy: proxy, error: kind, stamp: stamp)
+            self.deliverOutboundIpResult(id: id, proxy: proxy, error: kind.rawValue, stamp: stamp)
           }
         }
       }
@@ -2567,6 +2567,15 @@ final class ControllerDelayRunner {
   }
 }
 
+/// Why an outbound-IP race ended with no answer: the probe timeout
+/// fired, or every source failed. A real Error so it can be the
+/// Failure of the prober's Result (a plain String cannot — `Result`
+/// requires `Failure: Error`, and the compiler rejects `String`).
+enum OutboundIpFailure: String, Error {
+  case timeout
+  case failed
+}
+
 /// Fetches Dart's echo URLs through the tunnel core's mixed proxy and
 /// returns the first HTTP 200 whose body mentions a public IP
 /// (v0.1.26). Mirrors the core's outbound_ip race
@@ -2584,7 +2593,7 @@ final class OutboundIpProber {
   private let timeoutMs: Int
   private let mixedPort: Int
   private let stamp: (epoch: Int, version: Int)
-  private let completion: (Result<[String: Any], String>) -> Void
+  private let completion: (Result<[String: Any], OutboundIpFailure>) -> Void
   /// One session for the whole race: direct for a DIRECT probe,
   /// otherwise the tunnel core's mixed proxy (created once here, not
   /// once per source).
@@ -2603,7 +2612,7 @@ final class OutboundIpProber {
     timeoutMs: Int,
     mixedPort: Int,
     stamp: (epoch: Int, version: Int),
-    completion: @escaping (Result<[String: Any], String>) -> Void
+    completion: @escaping (Result<[String: Any], OutboundIpFailure>) -> Void
   ) {
     self.client = client
     self.proxy = proxy
@@ -2619,7 +2628,7 @@ final class OutboundIpProber {
   func start() {
     queue.async { [weak self] in self?.startNext() }
     queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) { [weak self] in
-      self?.settleFailure(kind: "timeout")
+      self?.settleFailure(kind: .timeout)
     }
   }
 
@@ -2692,11 +2701,11 @@ final class OutboundIpProber {
   private func finishOne() {
     remaining -= 1
     if remaining <= 0 && !settled {
-      settleFailure(kind: "failed")
+      settleFailure(kind: .failed)
     }
   }
 
-  private func settleFailure(kind: String) {
+  private func settleFailure(kind: OutboundIpFailure) {
     guard !settled else { return }
     settled = true
     tasks.forEach { $0.cancel() }
