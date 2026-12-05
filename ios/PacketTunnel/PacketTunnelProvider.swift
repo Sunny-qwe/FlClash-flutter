@@ -17,7 +17,12 @@ import os
 // engine.start -> tun.start), mirroring bins/android, with
 // EngineConfig { android: false } and capabilities
 // ["tun.inherited", "tun.channel"] (upstream/bins/ios/src/core.rs):
-//   1. Read config.yaml from the App Group shared container.
+//   1. Resolve the boot profile (resolveBootProfile): the YAML the
+//      Runner forwarded in the start options, staged to
+//      tunnel-profile.yaml with its setupParams — or the previous
+//      start's staging when the options carry no profile. No profile at
+//      all fails loudly (.noConfig) instead of booting a minimal config
+//      with no proxies.
 //   1b. GeoSeed.ensureGeoFiles(container): pre-seed geoip.metadb /
 //      GeoSite.dat / ASN.mmdb with URLSession (system trust store)
 //      before config.apply — a missing MMDB makes the core download
@@ -31,7 +36,8 @@ import os
 //      callback, on a core thread; all state lives on `coreQueue`.
 //   3. core.hello (protocol 1, concord-proto PROTOCOL_VERSION),
 //      core.init {"home": <app-group dir>},
-//      config.apply {"profile": {"path": <abs config.yaml path>},
+//      config.apply {"profile": {"path": <staged tunnel-profile.yaml>,
+//                               "overlay": <built config>},
 //                    "overlay": {"mitm": <mitm.json contents, if any>}},
 //      engine.start.
 //   4. Configure the tunnel interface (NEPacketTunnelNetworkSettings)
@@ -172,7 +178,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // App Group shared container (must match the entitlements + ExportOptions).
     private let appGroupID = "group.434fff4c253add77.1"
-    private let configFileName = "config.yaml"
+    /// The profile the extension boots from: the YAML the Runner forwarded
+    /// in the start options, staged here at start (MuYu's
+    /// tunnel-profile.yaml), plus the setupParams it arrived with
+    /// (base.path rewritten to this file, base.overlay = the built config
+    /// the Core merges over it). The shared config.yaml is gone: it was
+    /// the MinimalConfig trap — a file an earlier failed build could
+    /// delete, or never write, leaving the tunnel on a config with no
+    /// proxies.
+    private let tunnelProfileFileName = "tunnel-profile.yaml"
+    private let tunnelProfileSetupFileName = "tunnel-profile-setup.json"
     private let mitmFileName = "mitm.json"
     private let dnsFileName = "dns.json"
     private let ntpFileName = "ntp.json"
@@ -473,7 +488,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             case .noAppGroup:
                 return "App Group 容器不可用，请检查 entitlements 与 App Group 配置"
             case .noConfig:
-                return "尚未导入订阅：请先在主 App 里导入一个订阅（config.yaml），再启动 VPN"
+                return "尚未导入订阅：请先在主 App 里导入一个订阅，再启动 VPN"
             case .tunDisabled:
                 return "TUN 已在设置中关闭：iOS 上 TUN 是唯一的数据面，请在主 App 设置里重新启用 TUN 后再启动"
             case .coreStartFailed:
@@ -1067,7 +1082,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let context = Unmanaged.passRetained(self).toOpaque()
         Task {
             do {
-                try await self.bootCore(context: context)
+                let boot = try self.resolveBootProfile(options: options)
+                appendStartupStep("config.source: \(boot.source)")
+                try await self.bootCore(
+                    context: context,
+                    configURL: boot.configURL,
+                    profileOverlay: boot.overlay)
                 self.recordStartup("running")
                 completionHandler(nil)
             } catch {
@@ -1136,24 +1156,143 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         thermalTransitions.removeAll()
     }
 
-    private func bootCore(context: UnsafeMutableRawPointer) async throws {
+    /// What one start boots from, and where it came from (for the startup diagnostic).
+    private struct BootProfile {
+        let configURL: URL
+        let overlay: [String: Any]?
+        let source: String
+    }
+
+    /// Resolves the profile this start boots from — MuYu's startTunnel
+    /// fallback chain, adapted to this extension (which has no
+    /// NECoreBridge quickSetup and no saved protocol configuration):
+    ///   1. the profile forwarded in the start options, staged to the
+    ///      extension home with its setupParams (base.path rewritten to
+    ///      the staged file);
+    ///   2. the previous start's staging, when the options carry no
+    ///      profile (a start before the first setup sync, or a transiently
+    ///      unreadable profile file) — the last-good config, not a fresh
+    ///      minimal one;
+    ///   3. nothing: throw .noConfig and fail loudly, so a tunnel with no
+    ///      proxies can never come up silently again.
+    private func resolveBootProfile(
+        options: [String: NSObject]?
+    ) throws -> BootProfile {
+        if let forwarded = loadForwardedConfig(from: options) {
+            return forwarded
+        }
+        if let staged = stagedBootProfile() {
+            return staged
+        }
+        throw TunnelSetupError.noConfig
+    }
+
+    /// Stages the profile forwarded in the start options (MuYu
+    /// PacketTunnelSharedStateStore.loadForwardedConfig). The extension
+    /// does not use the forwarded vpnOptions — its network settings come
+    /// from tunnel.json — so only setupParams is required.
+    private func loadForwardedConfig(
+        from options: [String: NSObject]?
+    ) -> BootProfile? {
+        guard let options,
+              let setupParamsString = options["setupParams"] as? String,
+              let setupParamsData = setupParamsString.data(using: .utf8),
+              let profile = options["profile"] as? String,
+              !profile.isEmpty
+        else {
+            return nil
+        }
+        guard let staged = stageForwardedProfile(
+            profile,
+            setupParamsData: setupParamsData
+        ) else {
+            return nil
+        }
+        return BootProfile(
+            configURL: staged.configURL,
+            overlay: staged.overlay,
+            source: "forwarded")
+    }
+
+    /// Writes the forwarded profile YAML to the extension home and the
+    /// setupParams (base.path rewritten to the staged file) beside it, so
+    /// the next start can fall back to exactly this boot (MuYu
+    /// stageForwardedProfile). Returns the staged URL and the base
+    /// overlay, or nil when the setupParams cannot be parsed or the
+    /// staged files cannot be written.
+    private func stageForwardedProfile(
+        _ profile: String,
+        setupParamsData: Data
+    ) -> (configURL: URL, overlay: [String: Any]?)? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID),
+              var setupJson = try? JSONSerialization.jsonObject(
+                with: setupParamsData
+              ) as? [String: Any],
+              var base = setupJson["base"] as? [String: Any],
+              base["path"] is String
+        else {
+            appendStartupStep("config.stage: failed (setupParams unparsable)")
+            return nil
+        }
+        let configURL = container.appendingPathComponent(tunnelProfileFileName)
+        do {
+            try profile.write(to: configURL, atomically: true, encoding: .utf8)
+        } catch {
+            appendStartupStep(
+                "config.stage: failed (profile write: \(error.localizedDescription))")
+            return nil
+        }
+        base["path"] = configURL.path
+        setupJson["base"] = base
+        let setupURL = container.appendingPathComponent(tunnelProfileSetupFileName)
+        do {
+            let out = try JSONSerialization.data(withJSONObject: setupJson)
+            try out.write(to: setupURL, options: .atomic)
+        } catch {
+            appendStartupStep(
+                "config.stage: failed (setup write: \(error.localizedDescription))")
+            return nil
+        }
+        return (configURL: configURL, overlay: base["overlay"] as? [String: Any])
+    }
+
+    /// The previous start's staging: the setupParams it arrived with
+    /// (base.path already rewritten to the staged file) plus the staged
+    /// profile itself. Nil when either file is missing or unparsable, or
+    /// the staged profile is empty.
+    private func stagedBootProfile() -> BootProfile? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID),
+              let setupData = try? Data(contentsOf: container.appendingPathComponent(tunnelProfileSetupFileName)),
+              let setupJson = try? JSONSerialization.jsonObject(with: setupData) as? [String: Any],
+              let base = setupJson["base"] as? [String: Any],
+              let path = base["path"] as? String,
+              !path.isEmpty
+        else {
+            return nil
+        }
+        let configURL = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: configURL.path),
+              let profile = try? String(contentsOf: configURL, encoding: .utf8),
+              !profile.isEmpty
+        else {
+            return nil
+        }
+        return BootProfile(
+            configURL: configURL,
+            overlay: base["overlay"] as? [String: Any],
+            source: "staged")
+    }
+
+    private func bootCore(
+        context: UnsafeMutableRawPointer,
+        configURL: URL,
+        profileOverlay: [String: Any]?
+    ) async throws {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else {
             throw TunnelSetupError.noAppGroup
-        }
-        // v0.2.86 Batch 4 (#8): no-profile mode — FlClash starts
-        // with no profile selected (noProfileDirect) by applying a
-        // minimal general-only config instead of refusing to start.
-        // The extension cannot see ProfileStore, so a missing
-        // shared config.yaml IS the no-profile signal: write the
-        // minimal config first and proceed instead of throwing
-        // .noConfig. A write failure propagates — never silently
-        // start with no config. When the file exists the profile
-        // path below is unchanged, and the minimal config is in
-        // place before config.apply reads it.
-        var configURL = container.appendingPathComponent(configFileName)
-        if !FileManager.default.fileExists(atPath: configURL.path) {
-            configURL = try MinimalConfig.writeToSharedConfig()
         }
         recordStartup("configuration")
 
@@ -1204,11 +1343,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "home": container.path,
         ], timeoutSeconds: 60)
 
-        // config.apply: the profile path is absolute (home is the App
-        // Group container); the MITM + DNS overlays come from mitm.json
-        // / dns.json when the user configured them in the app (see
-        // header comment).
-        var applyParams: [String: Any] = ["profile": ["path": configURL.path]]
+        // config.apply: the profile path is absolute (the staged file in
+        // the App Group container) and its overlay is the built config
+        // the Core merges over it — the same pair the in-app Core applies
+        // (Core.setupConfig). Without the overlay a subscription profile
+        // would apply raw, losing the built mitm / providers / rules.
+        // The MITM + DNS overlays come from mitm.json / dns.json when the
+        // user configured them in the app (see header comment).
+        var profileParams: [String: Any] = ["path": configURL.path]
+        if let profileOverlay, !profileOverlay.isEmpty {
+            profileParams["overlay"] = profileOverlay
+        }
+        var applyParams: [String: Any] = ["profile": profileParams]
         // The same overlay the live re-apply path merges (see
         // buildApplyOverlay): startup and live applies must see
         // identical fragments, or the B1 fingerprint below would
@@ -2766,15 +2912,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // value (overlay, then patch, then general.json — see the
     // F1a note in the body), and the tunnel.json values that feed
     // tun.start directly.
+    /// FNV-1a of the staged profile file + its setupParams: the config in
+    /// force. Nil when the staged profile is unreadable.
+    private func stagedProfileDigest() -> String? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID),
+              let profileData = try? Data(contentsOf: container.appendingPathComponent(tunnelProfileFileName))
+        else { return nil }
+        var bytes = profileData
+        if let setupData = try? Data(contentsOf: container.appendingPathComponent(tunnelProfileSetupFileName)) {
+            bytes.append(setupData)
+        }
+        return fnv1aHex(bytes)
+    }
+
     private func tunTripleFingerprint(overlay: [String: Any]?, patchParams: [String: Any]?) -> String {
         var doc: [String: Any] = [:]
-        if let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupID),
-           let data = try? Data(contentsOf: container.appendingPathComponent(configFileName)) {
-            doc["profile"] = fnv1aHex(data)
-        } else {
-            doc["profile"] = "missing"
-        }
+        doc["profile"] = stagedProfileDigest() ?? "missing"
         if let tun = overlay?["tun"] {
             doc["tun"] = tun
         } else if let tun = patchParams?["tun"] {
@@ -3160,13 +3314,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return overlay
     }
 
-    /// The shared config.yaml's lines, for baked-block detection
+    /// The staged profile's lines, for baked-block detection
     /// below. Nil when the container or file is unreadable — then
     /// no block is detected and the overlay is unchanged.
     private func bakedBlockLines() -> [String]? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID),
-              let data = try? Data(contentsOf: container.appendingPathComponent(configFileName)),
+              let data = try? Data(contentsOf: container.appendingPathComponent(tunnelProfileFileName)),
               let text = String(data: data, encoding: .utf8) else { return nil }
         return text.components(separatedBy: "\n")
     }
@@ -3437,13 +3591,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return modules["module-rule-providers"] as? [String: Any]
     }
 
-    /// FNV-1a of the config.yaml bytes the next apply will use
+    /// FNV-1a of the staged profile + setup bytes the next apply will use
     /// (nil when unreadable — treated as a digest mismatch).
     private func profileDigestNow() -> String? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupID),
-              let data = try? Data(contentsOf: container.appendingPathComponent(configFileName)) else { return nil }
-        return fnv1aHex(data)
+        stagedProfileDigest()
     }
 
     private func readSharedJSONArray(name: String) -> [String]? {

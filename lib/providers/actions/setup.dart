@@ -63,14 +63,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
 
-  /// The config.yaml + module files the extension boots from, as last
-  /// synced by a successful _setupConfig. A plain VPN start re-syncs
-  /// exactly this (no profile rebuild, no core apply), so the tunnel
-  /// always boots from a fresh file even when the App Group copy was
-  /// deleted by an earlier failed build or never written on a resumed
-  /// app. Null until the first successful sync, and cleared when there
-  /// is genuinely no profile.
-  ({String yaml, MitmExtensionSync? mitmSync})? _lastExtensionSync;
+  /// The applied profile's base (MuYu appliedProfileBaseProvider): the
+  /// profile file the Runner forwards to the extension in the tunnel
+  /// start options, with the overlay the Core merges over it. Set by a
+  /// successful _setupConfig; a failed build keeps the last-good base,
+  /// so a VPN tap after it still boots the last-good config instead of
+  /// nothing. Cleared only when there is genuinely no profile at all.
+  SetupBase? _appliedBase;
 
   /// The last startup diagnostic already logged and shown, so the sync
   /// start failure and the Runner's stopped report for the same run do
@@ -254,11 +253,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
   @protected
   Future<DateTime?> serviceStartTime() async => service?.getRunTime();
 
-  /// Writes the config the PacketTunnel extension boots from into the App
-  /// Group, with the MITM module files the extension Core reads out of
-  /// the same container (see [MitmExtensionSync]). Best-effort: a failure
-  /// is logged, the in-app Core apply below still runs, and the extension
-  /// falls back to its minimal config.
+  /// Writes the MITM module files the extension Core reads out of the
+  /// App Group into it (see [MitmExtensionSync]). The config itself no
+  /// longer travels this way: the extension boots from the profile the
+  /// Runner forwards in the tunnel start options (see [_syncSharedState]),
+  /// so this sync carries no config file any more. Best-effort: a failure
+  /// is logged and the in-app Core apply below still runs.
   Future<void> _syncExtensionConfig(
     String yamlString, {
     MitmExtensionSync? mitmSync,
@@ -285,6 +285,53 @@ class SetupAction extends _$SetupAction with ServiceListener {
       commonPrint.log(
         'sync extension config: $error',
         logLevel: LogLevel.error,
+      );
+    }
+  }
+
+  /// Syncs the shared state the extension boots from (MuYu
+  /// _syncSharedState): the Runner stores it in the App Group
+  /// UserDefaults and forwards the profile it names in the tunnel start
+  /// options, so the tunnel boots from the config of this start — not
+  /// from a file an earlier, possibly failed build synced. Cheap (one
+  /// state serialization + defaults write): it never rebuilds the
+  /// profile or touches the Core, so unlike the abandoned full-apply F2
+  /// it cannot disturb start/stop sequencing. Best-effort: a failure is
+  /// logged and the start goes on — the extension then falls back to
+  /// the profile it staged at the previous start.
+  Future<void> _syncSharedState({bool clearProfile = false}) async {
+    if (!system.isIOS) {
+      return;
+    }
+    try {
+      final state = ref.read(sharedStateProvider);
+      final jsonMap = state.toJson();
+      // SetupParams.base never serializes (see models/core.dart), so
+      // merge the applied base in here for the Runner to read. Only
+      // when the state already carries setupParams — a state without it
+      // must not gain one.
+      final base = _appliedBase;
+      if (base != null) {
+        final setupParams = jsonMap['setupParams'];
+        if (setupParams is Map<String, Object?>) {
+          setupParams['base'] = {'path': base.path, 'overlay': base.overlay};
+        }
+      }
+      if (clearProfile) {
+        jsonMap['clearProfile'] = true;
+      }
+      final syncError =
+          await service?.syncStateJson(json.encode(jsonMap)) ?? '';
+      if (syncError.isNotEmpty) {
+        commonPrint.log(
+          'sync shared state failed: $syncError',
+          logLevel: LogLevel.warning,
+        );
+      }
+    } catch (error) {
+      commonPrint.log(
+        'sync shared state failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
       );
     }
   }
@@ -386,18 +433,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
       return applied;
     }
 
-    // The extension boots from the shared config.yaml; re-sync the last
-    // good config first, so a file deleted by an earlier failed build
-    // (or never written on a resumed app) cannot leave the tunnel on
-    // MinimalConfig with no proxies. Sync-only: no profile rebuild, no
-    // core apply, and no effect on the start sequencing below or on the
-    // "apply only when inputs changed" rule (_syncExtensionConfig is a
-    // fast file sync; on non-iOS it returns immediately).
-    final lastSync = _lastExtensionSync;
-    if (lastSync != null) {
-      await _syncExtensionConfig(lastSync.yaml, mitmSync: lastSync.mitmSync);
-    }
+    // MuYu _start: the extension boots from the config this start
+    // forwards, so sync the shared state (with the applied profile base)
+    // first. Sync-only: no profile rebuild, no core apply, and no effect
+    // on the start sequencing below or on the "apply only when inputs
+    // changed" rule.
     try {
+      await _syncSharedState();
       await _startCoreRunning(request);
     } catch (_) {
       _rollbackRunning(request);
@@ -1157,6 +1199,19 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }, title: 'build profile');
     final profileFailed = realProfile == null;
     final setupParams = _setupParams.copyWith(base: realProfile?.base);
+    // MuYu _setupConfig: remember the base the extension boots from. A
+    // script or custom profile has no base, so the built config file
+    // (written below when setupParams.base is null) stands in as the
+    // base, with an empty overlay. A failed build keeps the last-good
+    // base: the next start still forwards it instead of booting nothing.
+    if (!profileFailed) {
+      var appliedBase = realProfile?.base;
+      if (appliedBase == null && realProfile != null) {
+        appliedBase =
+            SetupBase(path: await appPath.configFilePath, overlay: const {});
+      }
+      _appliedBase = appliedBase;
+    }
     final inputs = switch (setupState) {
       final state? when !profileFailed => (
         state,
@@ -1170,9 +1225,8 @@ class SetupAction extends _$SetupAction with ServiceListener {
     final yamlMd5 = realProfile?.md5 ?? '';
     // The module files travel with the config: the extension Core reads
     // them out of the App Group when it applies this config, so they must
-    // already be there — the Runner writes config.yaml last in the same
-    // call. A file the sync cannot build leaves the previous files in
-    // place; the config still syncs, and the next apply retries.
+    // already be there. A file the sync cannot build leaves the previous
+    // files in place; the config still syncs, and the next apply retries.
     MitmExtensionSync? mitmSync;
     final setupModules = setupState?.mitmModules;
     if (setupModules != null) {
@@ -1186,25 +1240,24 @@ class SetupAction extends _$SetupAction with ServiceListener {
       }
     }
     // Before the apply (and its concurrent tunnel start): the extension
-    // boots from the shared file, so it must already hold this config.
-    // A failed build must not sync an empty config and delete the
-    // extension's last-good file: the tunnel would then boot MinimalConfig
-    // (no proxies) until the next successful build, and the live re-apply
-    // cannot repair it (its profile path is unreadable from the
-    // extension). Only a genuine no-profile state clears the file.
+    // Core reads the module files out of the App Group, so they must
+    // already be there. A failed build syncs nothing: the extension
+    // keeps booting the last-good staged profile. Only a genuine
+    // no-profile state clears it, so a removed profile is never
+    // resurrected as a staged boot.
     if (profile == null || !profileFailed) {
       await _syncExtensionConfig(yamlString, mitmSync: mitmSync);
-      // Remember what the extension boots from: a plain VPN start
-      // re-syncs exactly this, without rebuilding the profile or
-      // re-applying to the core (see _start). An empty yaml (no profile)
-      // clears the memory, so a removed profile is never resurrected.
-      _lastExtensionSync = yamlString.isEmpty
-          ? null
-          : (yaml: yamlString, mitmSync: mitmSync);
+      if (profile == null) {
+        _appliedBase = null;
+        await _syncSharedState(clearProfile: true);
+      }
     }
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
       globalState.lastConfigCounts = realProfile.counts;
+      if (preloadInvoke != null) {
+        await _syncSharedState();
+      }
       await preloadInvoke?.call();
       await _loadConfigWarnings();
       await _patchHostSettings(realPatchConfig);
@@ -1243,6 +1296,11 @@ class SetupAction extends _$SetupAction with ServiceListener {
               );
             }
           }
+          // The tunnel reads the shared state when it starts, so sync
+          // the new base before the preload starts it (MuYu _setupConfig).
+          if (preloadInvoke != null) {
+            await _syncSharedState();
+          }
           final sync = ref.read(coreStateSyncProvider);
           int? appliedProfileId;
           sync.applyStarted();
@@ -1280,6 +1338,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
           await preferences.saveAppliedConfigMd5(yamlMd5);
         }
         await onUpdated?.call();
+        if (preloadInvoke == null) {
+          await _syncSharedState();
+        }
       },
       silence: true,
       tag: !silence ? LoadingTag.proxies : null,

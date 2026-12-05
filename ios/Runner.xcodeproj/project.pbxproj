@@ -18,6 +18,8 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		C0C0DE00000000000000000D /* ConcordTunnelPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000001; };
 		C0C0DE000000000000000022 /* OnDemandManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000023 /* OnDemandManager.swift */; };
+		C0C0DE000000000000000024 /* SharedStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000025 /* SharedStateStore.swift */; };
+		C0C0DE000000000000000026 /* TunnelStartOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000027 /* TunnelStartOptions.swift */; };
 		C0C0DE00000000000000000E /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000003; };
 		C0C0DE000000000000000010 /* GeoSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000005; };
 		C0C0DE000000000000000011 /* MinimalConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000006; };
@@ -90,6 +92,8 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C0C0DE000000000000000001 /* ConcordTunnelPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConcordTunnelPlugin.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000023 /* OnDemandManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDemandManager.swift; sourceTree = "<group>"; };
+		C0C0DE000000000000000025 /* SharedStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStateStore.swift; sourceTree = "<group>"; };
+		C0C0DE000000000000000027 /* TunnelStartOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelStartOptions.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000002 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		C0C0DE000000000000000003 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000005 /* GeoSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoSeed.swift; sourceTree = "<group>"; };
@@ -179,6 +183,8 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				C0C0DE000000000000000001 /* ConcordTunnelPlugin.swift */,
 				C0C0DE000000000000000023 /* OnDemandManager.swift */,
+				C0C0DE000000000000000025 /* SharedStateStore.swift */,
+				C0C0DE000000000000000027 /* TunnelStartOptions.swift */,
 				C0C0DE000000000000000002 /* Runner.entitlements */,
 			);
 			path = Runner;
@@ -378,6 +384,8 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				C0C0DE00000000000000000D /* ConcordTunnelPlugin.swift in Sources */,
 				C0C0DE000000000000000022 /* OnDemandManager.swift in Sources */,
+				C0C0DE000000000000000024 /* SharedStateStore.swift in Sources */,
+				C0C0DE000000000000000026 /* TunnelStartOptions.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -314,12 +314,16 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     result(true)
   }
 
-  /// Writes the shared state the in-app Core reads at startup, and
-  /// derives `tunnel.json` from the same JSON for the PacketTunnel
-  /// extension (its `readTunnelSettings` is the only reader of the
-  /// Network page's MTU / congestion controller / route addresses:
-  /// `shared-state.json` itself is never read by the extension, so
-  /// writing the values only there left all four rows dead). The
+  /// Writes the shared state the tunnel boots from, and derives
+  /// `tunnel.json` from the same JSON for the PacketTunnel extension
+  /// (its `readTunnelSettings` is the only reader of the Network page's
+  /// MTU / congestion controller / route addresses: `shared-state.json`
+  /// itself is never read by the extension, so writing the values only
+  /// there left all four rows dead). MuYu's delivery: the state also
+  /// goes into the App Group UserDefaults (SharedStateStore,
+  /// version-stamped with the previous generation kept), and the tunnel
+  /// start forwards the profile it names in the start options — that is
+  /// how the extension gets its config, not from a synced file. The
   /// tunnel write is best-effort and never fails the call: a stale
   /// tunnel.json is picked up at the next sync, while a failed sync
   /// would drop the Core session. The keys mirror the reader exactly
@@ -335,8 +339,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     result: @escaping FlutterResult
   ) {
     guard let container = appGroupContainer(),
-          let json = call.arguments as? String else {
-      result("App Group container unavailable")
+          let json = call.arguments as? String,
+          let data = json.data(using: .utf8),
+          SharedStateStore(appGroupIdentifier: Self.appGroupID)
+            .saveSharedState(data)
+    else {
+      result("shared state could not be saved")
       return
     }
     do {
@@ -404,22 +412,25 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Writes the config the extension boots from into the App Group, with
-  /// the MITM module files the extension Core reads out of the same
-  /// container. Dart sends a map — `yaml` plus `moduleFiles` /
+  /// Writes the MITM module files the extension Core reads out of the
+  /// App Group into it. Dart sends a map — `moduleFiles` /
   /// `resourceFiles`, each a `{source, name}` pair naming a file in the
   /// app sandbox and the plain name it takes in the App Group (see
-  /// lib/common/mitm_sync.dart; older Dart builds sent the YAML as the
-  /// whole argument, which still works). The order matters: the module
-  /// texts and resources go in first, stale files are swept, and
-  /// config.yaml is written last, so the extension never applies a new
-  /// config against files from a module list it no longer names. The
+  /// lib/common/mitm_sync.dart). The config itself no longer travels
+  /// here: the extension boots from the profile the Runner forwards in
+  /// the tunnel start options, so the `yaml` Dart still sends is ignored
+  /// and no config.yaml is written — the file was the MinimalConfig trap
+  /// (a failed build synced an empty config and deleted the last-good
+  /// one, or the file was never written and the tunnel booted with no
+  /// proxies). The order matters: the module texts and resources go in
+  /// first and stale files are swept, so the extension never applies a
+  /// new config against files from a module list it no longer names. The
   /// Core reads the module texts out of `mitm/modules/` on every
   /// config.apply (`module_texts`, relative to its home), adopts the
   /// staged resources out of `mitm/resources/`, and fetches any resource
   /// still missing after the apply — no merged module JSON is needed,
   /// and no overlay file is written, so the extension keeps loading the
-  /// full config.yaml (an overlay would replace its mitm / dns / tun /
+  /// full profile (an overlay would replace its mitm / dns / tun /
   /// general sections wholesale).
   private func handleSyncConfig(
     _ call: FlutterMethodCall,
@@ -429,19 +440,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result("App Group container unavailable")
       return
     }
-    var yaml = ""
-    var moduleFiles: [(source: String, name: String)] = []
-    var resourceFiles: [(source: String, name: String)] = []
-    if let text = call.arguments as? String {
-      yaml = text
-    } else if let args = call.arguments as? [String: Any] {
-      yaml = args["yaml"] as? String ?? ""
-      moduleFiles = Self.syncFiles(args["moduleFiles"])
-      resourceFiles = Self.syncFiles(args["resourceFiles"])
-    } else {
-      result("syncConfig expects a YAML string or a sync map")
+    guard let args = call.arguments as? [String: Any] else {
+      result("syncConfig expects a sync map")
       return
     }
+    let moduleFiles = Self.syncFiles(args["moduleFiles"])
+    let resourceFiles = Self.syncFiles(args["resourceFiles"])
     let mitmDir = container.appendingPathComponent("mitm")
     let modulesDir = mitmDir.appendingPathComponent("modules")
     let resourcesDir = mitmDir.appendingPathComponent("resources")
@@ -463,7 +467,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     // Resources next. A staged resource the section's adopt-resources
     // names MUST be there at stage time — the Core fails the whole apply
     // when the legacy file it is asked to adopt cannot be read — so a
-    // failed copy aborts the sync before config.yaml moves.
+    // failed copy aborts the sync before the sweep runs.
     var resourceCopyFailed = false
     for file in resourceFiles where Self.isPlainFileName(file.name) {
       if !copyFileIfReadable(
@@ -486,19 +490,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       dir: resourcesDir,
       keeping: Set(resourceFiles.map(\.name)),
       onlySuffix: nil)
-    let file = container.appendingPathComponent("config.yaml")
-    do {
-      if yaml.isEmpty {
-        if FileManager.default.fileExists(atPath: file.path) {
-          try FileManager.default.removeItem(at: file)
-        }
-      } else {
-        try yaml.write(to: file, atomically: true, encoding: .utf8)
-      }
-      result("")
-    } catch {
-      result(error.localizedDescription)
-    }
+    result("")
   }
 
   /// A `{source, name}` list out of a method-channel argument. One bad
@@ -590,10 +582,26 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     retryAllowed: Bool,
     result: @escaping FlutterResult
   ) {
+    // MuYu: forward the tunnel config through the start options — the
+    // profile file is read here, in the app process, and its contents
+    // travel in the options, so the extension boots from the config of
+    // this start. Nil options (no shared state at all) still start the
+    // tunnel: the extension then falls back to the profile it staged at
+    // the previous start, or fails loudly when there is none.
+    let options = TunnelStartOptions.build(
+      appGroupIdentifier: Self.appGroupID,
+      startupID: startupID
+    )
+    if let options {
+      NSLog(
+        "[ConcordTunnelPlugin] start options: %@",
+        options[TunnelStartOptions.profileKey] != nil
+          ? "with profile" : "without profile")
+    } else {
+      NSLog("[ConcordTunnelPlugin] start options: none (no shared state)")
+    }
     do {
-      try manager.connection.startVPNTunnel(options: [
-        "startupID": startupID as NSString,
-      ])
+      try manager.connection.startVPNTunnel(options: options)
       result(true)
     } catch {
       if retryAllowed, Self.isRetryablePreferenceError(error) {

@@ -173,17 +173,26 @@ class Service {
   }
 
   Future<String> syncState(SharedState state) async {
-    return await methodChannel.invokeMethod<String>(
-          'syncState',
-          json.encode(state),
-        ) ??
-        '';
+    return syncStateJson(json.encode(state));
   }
 
-  /// Writes the config the extension boots from into the App Group, with
-  /// the MITM module files it reads out of the same container (see
-  /// [MitmExtensionSync]). The Runner copies the files, sweeps what no
-  /// module names any more, and writes config.yaml last, in one call.
+  /// Sends an already-encoded shared-state JSON string on the same
+  /// `syncState` channel. Used by the setup action, which merges the
+  /// applied profile base into the state before sending: SetupParams
+  /// never serializes its base (see models/core.dart), so the plain
+  /// [syncState] encoding cannot carry it, and the Runner needs the
+  /// base path to forward the profile in the tunnel start options.
+  Future<String> syncStateJson(String json) async {
+    return await methodChannel.invokeMethod<String>('syncState', json) ?? '';
+  }
+
+  /// Writes the MITM module files the extension Core reads out of the
+  /// App Group into it (see [MitmExtensionSync]). The Runner copies the
+  /// files and sweeps what no module names any more, in one call. The
+  /// config itself no longer travels here: the extension boots from the
+  /// profile the Runner forwards in the tunnel start options, so the
+  /// `configYaml` argument is ignored by the Runner and kept only so the
+  /// channel shape does not change.
   Future<String> syncConfig(
     String configYaml, {
     MitmExtensionSync? mitmSync,
