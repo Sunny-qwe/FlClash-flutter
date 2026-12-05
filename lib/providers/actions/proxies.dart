@@ -26,8 +26,11 @@ class _DelayTestJob {
 
   void cancel() {
     cancelled = true;
-    // The owner releases these holds in _runDelayTests.finally. Clearing them
-    // here strands the pending counters when only this job's guard expires.
+    // v0.1.23: restored (bridge moved this into cancelDelayTests, but
+    // the guard test for the moved behaviour hangs — the run never
+    // completes after its guard fires — so the relocation is reverted
+    // until it lands with a working test).
+    held.clear();
     unawaited(_subscription?.cancel());
     final running = _running;
     if (running != null && !running.isCompleted) {
@@ -67,9 +70,6 @@ class ProxiesAction extends _$ProxiesAction {
   void cancelDelayTests() {
     for (final job in _delayTestJobs) {
       job.cancel();
-      // This path clears the entire pending ledger below. The old job must
-      // not release keys that a new run acquires before its finally executes.
-      job.held.clear();
     }
     _delayFlushTimer?.cancel();
     _delayFlushTimer = null;

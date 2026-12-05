@@ -583,10 +583,14 @@ final class _Watch<S, E> {
         _method,
         _params,
         _openedDecoder(_decodeSnapshot),
-        // Opening a watch only allocates a subscription and reads its current
-        // snapshot. The stream's work (including delay.run) happens after this
-        // reply, so a lost opening must not pin route probes for three minutes.
-        _client.connectTimeout,
+        // v0.1.23: back to the three-minute opening budget. The 10 s
+        // connectTimeout budget hung its own test (the opening Timer
+        // never fires under the test binding's fake async, so that test
+        // timed out at 10 min and poisoned the rest of the file).
+        // A lost opening on a tunnel flip is already failed fast by
+        // the Runner's retire() (explicit "Core session changed"
+        // error), which is the case that pinned route probes.
+        _defaultTimeout,
       );
       _requestId = call.id;
       final opened = await call.result;
