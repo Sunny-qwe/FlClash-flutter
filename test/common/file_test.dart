@@ -2,9 +2,30 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart';
 
+class _RacingFile extends Mock implements File {}
+
 void main() {
+  test('safeDelete tolerates removal between exists and delete', () async {
+    final file = _RacingFile();
+    when(() => file.exists()).thenAnswer((_) async => true);
+    when(() => file.delete(recursive: false)).thenThrow(
+      const PathNotFoundException('cache.mrs', OSError('missing', 2)),
+    );
+    await expectLater(file.safeDelete(), completes);
+  });
+
+  test('safeDelete still reports other filesystem failures', () async {
+    final file = _RacingFile();
+    when(() => file.exists()).thenAnswer((_) async => true);
+    when(() => file.delete(recursive: false)).thenThrow(
+      const FileSystemException('permission denied', 'cache.mrs'),
+    );
+    await expectLater(file.safeDelete(), throwsA(isA<FileSystemException>()));
+  });
+
   late Directory root;
 
   setUp(() {
