@@ -13,27 +13,17 @@ source = (root / 'ios/Runner/ConcordTunnelPlugin.swift').read_text()
 tests = (root / 'ios/RunnerTests/RunnerTests.swift').read_text()
 helper = source[source.index('final class CoreFrameRouter {'):]
 cases = tests[tests.index('extension RunnerTests {'):]
-names = [
-    'testTrafficSourcesCannotOverwriteEachOtherWhenNativeIDsCollide',
-    'testCreditAndCancellationFollowOpeningCoreAcrossRouteChanges',
-    'testStatsUsesMeasuredBytesAndPreservesOtherMetricsAndErrors',
-    'testResidentMemoryIsReadFromThisProcess',
-]
-main = '\nXCTMain([testCase([\n' + ',\n'.join(
-    f'  ("{name}", RunnerTests.{name})' for name in names
-) + '\n])])\n'
 with tempfile.TemporaryDirectory(prefix='ios-frame-router-') as directory:
     path = Path(directory)
-    (path / 'main.swift').write_text(
+    (path / 'Package.swift').write_text('''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "FrameRouterChecks", targets: [
+    .testTarget(name: "FrameRouterChecks", path: "Tests")
+])
+''')
+    (path / 'Tests').mkdir()
+    (path / 'Tests/FrameRouterTests.swift').write_text(
         'import Foundation\nimport Darwin\nimport XCTest\n'
-        + helper + '\nfinal class RunnerTests: XCTestCase {}\n' + cases + main
+        + helper + '\nfinal class RunnerTests: XCTestCase {}\n' + cases
     )
-    platform = subprocess.check_output(
-        ['xcrun', '--sdk', 'macosx', '--show-sdk-platform-path'], text=True
-    ).strip()
-    frameworks = str(Path(platform) / 'Developer/Library/Frameworks')
-    subprocess.run(['xcrun', '--sdk', 'macosx', 'swiftc',
-                    '-F', frameworks, '-Xlinker', '-rpath', '-Xlinker', frameworks,
-                    str(path / 'main.swift'),
-                    '-o', str(path / 'router-tests')], check=True)
-    subprocess.run([str(path / 'router-tests')], check=True)
+    subprocess.run(['xcrun', 'swift', 'test', '--package-path', str(path)], check=True)
