@@ -69,6 +69,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// successful _setupConfig; a failed build keeps the last-good base,
   /// so a VPN tap after it still boots the last-good config instead of
   /// nothing. Cleared only when there is genuinely no profile at all.
+  /// When no _setupConfig has succeeded yet in this session, _start
+  /// falls back to the current profile's file with an empty overlay —
+  /// see [_ensureForwardableBase].
   SetupBase? _appliedBase;
 
   /// The last startup diagnostic already logged and shown, so the sync
@@ -289,6 +292,59 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }
   }
 
+  /// Guarantees a tap can forward a profile even when no _setupConfig
+  /// has succeeded yet in this session: _appliedBase is only set by a
+  /// successful _setupConfig, and the launch-time one fails silently
+  /// (safeRun swallows a failed profile build, _restoreStatus ignores
+  /// the result), so a first tap after such a launch reaches _start
+  /// with no base, _syncSharedState merges nothing, and — with no
+  /// staged profile on a fresh install — the extension fails loudly
+  /// with TunnelSetupError.noConfig ("尚未导入订阅") even though the app
+  /// has a subscription. Worse, the _startCoreRunning exception skips
+  /// the inputsApplied repair below, so retapping never heals it.
+  ///
+  /// The fallback is deliberately cheap — no profile rebuild, no Core
+  /// call, no apply — so it cannot disturb start/stop sequencing the
+  /// way the abandoned full-apply F2 did: the current profile's file
+  /// with an empty overlay. The extension applies the subscription
+  /// file as-is (its own proxies/groups/rules) plus its
+  /// buildApplyOverlay (MITM/DNS fragments), so the tunnel comes up;
+  /// the post-start inputsApplied repair then runs the full _setupConfig
+  /// in the background and the next start forwards the built overlay.
+  /// Only for plain file/url profiles: a custom profile has no file,
+  /// and a script profile's file is not its config (the script
+  /// transforms it) — for those there is nothing safe to forward, and
+  /// the start fails loudly as before. Best-effort: any failure here
+  /// leaves the start exactly as it was.
+  Future<void> _ensureForwardableBase() async {
+    if (_appliedBase != null || !system.isIOS) {
+      return;
+    }
+    try {
+      final profile = ref.read(currentProfileProvider);
+      final profileId = profile?.id;
+      if (profileId == null ||
+          profile?.type == ProfileType.custom ||
+          profile?.scriptId != null) {
+        return;
+      }
+      final path = await appPath.getProfilePath(profileId.toString());
+      final file = File(path);
+      if (!await file.exists() || await file.length() == 0) {
+        return;
+      }
+      _appliedBase = SetupBase(path: path, overlay: const {});
+      commonPrint.log(
+        'start without an applied base: forwarding the profile file '
+        'as-is (no overlay; the next successful setup replaces it)',
+        logLevel: LogLevel.warning,
+      );
+    } catch (_) {
+      // Best-effort only: a missing profile or unreadable file leaves
+      // the start to fail loudly as before.
+    }
+  }
+
   /// Syncs the shared state the extension boots from (MuYu
   /// _syncSharedState): the Runner stores it in the App Group
   /// UserDefaults and forwards the profile it names in the tunnel start
@@ -435,10 +491,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
 
     // MuYu _start: the extension boots from the config this start
     // forwards, so sync the shared state (with the applied profile base)
-    // first. Sync-only: no profile rebuild, no core apply, and no effect
-    // on the start sequencing below or on the "apply only when inputs
-    // changed" rule.
+    // first. The base is ensured first (cheap file fallback when no
+    // _setupConfig has succeeded yet — see _ensureForwardableBase);
+    // otherwise the sync is unchanged: no profile rebuild, no core
+    // apply, and no effect on the start sequencing below or on the
+    // "apply only when inputs changed" rule.
     try {
+      await _ensureForwardableBase();
       await _syncSharedState();
       await _startCoreRunning(request);
     } catch (_) {
