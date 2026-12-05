@@ -72,6 +72,17 @@ class CommonAction extends _$CommonAction {
     _syncTrafficFeed();
   }
 
+  /// Re-opens the traffic watch on the Core that serves RPCs now.
+  /// A tunnel flip (extension Core up or down) changes neither
+  /// [coreStatusProvider] nor the statistics-proxy setting — the two
+  /// signals this action listens to — so on its own the watch would
+  /// stay subscribed to the previous Core and starve: its `$/credit`
+  /// top-ups are routed to the new Core, which never heard of the
+  /// subscription, and the rates freeze at the last sample.
+  /// CoreManager calls this on every feed (re)open — the same
+  /// onTunnelStatus path connections and DNS take on a flip.
+  void resyncTrafficFeed() => _syncTrafficFeed();
+
   void _syncTrafficFeed() {
     unawaited(_trafficSubscription?.cancel());
     _trafficSubscription = null;

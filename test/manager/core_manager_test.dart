@@ -6,6 +6,7 @@ import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/manager/core_manager.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -430,6 +431,52 @@ void main() {
     expect(feeds.events.hasListener, isFalse);
     expect(feeds.connections.hasListener, isFalse);
     expect(feeds.proxies.hasListener, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a tunnel flip re-opens the traffic watch on the new Core', (
+    tester,
+  ) async {
+    // v0.1.17: CommonAction only hears coreStatus, which a tunnel
+    // flip never changes — the traffic watch stayed subscribed to
+    // the previous Core and its rates froze. The flip must reach it
+    // through CoreManager's feed reopening, like connections/DNS.
+    final harness = _harness();
+    final api = harness.mocks.api;
+    var trafficOpens = 0;
+    when(
+      () => api.watchTraffic(
+        intervalMs: any(named: 'intervalMs'),
+        onlyProxy: any(named: 'onlyProxy'),
+        changesOnly: any(named: 'changesOnly'),
+      ),
+    ).thenAnswer((_) {
+      trafficOpens++;
+      return const Stream.empty();
+    });
+    final container = await _pumpConnected(tester, harness);
+
+    // Feeds are open, but the traffic feed is off: no watch yet.
+    expect(trafficOpens, 0);
+
+    container
+        .read(commonActionProvider.notifier)
+        .setTrafficFeed(TrafficFeed.everySecond);
+    await tester.pump();
+    expect(trafficOpens, 1);
+
+    // The flip, delivered the way Service delivers it to listeners.
+    final listener =
+        tester.state<State>(find.byType(CoreManager)) as ServiceListener;
+    listener.onTunnelStatus(true);
+    await tester.pump();
+    expect(trafficOpens, 2);
+
+    // And back down, while the Core stays connected.
+    listener.onTunnelStatus(false);
+    await tester.pump();
+    expect(trafficOpens, 3);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

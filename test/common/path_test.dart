@@ -143,6 +143,16 @@ void main() {
     expect(result.yaml, isNotEmpty);
   });
 
+  test('logFileName carries the time so same-day exports differ', () {
+    // v0.1.17: the name was date-only, so every export on the same
+    // day collided — a forwarded "new" log kept turning out to be
+    // the morning's file. It now ends in _HHmmss before the suffix.
+    expect(
+      logFileName,
+      matches(RegExp(r'^FlClash_\d{4}-\d{2}-\d{2}_\d{6}\.log$')),
+    );
+  });
+
   test('ensureProviderDirs creates both provider directories', () async {
     await appPath.ensureProviderDirs(9);
 

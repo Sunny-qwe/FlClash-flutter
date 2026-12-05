@@ -447,6 +447,50 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a failing Core stats read leaves the app memory live', (
+    tester,
+  ) async {
+    // v0.1.17: the stats call and the local RSS read are decoupled.
+    // Before, a stats failure discarded the whole snapshot and the
+    // card froze at its all-zero initial state — app memory read
+    // 0 B too, though the RSS is a local reading that never failed.
+    final mocks = coreMocks();
+    when(
+      () => mocks.api.stats(),
+    ).thenAnswer((_) async => throw Exception('stats unavailable'));
+    final container = _containerWith(mocks.controller, CoreStatus.connected);
+    addTearDown(container.dispose);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(homeBuilder: _scaffoldBody, child: MemoryInfo()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    verify(() => mocks.api.stats()).called(greaterThan(0));
+    expect(tester.takeException(), isNull);
+    // Some figure on the card is a real, non-zero size: the app
+    // segment (and with it the total) carries the live RSS even
+    // though the Core half degraded to zero.
+    final figures = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((text) => text.textSpan?.toPlainText() ?? text.data ?? '')
+        .toList();
+    expect(
+      figures.any(
+        (text) => RegExp(r'^[1-9]\d*(\.\d+)? (KB|MB|GB)$').hasMatch(text),
+      ),
+      isTrue,
+      reason: 'expected a non-zero app memory figure, got: $figures',
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the default reader skips Core memory while disconnected', (
     tester,
   ) async {

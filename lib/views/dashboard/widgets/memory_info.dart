@@ -76,9 +76,22 @@ Future<MemorySnapshot?> _readMemory(WidgetRef ref, MemoryReader? reader) async {
 Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
   final rss = ProcessInfo.currentRss;
   final coreConnected = ref.read(coreStatusProvider) == CoreStatus.connected;
-  final core = coreConnected
-      ? await ref.read(coreHandlerProvider).api.getMemoryStats()
-      : null;
+  CoreMemoryStats? core;
+  if (coreConnected) {
+    try {
+      core = await ref.read(coreHandlerProvider).api.getMemoryStats();
+    } catch (error) {
+      // v0.1.17: a failed stats call degrades only the Core half of
+      // the card. Before, the throw escaped _readSnapshot, _readMemory
+      // discarded the whole snapshot, and the card froze at its
+      // all-zero initial state — the app half read 0 B too, even
+      // though the RSS above is a local reading that never failed.
+      commonPrint.log(
+        'updateMemory error: $error',
+        logLevel: coreFailureLogLevel(error),
+      );
+    }
+  }
   return MemorySnapshot.resolve(
     rss: rss,
     core: core,

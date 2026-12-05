@@ -161,6 +161,28 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
     logString +=
         startupRaw ??
         '(no $startupDiagnosticFileName: the extension left no startup record)';
+    // The extension's diagnostics and stream snapshots travel too:
+    // they are the extension core's own record (RPC liveness,
+    // traffic totals, live connections) — the evidence that decides
+    // whether a "connected but dead" tunnel died in the data plane
+    // or in the app↔extension relay. The header line above stays
+    // the first line, unchanged.
+    final diagnosticsRaw = await readVpnDiagnosticsRaw();
+    logString += '\n\n--- $vpnDiagnosticsFileName ---\n';
+    logString +=
+        diagnosticsRaw ??
+        '(no $vpnDiagnosticsFileName: the extension left no diagnostics)';
+    final snapshots = await readExtensionSnapshots();
+    if (snapshots.isEmpty) {
+      logString += '\n\n--- $extensionSnapshotsDirName/ ---\n';
+      logString += '(no extension snapshots)';
+    } else {
+      for (final entry in snapshots.entries) {
+        logString +=
+            '\n\n--- $extensionSnapshotsDirName/${entry.key} ---\n';
+        logString += entry.value;
+      }
+    }
     final tempFilePath = await appPath.tempFilePath;
     final file = File(tempFilePath);
     await file.safeWriteAsString(logString);

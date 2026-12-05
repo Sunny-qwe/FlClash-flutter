@@ -1021,18 +1021,28 @@ class DnsEntry {
     required this.time,
   });
 
+  // The Core can send null for any of these fields on a failed or
+  // cached lookup (seen on device from dns.watch); the hard casts
+  // upstream uses made the whole event unreadable — the client
+  // logged "type 'Null' is not a subtype of type 'String'" and
+  // dropped it, so the DNS page stayed blank. Tolerate nulls here,
+  // at this entry only: _strings is shared, so the answers filter
+  // is local rather than a change to the helper.
   factory DnsEntry.fromJson(JsonMap json) => DnsEntry(
     id: json['id'] as int?,
-    domain: json['domain'] as String,
-    type: json['type'] as String,
-    initiator: json['initiator'] as String,
+    domain: json['domain'] as String? ?? '',
+    type: json['type'] as String? ?? '',
+    initiator: json['initiator'] as String? ?? '',
     upstream: json['upstream'] as String? ?? '',
     cached: json['cached'] as bool? ?? false,
-    answers: _strings(json['answers']),
+    answers: [
+      for (final item in json['answers'] as List? ?? const [])
+        if (item is String) item,
+    ],
     rcode: json['rcode'] as String? ?? '',
     error: json['error'] as String? ?? '',
-    delay: json['delay'] as int,
-    time: json['time'] as int,
+    delay: json['delay'] as int? ?? 0,
+    time: json['time'] as int? ?? 0,
   );
 }
 

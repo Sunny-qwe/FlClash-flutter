@@ -156,6 +156,68 @@ Future<String?> readStartupDiagnosticRaw() async {
   }
 }
 
+/// The file the extension's diagnostics writer keeps in the App
+/// Group root (writeVPNDiagnostics in PacketTunnelProvider.swift):
+/// pending-RPC counts, the last RPC reply time, traffic totals,
+/// resident peaks — the liveness evidence the app log cannot see,
+/// because the app only knows its requests went unanswered, never
+/// what the extension observed.
+const vpnDiagnosticsFileName = 'vpn-diagnostics.json';
+
+/// The raw vpn-diagnostics.json text for the diagnostics export,
+/// or null when missing or unreadable. Never throws.
+Future<String?> readVpnDiagnosticsRaw() async {
+  try {
+    final container = await appGroupContainerPath();
+    if (container == null) {
+      return null;
+    }
+    return await File('$container/$vpnDiagnosticsFileName').readAsString();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The directory the extension writes its stream snapshots into
+/// (writeSnapshot in PacketTunnelProvider.swift): traffic,
+/// connections, logs, dns, proxies, delay, route, engine. Those
+/// files are the extension core's own view — on a tunnel whose
+/// data the app cannot see, they are the only record of whether
+/// anything actually flowed.
+const extensionSnapshotsDirName = 'snapshots';
+
+/// Every snapshot file's raw text, keyed by file name, sorted by
+/// name. Empty when the container or directory is missing; one
+/// unreadable file never sinks the others. Never throws.
+Future<Map<String, String>> readExtensionSnapshots() async {
+  try {
+    final container = await appGroupContainerPath();
+    if (container == null) {
+      return const {};
+    }
+    final directory = Directory('$container/$extensionSnapshotsDirName');
+    if (!await directory.exists()) {
+      return const {};
+    }
+    final files = await directory.list().toList();
+    files.sort((a, b) => a.path.compareTo(b.path));
+    final snapshots = <String, String>{};
+    for (final entry in files) {
+      if (entry is! File || !entry.path.endsWith('.json')) {
+        continue;
+      }
+      try {
+        snapshots[entry.uri.pathSegments.last] = await entry.readAsString();
+      } catch (_) {
+        // Skip the unreadable one; the rest still travel.
+      }
+    }
+    return snapshots;
+  } catch (_) {
+    return const {};
+  }
+}
+
 /// One log block for [commonPrint.log], so the cause lands in the app log
 /// the user exports: stage + detail + the last 10 steps.
 String startupDiagnosticLogText(StartupDiagnostic record) {

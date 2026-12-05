@@ -196,5 +196,10 @@ String getBackupFileName() {
 }
 
 String get logFileName {
-  return '${appName}_${DateTime.now().show}.log';
+  final now = DateTime.now();
+  // The time rides along (HHmmss, no separators `showTime` cannot
+  // carry in a file name): with the date alone, every export on the
+  // same day shared one name — FlClash_2026-12-04.log — and a
+  // forwarded "new" log kept turning out to be the morning's file.
+  return '${appName}_${now.show}_${now.showTime.replaceAll(':', '')}.log';
 }

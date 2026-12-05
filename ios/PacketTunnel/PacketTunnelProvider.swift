@@ -220,6 +220,39 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var nextRequestID = 1
     private var pending: [Int: PendingRequest] = [:]
     private var subscriptions: [Int: StreamKind] = [:]
+    /// v0.1.17 (F4): app request id -> extension request id for
+    /// forwarded app requests whose core-side life can outlast their
+    /// reply. Dart's `$/cancel` names the request in ITS id space
+    /// (core_client.dart sends `_notify('$/cancel', {'id': call.id})`
+    /// with the id of the request that opened the subscription),
+    /// while the core's session only knows the extID the request was
+    /// forwarded under (crates/rpc `Session::cancel` looks the id up
+    /// in its admitted-requests table) — an untranslated cancel never
+    /// lands and the subscription leaks in the extension core.
+    /// Entries are recorded when a forwarded request is registered,
+    /// dropped when its reply carries no `sub` (nothing left to
+    /// cancel), kept when the extension's own timeout answered for a
+    /// request the core may still hold, consumed by the cancel that
+    /// translates through them, and cleared with the session in
+    /// tearDownCore. Guarded by `locked` like the id counter:
+    /// handleAppMessage runs off coreQueue.
+    private var forwardedRequestIDs: [Int: Int] = [:]
+
+    private func recordForwardedID(appID: Int, extID: Int) {
+        locked { forwardedRequestIDs[appID] = extID }
+    }
+
+    private func takeForwardedID(appID: Int) -> Int? {
+        locked { forwardedRequestIDs.removeValue(forKey: appID) }
+    }
+
+    private func dropForwardedID(appID: Int) {
+        _ = takeForwardedID(appID: appID)
+    }
+
+    private func clearForwardedIDs() {
+        locked { forwardedRequestIDs.removeAll() }
+    }
 
     // Flutter frame queue: the Flutter app's CoreClient reads every
     // core frame — replies and pushed events alike — off one `frames`
@@ -360,6 +393,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// recorded at boot so the next freeze export can say which fd
     /// the core is reading and whether tun.start really succeeded.
     private var adoptedTunFd: Int32?
+    /// v0.1.17 (F1): when the boot adopt handed the core a dup (see
+    /// adoptDup(of:)), the scanned original stays open in this
+    /// process and is recorded here — a runner rebuild dups it
+    /// again, and tearDownCore closes it so a reused process does
+    /// not leak one utun fd per run. Nil when the core adopted the
+    /// original itself (the dup-failure fallback at boot): then the
+    /// core owns it and closes it with the runner.
+    private var keptTunFd: Int32?
     private var tunStartResultText: String?
     /// v0.2.174 (F3): when tun.start succeeded, and the last
     /// traffic totals seen (subscribe snapshot + traffic.watch
@@ -1398,7 +1439,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         appendStartupStep("tunnelFileDescriptor: fd=\(tunFd) (stale=\(staleFds.sorted()), current=\(currentFds.sorted()))")
         Self.log.info("tunnel fd: \(tunFd, privacy: .public)")
-        let handle = concord_ios_adopt_fd(tunFd)
+        // v0.1.17 (F1): hand the core a dup of the scanned fd and
+        // keep the original in this process (see adoptDup(of:)), so
+        // a later runner rebuild can dup it again after the core
+        // closed the first dup with its runner. The raw adopt is
+        // the pre-0.1.17 behaviour and stays as the fallback for a
+        // failed dup only — boot must not fail for this.
+        let dupHandle = adoptDup(of: tunFd)
+        if dupHandle != nil {
+            keptTunFd = tunFd
+        }
+        let handle = dupHandle ?? concord_ios_adopt_fd(tunFd)
         guard handle != 0 else {
             appendStartupStep("concord_ios_adopt_fd: returned 0")
             throw TunnelSetupError.tunAdoptFailed
@@ -1503,10 +1554,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         memoryPressureSource = nil
         coreQueue.async {
             // Await tun.stop so the old runner tears down and closes
-            // its utun fd before the session closes: the old
-            // fire-and-forget stop left the fd open, and the next boot
-            // in this reused process adopted the stale fd. Bounded at
-            // 5 s; on timeout the teardown proceeds anyway. engine.stop
+            // its dup of the utun fd before the session closes (the
+            // fd this process kept is closed in tearDownCore —
+            // v0.1.17 F1; before the dup change the runner owned
+            // the scanned fd itself): the old fire-and-forget stop
+            // left the fd open, and the next boot in this reused
+            // process adopted the stale fd. Bounded at 5 s; on
+            // timeout the teardown proceeds anyway. engine.stop
             // stays fire-and-forget.
             Task {
                 if self.session != 0 {
@@ -1541,6 +1595,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         pending.removeAll()
         subscriptions.removeAll()
         delayRun = nil
+        // v0.1.17 (F4): the extIDs die with this session; a stale
+        // mapping must never translate a cancel in the next run.
+        clearForwardedIDs()
+        // v0.1.17 (F1): close the utun fd this process kept (the
+        // core only ever owned dups of it — see adoptDup(of:)), so
+        // a reused extension process does not carry one open utun
+        // fd per run. Nil when the core adopted the original
+        // itself at boot: then it was the core's to close.
+        if let kept = keptTunFd {
+            close(kept)
+            keptTunFd = nil
+        }
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
@@ -1582,10 +1648,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // notification expects no reply, and the Runner drops a
             // nil reply instead of forwarding it to Dart. Any other
             // id-less frame is still rejected, exactly as before.
-            if method == "$/credit" || method == "$/cancel" {
+            if method == "$/credit" {
                 sendCoreNotification(
                     method: method,
                     params: (request["params"] as? [String: Any]) ?? [:])
+                completionHandler?(nil)
+            } else if method == "$/cancel" {
+                // v0.1.17 (F4): the cancel names the request in
+                // Dart's id space, but the core only knows the
+                // extID the request was forwarded under — forward
+                // it translated through forwardedRequestIDs, or the
+                // cancel misses and the subscription it meant to
+                // kill leaks in the extension core. No mapping
+                // (the request completed without a subscription,
+                // or belongs to a dead session): drop silently,
+                // which is what an untranslated forward amounted
+                // to before. $/credit needs no translation: its
+                // params name the core-assigned sub directly.
+                let params = (request["params"] as? [String: Any]) ?? [:]
+                if let dartID = (params["id"] as? NSNumber)?.intValue,
+                   let extID = takeForwardedID(appID: dartID) {
+                    var translated = params
+                    translated["id"] = extID
+                    sendCoreNotification(method: method, params: translated)
+                }
                 completionHandler?(nil)
             } else {
                 completionHandler?(errorEnvelope(id: nil, message: "无效的扩展请求：需要 method 和数字 id"))
@@ -1724,17 +1810,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 self.pending[extID] = PendingRequest(appID: appID, continuation: continuation)
+                if let appID {
+                    // v0.1.17 (F4): remember the id translation for
+                    // a later $/cancel (see forwardedRequestIDs).
+                    self.recordForwardedID(appID: appID, extID: extID)
+                }
                 let sent = data.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return Int32(0) }
                     return concord_ios_send(self.session, base.assumingMemoryBound(to: UInt8.self), data.count)
                 }
                 if sent == 0 {
                     self.pending.removeValue(forKey: extID)
+                    if let appID {
+                        self.dropForwardedID(appID: appID)
+                    }
                     continuation.resume(throwing: TunnelSetupError.rpcFailed("会话不存在"))
                     return
                 }
                 self.coreQueue.asyncAfter(deadline: .now() + timeoutSeconds) {
                     if let request = self.pending.removeValue(forKey: extID) {
+                        // The F4 id mapping is deliberately KEPT on
+                        // timeout: the core may still hold this
+                        // request, and Dart's own (longer) timeout
+                        // sends the $/cancel that translates through
+                        // it. Completed replies prune it in
+                        // handleCoreMessage instead.
                         request.continuation.resume(
                             throwing: TunnelSetupError.rpcFailed("调用超时（\(Int(timeoutSeconds))s）"))
                     }
@@ -1816,6 +1916,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var response = object
         if let appID = request.appID {
             response["id"] = appID
+            // v0.1.17 (F4): a reply that opened a subscription
+            // (its result carries a `sub`) keeps its id mapping —
+            // the subscription is cancelled later by request id.
+            // Any other completed request can never be cancelled
+            // again, so its mapping is dropped here.
+            let result = object["result"] as? [String: Any]
+            if result?["sub"] == nil {
+                dropForwardedID(appID: appID)
+            }
         }
         let out = (try? JSONSerialization.data(withJSONObject: response)) ?? data
         request.continuation.resume(returning: out)
@@ -2492,6 +2601,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     //     re-start opened a fresh packet channel instead; that
     //     bridge delivers no packets, so the "restored" runner
     //     passed nothing.)
+    //   * Re-verified against 39f7d9d for v0.1.17 (F1), from the
+    //     core source two ways. (1) tun.start itself: a second
+    //     start is a replace — Engine::start_inherited_tun closes
+    //     the tun slot (old runner stopped, its generation fully
+    //     closed) before admitting the new runner; there is never
+    //     a dual runner. (2) Descriptor ownership: concord_adopt_fd
+    //     does NOT dup (crates/ffi takes the raw fd into an
+    //     OwnedFd), and Generation::close drops the device, which
+    //     closes that fd number. So the v0.1.15–0.1.16 rebuild,
+    //     which re-adopted the SAME raw fd the live runner owned,
+    //     had tun.start's replace close the fd first and then
+    //     build the new runner on the closed (or reused) number —
+    //     the rebuild itself killed the data plane. Since v0.1.17
+    //     every adopt hands the core a dup (adoptDup(of:)); the
+    //     replace then closes only the old runner's dup.
     // The fingerprint below tracks the triple as the extension can
     // see it (profile bytes + overlay/patch tun fragment + effective
     // fake-ip-range + ipv6 sources + tunnel.json values feeding
@@ -2565,6 +2689,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         utunFileDescriptors().min()
     }
 
+    /// v0.1.17 (F1): adopts a DUP of the utun fd into the core and
+    /// returns the tun.start handle, or nil when the dup or the
+    /// adopt failed. The ownership facts, verified against the
+    /// pinned core (39f7d9d):
+    ///   * `concord_adopt_fd` takes the raw descriptor WITHOUT
+    ///     dup'ing it (crates/ffi `concord_adopt_fd`:
+    ///     `OwnedFd::from_raw_fd`, "the core closes it"), and the
+    ///     runner that consumes it closes it when it stops
+    ///     (crates/tun Generation::close drops the device; tun-rs
+    ///     closes its descriptor).
+    ///   * A second `tun.start` is a clean REPLACE in the core, not
+    ///     a second runner: `Engine::start_inherited_tun` first
+    ///     closes the slot — the old runner is fully stopped —
+    ///     and only then starts the new one on the taken fd.
+    /// Together those two facts made the pre-0.1.17 rebuild fatal:
+    /// it re-adopted the very fd number the live runner owned, so
+    /// the replace sequence inside tun.start closed that fd (as
+    /// part of stopping the old runner) BEFORE the new runner was
+    /// built on it — the rebuilt runner started on a closed, or
+    /// already reused, descriptor and passed nothing, while the
+    /// process's only handle on the utun interface was gone too.
+    /// Handing the core a dup per adopt removes the trap: stopping
+    /// a runner closes only that runner's dup, the scanned original
+    /// stays open in this process (keptTunFd), and a rebuild dups
+    /// it again. A failed dup returns nil; a 0 from
+    /// concord_ios_adopt_fd means the core is not up and the dup
+    /// was already closed on the core side — never close it twice.
+    private func adoptDup(of tunFd: Int32) -> UInt64? {
+        let dupFd = dup(tunFd)
+        guard dupFd >= 0 else { return nil }
+        let handle = concord_ios_adopt_fd(dupFd)
+        return handle != 0 ? handle : nil
+    }
+
     /// The tun.start params for one tun handle, factored out of
     /// bootCore so a re-start builds exactly the same params from
     /// the current tunnel.json (FlClash: the tun address is
@@ -2604,9 +2762,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// extension merged (or the app's own); `patchParams` is the
     /// config.patch params. Components: the profile bytes (its tun:
     //  section and dns.fake-ip-range), the tun fragment, the
-    // effective fake-ip-range (-> tun_inet4), every ipv6 source
-    // (overlay key, patch key, general.json), and the tunnel.json
-    // values that feed tun.start directly.
+    // effective fake-ip-range (-> tun_inet4), the resolved ipv6
+    // value (overlay, then patch, then general.json — see the
+    // F1a note in the body), and the tunnel.json values that feed
+    // tun.start directly.
     private func tunTripleFingerprint(overlay: [String: Any]?, patchParams: [String: Any]?) -> String {
         var doc: [String: Any] = [:]
         if let container = FileManager.default.containerURL(
@@ -2620,16 +2779,33 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             doc["tun"] = tun
         } else if let tun = patchParams?["tun"] {
             doc["tun"] = tun
+        } else if let tun = buildApplyOverlay()["tun"] {
+            // v0.1.17 (F1a): a live patch that carries no tun
+            // fragment of its own must compare against the same
+            // fragment the boot baseline used — the extension's own
+            // file-built overlay — not against "absent". Without
+            // this, every tun-less live patch read as a tun change.
+            doc["tun"] = tun
         } else {
             doc["tun"] = NSNull()
         }
         doc["fakeIpRange"] = effectiveSection(file: dnsFileName, section: "dns")?["fake-ip-range"] ?? NSNull()
-        var ipv6: [String: Any] = [:]
-        if let value = overlay?["ipv6"] { ipv6["overlay"] = value }
-        if let value = patchParams?["ipv6"] { ipv6["patch"] = value }
-        if let general = readSharedJSON(name: generalSettingsFileName),
-           let value = general["ipv6"] { ipv6["general"] = value }
-        doc["ipv6"] = ipv6
+        // v0.1.17 (F1a): ONE resolved ipv6 value, compared by value
+        // rather than by which source carried it. Before, the
+        // fingerprint stored a per-source dict ({overlay, patch,
+        // general}); the boot baseline is computed from the
+        // extension's own inputs (buildApplyOverlay + the
+        // general.json startup patch) while a live check sees the
+        // app's request, so the same effective ipv6 produced
+        // differently-shaped dicts and the fingerprint reported a
+        // change on the first live apply/patch of every run even
+        // when nothing had moved. Resolution order matches how the
+        // value settles for the core: the apply overlay, then the
+        // patch, then the persisted general settings.
+        doc["ipv6"] = overlay?["ipv6"]
+            ?? patchParams?["ipv6"]
+            ?? readSharedJSON(name: generalSettingsFileName)?["ipv6"]
+            ?? NSNull()
         if let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) {
             let tun = readTunnelSettings(container: container)
@@ -2686,7 +2862,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // reported.
         guard session != 0, channelTunFingerprint != nil, !isStopping else { return }
         let method = request["method"] as? String ?? ""
-        let overlay = request["overlay"] as? [String: Any]
+        // v0.1.17 (F1a): fingerprint what the core actually
+        // applied — the request's params overlay — before the
+        // top-level overlay handleAppMessage merged in. The boot
+        // baseline is built from the extension's own overlay, so
+        // the two only ever agree when the effective inputs agree;
+        // see the resolution notes in tunTripleFingerprint.
+        let overlay = (request["params"] as? [String: Any])?["overlay"] as? [String: Any]
+            ?? request["overlay"] as? [String: Any]
         let patchParams = method == "config.patch"
             ? (request["params"] as? [String: Any]) : nil
         let fingerprint = tunTripleFingerprint(overlay: overlay, patchParams: patchParams)
@@ -2711,22 +2894,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Rebuilds the TUN runner on the inherited-fd path — the same
-    /// data path bootCore uses: re-scan the utun fds, re-adopt one,
-    /// and re-run tun.start with the boot params (tunStartParams).
-    /// A consumed tun.start handle cannot be re-used, but the fd
-    /// can: concord_ios_adopt_fd hands the core a fresh device for
-    /// it. A live apply never touches the network settings, so the
-    /// interface — and its fd — is still there; prefer the fd boot
-    /// adopted when it is still open (a mid-run scan cannot tell a
-    /// "new" fd from a stale one the way boot's pre/post-settings
-    /// snapshots can), else the highest current fd, mirroring
-    /// boot's fallback.
+    /// data path bootCore uses: re-scan the utun fds, adopt a fresh
+    /// dup of one, and re-run tun.start with the boot params
+    /// (tunStartParams). A consumed tun.start handle cannot be
+    /// re-used, and neither can the fd number itself: the core
+    /// closes the descriptor a runner owns when that runner stops,
+    /// and tun.start stops the old runner before starting the new
+    /// one (see adoptDup(of:) for the pinned-core evidence), so the
+    /// rebuild hands over a fresh DUP of the still-open scanned fd
+    /// and lets tun.start's own replace close the old runner's dup.
+    /// No explicit tun.stop is sent first: start_inherited_tun
+    /// performs that stop itself, and a host-side tun.stop
+    /// (disable_tun) would additionally rewrite the core's desired
+    /// tun state — and on a raw-fd boot it would close the only
+    /// utun fd before the rebuild could dup it. A live apply never
+    /// touches the network settings, so the interface — and its
+    /// fd — is still there; prefer the fd boot adopted when it is
+    /// still open (a mid-run scan cannot tell a "new" fd from a
+    /// stale one the way boot's pre/post-settings snapshots can),
+    /// else the highest current fd, mirroring boot's fallback.
     ///
     /// Before v0.1.15 this opened a FRESH packet channel and re-ran
     /// tun.start on it. That bridge does not deliver packets (its
     /// Swift pump was removed in v0.2.144 — see the boot comment),
     /// so a "successful" rebuild moved the data plane onto a path
-    /// that passes nothing, for the rest of the run.
+    /// that passes nothing, for the rest of the run. From v0.1.15
+    /// to v0.1.16 the rebuild re-adopted the raw fd instead, which
+    /// the replace inside tun.start then closed under the new
+    /// runner (see adoptDup(of:)).
     private func restartChannelTun() async throws {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else {
@@ -2745,13 +2940,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } else {
             throw TunnelSetupError.tunFdNotFound
         }
-        let handle = concord_ios_adopt_fd(tunFd)
-        guard handle != 0 else {
+        // No raw-adopt fallback here (unlike boot): adopting the
+        // scanned fd itself is exactly the trap this rebuild must
+        // not recreate, so a failed dup fails the rebuild honestly
+        // and the caller records the restart-needed state.
+        guard let handle = adoptDup(of: tunFd) else {
             throw TunnelSetupError.tunAdoptFailed
         }
         adoptedTunFd = tunFd
         let params = tunStartParams(handle: handle, tun: tun)
-        _ = try await sendCoreRequest(method: "tun.start", params: params, timeoutSeconds: 60)
+        let tunStartResult = try await sendCoreRequest(method: "tun.start", params: params, timeoutSeconds: 60)
+        tunStartResultText = String(String(describing: tunStartResult).prefix(200))
         // The same post-start bookkeeping boot does: the watchdog's
         // zero-traffic window restarts from the rebuild, and the
         // dead runner's totals must not count as signs of life.

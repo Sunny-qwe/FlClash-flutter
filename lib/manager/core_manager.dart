@@ -172,6 +172,13 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
     });
     _syncLogFeed();
+    // v0.1.17: the traffic watch lives in CommonAction, which only
+    // hears coreStatus and the statistics-proxy setting — a tunnel
+    // flip reaches neither, so its subscription stayed bound to
+    // the previous Core and the dashboard rates froze. Re-open it
+    // with the other feeds so the subscription and its $/credit
+    // bind to the Core that serves RPCs now.
+    ref.read(commonActionProvider.notifier).resyncTrafficFeed();
   }
 
   /// Kept for the session: a new watch's snapshot misses what closed meanwhile.
