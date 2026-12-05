@@ -1266,9 +1266,11 @@ func currentResidentMemoryBytes() -> UInt64? {
   return status == KERN_SUCCESS ? UInt64(info.resident_size) : nil
 }
 
-/// Main-queue-owned bridge backpressure. Bounded concurrent requests and an
-/// independent control lane keep slow probes from blocking watches or credit.
-/// System IPC has no cancellation API; an expired call's eventual reply is ignored.
+/// Main-queue-owned bridge backpressure. ONE outstanding system IPC request
+/// (v0.1.24: concurrent provider messages all answer nil — see drain), with
+/// the control lane deciding order so a slow probe cannot starve watches of
+/// credit. System IPC has no cancellation API; an expired call's eventual
+/// reply is ignored.
 final class CoreProviderMessageQueue {
   enum Failure: LocalizedError {
     case full, expired, noReply, sessionChanged
@@ -1296,19 +1298,17 @@ final class CoreProviderMessageQueue {
   private let schedule: Scheduler
   private let diagnostics: (([String: Any]) -> Void)?
   private let capacity: Int
-  private let maxRequests: Int
   private var waiting: [Message] = []
   private var active: [UUID: Message] = [:]
   private var generation = 0
   private var counters: [String: [String: Int]] = [:]
   private var diagnosticsScheduled = false
 
-  init(capacity: Int = 128, maxRequests: Int = 16, transport: @escaping Transport,
+  init(capacity: Int = 128, transport: @escaping Transport,
        schedule: @escaping Scheduler = { delay, work in
          DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
        }, diagnostics: (([String: Any]) -> Void)? = nil) {
     self.capacity = capacity
-    self.maxRequests = max(1, maxRequests)
     self.transport = transport
     self.schedule = schedule
     self.diagnostics = diagnostics
@@ -1368,21 +1368,31 @@ final class CoreProviderMessageQueue {
   }
 
   private func drain() {
+    // v0.1.24: ONE outstanding system IPC request, total. The provider-message
+    // channel answers nil to every request when several are in flight at once:
+    // on 0.1.23 (16 concurrent) all 14+ tunnel requests failed within a second
+    // with "Tunnel IPC request returned no response" and the extension never saw
+    // any of them (no core.stats reached forwardAppRequest, lastRpcReplyAt never
+    // moved past boot), while 0.1.22's direct sends and the Swift TunnelManager's
+    // single-shot FIFO ("One active system IPC request") both work. Control
+    // ($/credit, $/cancel) still goes first when the slot frees, so a slow probe
+    // delays credit but never starves it behind a queue of unaries. Each send
+    // follows a reply arrival (received hops through the main queue), so sends
+    // are always separated by a runloop turn.
+    guard active.isEmpty else { return }
     for lane in [true, false] {
-      let limit = lane ? 1 : maxRequests
-      while active.values.filter({ $0.control == lane }).count < limit,
-            let index = waiting.firstIndex(where: { $0.control == lane }) {
-        let message = waiting.remove(at: index)
-        active[message.id] = message
-        count("sent", message)
-        do {
-          try transport(message.data) { [weak self] reply in
-            DispatchQueue.main.async { self?.received(reply, message: message) }
-          }
-        } catch {
-          finish(message, outcome: .failure(error), counter: "error")
+      guard let index = waiting.firstIndex(where: { $0.control == lane }) else { continue }
+      let message = waiting.remove(at: index)
+      active[message.id] = message
+      count("sent", message)
+      do {
+        try transport(message.data) { [weak self] reply in
+          DispatchQueue.main.async { self?.received(reply, message: message) }
         }
+      } catch {
+        finish(message, outcome: .failure(error), counter: "error")
       }
+      return
     }
   }
 
@@ -1449,7 +1459,7 @@ final class CoreProviderMessageQueue {
         "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
         "generation": self.generation, "active": self.active.count,
         "queued": self.waiting.count, "queueDepth": self.pendingCount,
-        "maxRequests": self.maxRequests, "methods": self.counters,
+        "methods": self.counters,
       ])
     }
   }

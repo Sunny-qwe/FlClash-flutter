@@ -165,7 +165,7 @@ extension RunnerTests {
   func testProviderQueueBoundsRequestsAndForwardsCreditDuringSlowProbe() throws {
     var sent: [Data] = []
     var replies: [(Data?) -> Void] = []
-    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { data, reply in
+    let queue = CoreProviderMessageQueue(transport: { data, reply in
       sent.append(data)
       replies.append(reply)
     }, schedule: { _, _ in })
@@ -181,8 +181,18 @@ extension RunnerTests {
       credited.fulfill()
     }
     queue.enqueue(cancel) { _ in }
-    XCTAssertEqual(sent.count, 2) // one unary + one control, never two unaries
-    XCTAssertEqual(queue.activeCount, 2)
+    // v0.1.24: one outstanding system IPC request, total — only the probe is
+    // in flight; the watch and the control messages wait behind it.
+    XCTAssertEqual(sent.count, 1)
+    XCTAssertEqual(queue.activeCount, 1)
+    XCTAssertEqual(queue.pendingCount, 4)
+    // The probe answers: the control lane goes first, so the credit overtakes
+    // the waiting watch.
+    let creditSent = expectation(description: "credit sent after probe reply")
+    replies[0](try frame(["id": 1, "result": [:]]))
+    DispatchQueue.main.async { creditSent.fulfill() }
+    wait(for: [creditSent], timeout: 1)
+    XCTAssertEqual(sent.count, 2)
     let creditObject = try object(sent[1])
     XCTAssertEqual(creditObject["method"] as? String, "$/credit")
     XCTAssertEqual((creditObject["params"] as? [String: Int])?["n"], 4)
@@ -191,7 +201,7 @@ extension RunnerTests {
     XCTAssertEqual(sent.count, 3)
     XCTAssertEqual(try object(sent[2])["method"] as? String, "$/cancel")
     let drained = expectation(description: "queued unary starts after first reply")
-    replies[0](try frame(["id": 1, "result": [:]]))
+    replies[2](nil)
     DispatchQueue.main.async { drained.fulfill() }
     wait(for: [drained], timeout: 1)
     XCTAssertEqual(sent.count, 4)
@@ -202,7 +212,7 @@ extension RunnerTests {
     var deadlines: [() -> Void] = []
     var replies: [(Data?) -> Void] = []
     var completions = 0
-    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, reply in replies.append(reply) },
+    let queue = CoreProviderMessageQueue(transport: { _, reply in replies.append(reply) },
       schedule: { _, action in deadlines.append(action) })
     queue.enqueue(try frame(["id": 1, "method": "core.stats"]), timeout: 1) { outcome in
       completions += 1
@@ -224,7 +234,7 @@ extension RunnerTests {
   func testProviderQueueRejectsOverflowAndInvalidatesOldSession() throws {
     var replies: [(Data?) -> Void] = []
     var oldCompletions = 0
-    let queue = CoreProviderMessageQueue(capacity: 2, maxRequests: 1,
+    let queue = CoreProviderMessageQueue(capacity: 2,
       transport: { _, reply in replies.append(reply) }, schedule: { _, _ in })
     for id in 1...2 {
       queue.enqueue(try frame(["id": id, "method": "route.watch"])) { _ in oldCompletions += 1 }
@@ -251,7 +261,7 @@ extension RunnerTests {
 
   func testProviderQueueNilUnaryReplyFailsAndUnblocksNextRequest() throws {
     var replies: [(Data?) -> Void] = []
-    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, reply in replies.append(reply) }, schedule: { _, _ in })
+    let queue = CoreProviderMessageQueue(transport: { _, reply in replies.append(reply) }, schedule: { _, _ in })
     let failed = expectation(description: "nil unary is an error")
     queue.enqueue(try frame(["id": 1, "method": "core.stats"])) { outcome in
       if case .success = outcome { XCTFail("nil unary must fail") }
@@ -268,7 +278,7 @@ extension RunnerTests {
   func testProviderQueueCancelsUnsentRequestBeforeControlLaneOvertakesIt() throws {
     var sends = 0
     var cancelled = false
-    let queue = CoreProviderMessageQueue(maxRequests: 1, transport: { _, _ in sends += 1 }, schedule: { _, _ in })
+    let queue = CoreProviderMessageQueue(transport: { _, _ in sends += 1 }, schedule: { _, _ in })
     queue.enqueue(try frame(["id": 1, "method": "probe.services"])) { _ in }
     queue.enqueue(try frame(["id": 2, "method": "traffic.watch"])) { outcome in
       if case .failure = outcome { cancelled = true }
@@ -313,15 +323,50 @@ extension RunnerTests {
 }
 
 extension RunnerTests {
-  func testDefaultProviderQueueDoesNotBlockFastWatchesBehindSlowProbe() throws {
+  func testDefaultProviderQueueSendsOneUnaryAtATimeWhileCreditGoesFirst() throws {
     var sent: [Data] = []
-    let queue = CoreProviderMessageQueue(transport: { data, _ in sent.append(data) }, schedule: { _, _ in })
+    var replies: [(Data?) -> Void] = []
+    let queue = CoreProviderMessageQueue(transport: { data, reply in
+      sent.append(data)
+      replies.append(reply)
+    }, schedule: { _, _ in })
     for (id, method) in ["probe.outboundIp", "probe.services", "route.watch", "core.stats", "traffic.watch"].enumerated() {
       queue.enqueue(try frame(["id": id + 1, "method": method])) { _ in }
     }
     queue.enqueue(try frame(["method": "$/credit", "params": ["sub": 9, "n": 4]])) { _ in }
-    XCTAssertEqual(sent.count, 6)
-    XCTAssertEqual(queue.activeCount, 6)
+    // v0.1.24: one outstanding system IPC request, total — only the first unary
+    // is sent; the rest wait, control included, until its reply arrives.
+    XCTAssertEqual(sent.count, 1)
+    XCTAssertEqual(queue.activeCount, 1)
     XCTAssertEqual(queue.pendingCount, 6)
+    // The first reply frees the slot; control goes first, so the credit
+    // overtakes the waiting unaries.
+    let creditFirst = expectation(description: "credit sent after first reply")
+    replies[0](try frame(["id": 1, "result": [:]]))
+    DispatchQueue.main.async { creditFirst.fulfill() }
+    wait(for: [creditFirst], timeout: 1)
+    XCTAssertEqual(sent.count, 2)
+    XCTAssertEqual(try object(sent[1])["method"] as? String, "$/credit")
+    // The credit answers with nil (a notification expects no reply); the next
+    // unary follows, then each remaining unary in turn.
+    replies[1](nil)
+    let secondSent = expectation(description: "second unary sent after credit")
+    DispatchQueue.main.async { secondSent.fulfill() }
+    wait(for: [secondSent], timeout: 1)
+    XCTAssertEqual(sent.count, 3)
+    XCTAssertEqual(try object(sent[2])["method"] as? String, "probe.services")
+    for index in 2...4 {
+      replies[index](try frame(["id": index, "result": [:]]))
+      let nextSent = expectation(description: "next unary sent")
+      DispatchQueue.main.async { nextSent.fulfill() }
+      wait(for: [nextSent], timeout: 1)
+    }
+    XCTAssertEqual(sent.count, 6)
+    XCTAssertEqual(queue.pendingCount, 1) // the last unary still in flight
+    replies[5](try frame(["id": 5, "result": [:]]))
+    let done = expectation(description: "last reply processed")
+    DispatchQueue.main.async { done.fulfill() }
+    wait(for: [done], timeout: 1)
+    XCTAssertEqual(queue.pendingCount, 0)
   }
 }
