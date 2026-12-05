@@ -361,21 +361,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }
     try {
       final state = ref.read(sharedStateProvider);
-      final jsonMap = state.toJson();
-      // SetupParams.base never serializes (see models/core.dart), so
-      // merge the applied base in here for the Runner to read. Only
-      // when the state already carries setupParams — a state without it
-      // must not gain one.
-      final base = _appliedBase;
-      if (base != null) {
-        final setupParams = jsonMap['setupParams'];
-        if (setupParams is Map<String, Object?>) {
-          setupParams['base'] = {'path': base.path, 'overlay': base.overlay};
-        }
-      }
-      if (clearProfile) {
-        jsonMap['clearProfile'] = true;
-      }
+      final jsonMap = state.toIOSStartJson(
+        base: _appliedBase,
+        clearProfile: clearProfile,
+      );
       final syncError =
           await service?.syncStateJson(json.encode(jsonMap)) ?? '';
       if (syncError.isNotEmpty) {

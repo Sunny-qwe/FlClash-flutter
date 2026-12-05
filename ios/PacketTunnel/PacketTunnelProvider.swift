@@ -488,7 +488,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             case .noAppGroup:
                 return "App Group 容器不可用，请检查 entitlements 与 App Group 配置"
             case .noConfig:
-                return "尚未导入订阅：请先在主 App 里导入一个订阅，再启动 VPN"
+                return "VPN 扩展未收到可用的订阅配置，且没有可恢复的配置缓存。请在主 App 中选择订阅后重试；若已选择，请导出启动日志检查配置传递。"
             case .tunDisabled:
                 return "TUN 已在设置中关闭：iOS 上 TUN 是唯一的数据面，请在主 App 设置里重新启用 TUN 后再启动"
             case .coreStartFailed:
@@ -1181,9 +1181,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if let forwarded = loadForwardedConfig(from: options) {
             return forwarded
         }
+        // An explicit profile belongs to this start attempt. If staging it
+        // fails, do not silently route traffic using a different subscription.
+        if options?["profile"] != nil {
+            throw TunnelSetupError.rpcFailed("无法保存本次启动的订阅配置，请检查 config.forwarded / config.stage 启动步骤")
+        }
         if let staged = stagedBootProfile() {
             return staged
         }
+        appendStartupStep("config.staged: no usable cached profile")
         throw TunnelSetupError.noConfig
     }
 
@@ -1194,12 +1200,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func loadForwardedConfig(
         from options: [String: NSObject]?
     ) -> BootProfile? {
-        guard let options,
-              let setupParamsString = options["setupParams"] as? String,
-              let setupParamsData = setupParamsString.data(using: .utf8),
-              let profile = options["profile"] as? String,
-              !profile.isEmpty
-        else {
+        guard let options else {
+            appendStartupStep("config.forwarded: start options missing")
+            return nil
+        }
+        guard let setupParamsString = options["setupParams"] as? String,
+              let setupParamsData = setupParamsString.data(using: .utf8) else {
+            appendStartupStep("config.forwarded: setupParams missing")
+            return nil
+        }
+        guard let profile = options["profile"] as? String,
+              !profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            appendStartupStep("config.forwarded: profile missing or empty")
             return nil
         }
         guard let staged = stageForwardedProfile(

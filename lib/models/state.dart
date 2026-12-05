@@ -182,6 +182,29 @@ abstract class SharedState with _$SharedState {
 
 extension SharedStateExt on SharedState {
   SharedState get needSyncSharedState => copyWith(setupParams: null);
+
+  /// Runner needs the applied profile path to forward its YAML at VPN start.
+  /// Generated toJson is shallow: its setupParams value is a model, not a
+  /// map, and SetupParams.toJson deliberately omits base for the Core API.
+  /// Serialize that child explicitly before adding the iOS-only boot base.
+  Map<String, dynamic> toIOSStartJson({
+    SetupBase? base,
+    bool clearProfile = false,
+  }) {
+    final payload = toJson();
+    final params = setupParams;
+    if (params != null) {
+      payload['setupParams'] = {
+        ...params.toJson(),
+        if (base != null && !clearProfile)
+          'base': {'path': base.path, 'overlay': base.overlay},
+      };
+    }
+    if (clearProfile) {
+      payload['clearProfile'] = true;
+    }
+    return payload;
+  }
 }
 
 @freezed

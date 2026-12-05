@@ -930,19 +930,19 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         serviceChannel.invokeMethod("status", arguments: false)
         if self.startRequested {
           self.startRequested = false
-          // No error object exists on this path: the tunnel dropped
-          // after startVPNTunnel returned. The detail tells the Dart
-          // side the extension left no startup record to read, and
-          // where to look for a launch crash.
+          // A status notification has no error object and cannot tell
+          // whether the extension wrote a startup record. Dart reads
+          // vpn-startup.json separately and includes its stage/detail
+          // in the failure log and dialog; do not contradict that record
+          // or infer a crash from the connection status alone.
           NSLog(
-            "[ConcordTunnelPlugin] tunnel dropped before connected (status: \(manager.connection.status.rawValue))"
+            "[ConcordTunnelPlugin] tunnel stopped (status: \(manager.connection.status.rawValue))"
           )
           self.reportStopped(
             failure: "service",
-            errorDetail: "tunnel dropped before connected "
+            errorDetail: "tunnel stopped "
               + "(status \(manager.connection.status.rawValue)); "
-              + "the extension left no startup record — check Settings → "
-              + "Privacy → Analytics for a PacketTunnel crash")
+              + "see vpn-startup.json for the extension's startup stage and error")
         }
       default:
         break
