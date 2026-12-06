@@ -117,6 +117,10 @@ jobs:
         working-directory: core/upstream
         run: cargo test -p concord-engine probe::tests::outbound_ip
 
+      - name: Test QuickJS setInterval / clearInterval support
+        working-directory: core/upstream
+        run: cargo test -p concord-mitm set_interval
+
   unsigned-ipa:
     name: Build unsigned IPA
     runs-on: macos-latest

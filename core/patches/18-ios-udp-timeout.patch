@@ -1,0 +1,32 @@
+diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
+index 6312468..a89b68c 100644
+--- a/crates/tun/src/options.rs
++++ b/crates/tun/src/options.rs
+@@ -169,6 +169,13 @@ pub struct TunOptions {
+     pub wintun_path: Option<PathBuf>,
+ }
+ 
++/// On iOS NetworkExtension (~50 MiB jetsam cap), short-lived UDP NAT sprays
++/// (e.g. P2P/CDN hole-punching opening hundreds of one-shot ports) otherwise
++/// pin idle sockets and connection entries for 5 minutes. Active UDP flows
++/// refresh their deadline on every packet, so 30 s reclaims dead probes quickly.
++#[cfg(target_os = "ios")]
++pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(30);
++#[cfg(not(target_os = "ios"))]
+ pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(300);
+ 
+ impl Default for TunOptions {
+diff --git a/crates/tunnel/src/runtime.rs b/crates/tunnel/src/runtime.rs
+index 338d7a0..f293d1d 100644
+--- a/crates/tunnel/src/runtime.rs
++++ b/crates/tunnel/src/runtime.rs
+@@ -32,6 +32,9 @@ use crate::tcp;
+ use crate::udp::UdpNat;
+ use crate::upstream::TunnelUpstream;
+ 
++#[cfg(target_os = "ios")]
++pub const DEFAULT_UDP_TIMEOUT: Duration = Duration::from_secs(30);
++#[cfg(not(target_os = "ios"))]
+ pub const DEFAULT_UDP_TIMEOUT: Duration = Duration::from_secs(60);
+ 
+ /// What one applied config brought. A flow keeps the one it started with.

@@ -355,6 +355,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result("iOS supports method frames only")
       return
     }
+    // Remove legacy bridge-diagnostics.json left behind by pre-v0.1.28
+    // CoreProviderMessageQueue builds; ios-mailbox-v1 no longer writes it.
+    if let staleBridgeDiag = appGroupContainer()?.appendingPathComponent("bridge-diagnostics.json") {
+      try? FileManager.default.removeItem(at: staleBridgeDiag)
+    }
     startAppCore()
     withManager { managerResult in
       switch managerResult {

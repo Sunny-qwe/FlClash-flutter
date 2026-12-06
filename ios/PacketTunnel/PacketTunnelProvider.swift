@@ -317,7 +317,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var logBuffer: [[String: Any]] = []
     private var dnsBuffer: [[String: Any]] = []
     private var eventBuffer: [[String: Any]] = []
-    private let maxBufferedEntries = 500
+    private let maxBufferedEntries = 250
 
     /// Snapshot write coalescing (v0.2.101, Issue 3): the core
     /// pushes traffic.watch on change (changesOnly, v0.2.119;
@@ -441,6 +441,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // memory limit (historically ~15 MB, reported ~50 MB more
     // recently); Jetsam kills the tunnel when it is exceeded.
     private var memoryPressureSource: DispatchSourceMemoryPressure?
+    /// Proactive memory-shedding watermark: OS memory-pressure events can
+    /// arrive too late on iOS NetworkExtension (after RSS has already spiked
+    /// past 60 MB). When `residentMemoryBytes()` crosses 44 MiB on a fast
+    /// tick, shed caches via `core.releaseMemory` at most once per 30 s.
+    private let memoryShedWatermarkBytes: UInt64 = 44 * 1_048_576
+    private let memoryShedCooldownSeconds: TimeInterval = 30
+    private var lastMemoryShedAt: Date?
+    private var memoryShedInFlight = false
 
     private struct PendingRequest {
         /// The app's original request id, if this request came from
@@ -772,6 +780,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
         }
         let cpuPct = fastCpuPercent()
+        maybeShedMemoryForWatermark()
         guard !fastSampleInFlight else { return }
         fastSampleInFlight = true
         Task { [weak self] in
@@ -1211,6 +1220,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         peakFastThermalState = nil
         thermalState = "nominal"
         thermalTransitions.removeAll()
+        lastMemoryShedAt = nil
+        memoryShedInFlight = false
     }
 
     /// What one start boots from, and where it came from (for the startup diagnostic).
@@ -2711,8 +2722,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 endedBuffer.insert(record, at: 0)
             }
-            if endedBuffer.count > 200 {
-                endedBuffer.removeLast(endedBuffer.count - 200)
+            if endedBuffer.count > 120 {
+                endedBuffer.removeLast(endedBuffer.count - 120)
             }
         }
         if let closed = delta["closed"] as? [NSNumber] {
@@ -2947,6 +2958,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         source.resume()
         memoryPressureSource = source
+    }
+
+    /// Proactive watermark guard (runs on coreQueue from fastSampleTick):
+    /// trims local diagnostics buffers and asks the core to release idle
+    /// caches before RSS approaches the iOS NetworkExtension Jetsam ceiling.
+    private func maybeShedMemoryForWatermark() {
+        guard !memoryShedInFlight,
+              let rss = residentMemoryBytes(),
+              rss >= memoryShedWatermarkBytes else { return }
+        let now = Date()
+        if let last = lastMemoryShedAt,
+           now.timeIntervalSince(last) < memoryShedCooldownSeconds {
+            return
+        }
+        lastMemoryShedAt = now
+        memoryShedInFlight = true
+        let rssMB = Int(rss / 1_048_576)
+        Self.log.error("memory watermark reached (\(rssMB, privacy: .public) MB >= 44 MB); trimming buffers and calling core.releaseMemory")
+        if logBuffer.count > 50 { logBuffer.removeFirst(logBuffer.count - 50) }
+        if dnsBuffer.count > 50 { dnsBuffer.removeFirst(dnsBuffer.count - 50) }
+        if eventBuffer.count > 50 { eventBuffer.removeFirst(eventBuffer.count - 50) }
+        if endedBuffer.count > 50 { endedBuffer.removeLast(endedBuffer.count - 50) }
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.coreQueue.async { self.memoryShedInFlight = false }
+            }
+            do {
+                _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:], timeoutSeconds: 10)
+                Self.log.info("proactive core.releaseMemory done (was \(rssMB, privacy: .public) MB)")
+            } catch {
+                Self.log.error("proactive core.releaseMemory failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     // MARK: - Config B1: re-start the TUN runner after a live apply/patch
