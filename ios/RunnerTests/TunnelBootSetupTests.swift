@@ -91,4 +91,83 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertEqual(apply["selection"] as? [String: String], [:])
     XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
   }
+
+  func testSanitizeForwardedConfigPatchStripsControllerAndTunKeys() throws {
+    let cors: [String: Any] = ["allowOrigins": [String](), "allowPrivateNetwork": false]
+    let legacyCors: [String: Any] = ["allowOrigins": ["*"]]
+    let tun: [String: Any] = ["enable": false, "device": "FlClash", "autoRoute": true]
+    let patchParams: [String: Any] = [
+      "mixedPort": 7890,
+      "mode": "global",
+      "ipv6": true,
+      "hostCredential": "user:pass",
+      "externalController": "",
+      "external_controller": "127.0.0.1:9999",
+      "secret": "app-secret",
+      "externalControllerCors": cors,
+      "external_controller_cors": legacyCors,
+      "tun": tun,
+    ]
+    let request: [String: Any] = [
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "config.patch",
+      "params": patchParams,
+    ]
+    let sanitized = TunnelBootSetup.sanitizeForwardedRequest(request)
+    let params = try XCTUnwrap(sanitized["params"] as? [String: Any])
+    XCTAssertEqual(params["mixedPort"] as? Int, 7890)
+    XCTAssertEqual(params["mode"] as? String, "global")
+    XCTAssertEqual(params["ipv6"] as? Bool, true)
+    XCTAssertEqual(params["hostCredential"] as? String, "user:pass")
+    XCTAssertNil(params["externalController"])
+    XCTAssertNil(params["external_controller"])
+    XCTAssertNil(params["secret"])
+    XCTAssertNil(params["externalControllerCors"])
+    XCTAssertNil(params["external_controller_cors"])
+    XCTAssertNil(params["tun"])
+  }
+
+  func testSanitizeForwardedConfigApplyStripsControllerKeysFromHostOnly() throws {
+    let cors: [String: Any] = ["allowOrigins": [String](), "allowPrivateNetwork": false]
+    let hostInput: [String: Any] = [
+      "externalController": "",
+      "secret": "app-secret",
+      "externalControllerCors": cors,
+      "hostCredential": "user:pass",
+    ]
+    let applyParams: [String: Any] = [
+      "profile": ["path": "/group/core-rpc/profiles/test.yaml"],
+      "selection": ["Proxy": "NodeA"],
+      "host": hostInput,
+    ]
+    let request: [String: Any] = [
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "config.apply",
+      "params": applyParams,
+    ]
+    let sanitized = TunnelBootSetup.sanitizeForwardedRequest(request)
+    let params = try XCTUnwrap(sanitized["params"] as? [String: Any])
+    let host = try XCTUnwrap(params["host"] as? [String: Any])
+    XCTAssertEqual(host["hostCredential"] as? String, "user:pass")
+    XCTAssertNil(host["externalController"])
+    XCTAssertNil(host["secret"])
+    XCTAssertNil(host["externalControllerCors"])
+    XCTAssertEqual(params["selection"] as? [String: String], ["Proxy": "NodeA"])
+  }
+
+  func testSanitizeForwardedNonConfigRequestIsUnchanged() throws {
+    let request: [String: Any] = [
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "proxy.select",
+      "params": ["group": "Proxy", "proxy": "NodeB", "secret": "keep"],
+    ]
+    let sanitized = TunnelBootSetup.sanitizeForwardedRequest(request)
+    let params = try XCTUnwrap(sanitized["params"] as? [String: Any])
+    XCTAssertEqual(params["group"] as? String, "Proxy")
+    XCTAssertEqual(params["proxy"] as? String, "NodeB")
+    XCTAssertEqual(params["secret"] as? String, "keep")
+  }
 }

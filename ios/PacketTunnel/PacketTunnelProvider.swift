@@ -1961,6 +1961,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(emptyResultEnvelope(id: appID))
             return
         }
+        // Protect the extension's internal loopback controller (127.0.0.1:9090
+        // + tunnel-controller.json) and inherited utun runner from Flutter's
+        // desktop host/tun defaults carried on forwarded config.patch /
+        // config.apply requests.
+        request = TunnelBootSetup.sanitizeForwardedRequest(request)
         // config.apply with no overlay gets the MITM + DNS overlays
         // merged in from the shared mitm.json / module-mitm.json /
         // dns.json (see header comment). A request that already
@@ -3172,16 +3177,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return "\(doc)"
     }
 
-    /// True when the new config intentionally disables TUN: the
-    /// overlay / patch tun fragment says enable=false, or
-    /// tunnel.json (the Settings switch, the same gate as the
-    /// startup tunDisabled throw) says off. In that case the core
-    /// means "no runner" and no re-start is attempted.
+    /// True when tunnel.json (the iOS VPN TUN switch, the same gate as the
+    /// startup tunDisabled throw) disables TUN. On iOS the PacketTunnel owns
+    /// the inherited utun via `tun.start`; Flutter's desktop-oriented
+    /// `config.apply` overlays always carry `tun.enable = false` on iOS
+    /// (`authorizedTunEnable` is desktop-only), so overlay/patch `tun.enable`
+    /// must not suppress restarting the inherited runner after `reconcile_tun`.
     private func tunDisabledIn(overlay: [String: Any]?, patchParams: [String: Any]?) -> Bool {
-        if let tun = overlay?["tun"] as? [String: Any],
-           (tun["enable"] as? Bool) == false { return true }
-        if let tun = patchParams?["tun"] as? [String: Any],
-           (tun["enable"] as? Bool) == false { return true }
+        _ = overlay
+        _ = patchParams
         if let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID),
            !readTunnelSettings(container: container).enabled { return true }
