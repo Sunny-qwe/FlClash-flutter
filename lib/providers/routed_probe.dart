@@ -117,6 +117,11 @@ mixin RoutedProbe<K, V>
   @protected
   bool get recheckFailures => false;
 
+  /// A user selection can precede the next route-watch snapshot. IPs must not
+  /// keep a successful answer from the previous selection in that window.
+  @protected
+  bool get recheckOnPick => false;
+
   @protected
   Duration get settleDuration => probeSettleDuration;
 
@@ -533,6 +538,19 @@ mixin RoutedProbe<K, V>
             settle: false,
             retry: null,
           );
+        }
+      }
+      if (recheckOnPick) {
+        // Retire old run IDs now, not after the settle timer fires.
+        _inFlight.clear();
+        for (final target in _watchers.keys) {
+          _invalidate(target, entries);
+        }
+        // Unwatched successes must not be reused when the dashboard returns.
+        for (final target in state.entries.keys) {
+          if (!_watchers.containsKey(target)) {
+            _invalidate(target, entries);
+          }
         }
       }
     }

@@ -214,6 +214,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// All core state is mutated only on this queue. The Deliver
     /// callback runs on a core thread and hops onto it.
     private let coreQueue = DispatchQueue(label: "com.lumen.ios.core")
+    private var rpcMailbox: CoreRPCMailbox.Server?
+    // A mailbox control notification can beat the Task that admits its
+    // request to coreQueue. Remember cancellation until that admission.
+    private var cancelledMailboxIDs: [Int: TimeInterval] = [:]
+    private var mailboxCancellationOverflowUntil: TimeInterval = 0
     /// Guards isStopping, which is read from the
     /// packetFlow callback thread as well as coreQueue, and the
     /// request-id counter. (A plain lock/unlock helper rather than
@@ -856,7 +861,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "pendingRpc": pending.count,
             "memoryForwarding": locked { memoryForwarding },
             "bundleVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
-            "bridgeRevision": "ios-ipc-v3",
+            "bridgeRevision": "ios-mailbox-v1",
             "adoptedTunFd": adoptedTunFd as Any,
             "tunStartResult": tunStartResultText as Any,
             "tunStartAt": tunStartAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
@@ -1090,11 +1095,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // in memory (FlClash clears its runtime at the top of
         // startTunnel): reset them so a stale proxy table or a dead
         // delay-run accumulator cannot leak into this run.
-        resetRunState()
+        coreQueue.sync { self.resetRunState() }
         recordStartup("extension-entered")
         appendStartupStep("process.bootCount: \(nextBootCount())")
         appendStartupStep("process.bundleVersion: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown")")
-        appendStartupStep("process.bridgeRevision: ios-ipc-v3")
+        appendStartupStep("process.bridgeRevision: ios-mailbox-v1")
         let context = Unmanaged.passRetained(self).toOpaque()
         Task {
             do {
@@ -1103,7 +1108,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 try await self.bootCore(
                     context: context,
                     configURL: boot.configURL,
-                    profileOverlay: boot.overlay)
+                    profileOverlay: boot.overlay,
+                    selection: boot.selection)
+                try await self.startRPCMailbox()
                 self.recordStartup("running")
                 completionHandler(nil)
             } catch {
@@ -1125,12 +1132,44 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    private func startRPCMailbox() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            coreQueue.async {
+                do {
+                    guard let container = FileManager.default.containerURL(
+                        forSecurityApplicationGroupIdentifier: self.appGroupID) else {
+                        throw CoreRPCMailbox.Failure.notReady
+                    }
+                    let mailbox = CoreRPCMailbox.Server(container: container, queue: self.coreQueue,
+                        deadlineHandler: { [weak self] payload, nonce, generation, deadline, reply in
+                            guard let self else { reply(nil); return }
+                            self.handleCoreAppMessage(payload, completionHandler: reply,
+                                mailboxNonce: nonce, mailboxGeneration: generation, mailboxDeadline: deadline)
+                        }, cancelHandler: { [weak self] id, nonce in
+                            guard let self, self.rpcMailbox?.session == nonce else { return }
+                            // Only known, never-reused mapped ids can cross a
+                            // revoked lease. This is cleanup, not a mutation.
+                            if let extID = self.takeForwardedID(appID: id) {
+                                self.sendCoreNotification(method: "$/cancel", params: ["id": extID])
+                            } else { self.rememberMailboxCancellation(id) }
+                        })
+                    try mailbox.start()
+                    self.rpcMailbox = mailbox
+                    continuation.resume()
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
     /// Clears the per-run in-memory tables before a (re)start, so a
     /// reused extension process never serves the previous run's
     /// proxy table, connections, buffers or delay-run state.
     /// Called at the top of startTunnel (FlClash clears its runtime
     /// there too); tearDownCore already closes the channel/session.
     private func resetRunState() {
+        rpcMailbox?.stop()
+        rpcMailbox = nil
+        locked { cancelledMailboxIDs.removeAll(); mailboxCancellationOverflowUntil = 0 }
         proxyOrder = []
         proxyGroups = []
         proxyNodes = []
@@ -1177,6 +1216,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private struct BootProfile {
         let configURL: URL
         let overlay: [String: Any]?
+        let selection: [String: String]
         let source: String
     }
 
@@ -1240,6 +1280,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return BootProfile(
             configURL: staged.configURL,
             overlay: staged.overlay,
+            selection: staged.selection,
             source: "forwarded")
     }
 
@@ -1252,7 +1293,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func stageForwardedProfile(
         _ profile: String,
         setupParamsData: Data
-    ) -> (configURL: URL, overlay: [String: Any]?)? {
+    ) -> (configURL: URL, overlay: [String: Any]?, selection: [String: String])? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID),
               var setupJson = try? JSONSerialization.jsonObject(
@@ -1283,7 +1324,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 "config.stage: failed (setup write: \(error.localizedDescription))")
             return nil
         }
-        return (configURL: configURL, overlay: base["overlay"] as? [String: Any])
+        let setup = TunnelBootSetup(setup: setupJson)
+        return (configURL: configURL, overlay: setup.overlay, selection: setup.selection)
     }
 
     /// The previous start's staging: the setupParams it arrived with
@@ -1310,14 +1352,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         return BootProfile(
             configURL: configURL,
-            overlay: base["overlay"] as? [String: Any],
+            overlay: TunnelBootSetup(setup: setupJson).overlay,
+            selection: TunnelBootSetup(setup: setupJson).selection,
             source: "staged")
     }
 
     private func bootCore(
         context: UnsafeMutableRawPointer,
         configURL: URL,
-        profileOverlay: [String: Any]?
+        profileOverlay: [String: Any]?,
+        selection: [String: String]
     ) async throws {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else {
@@ -1379,11 +1423,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // would apply raw, losing the built mitm / providers / rules.
         // The MITM + DNS overlays come from mitm.json / dns.json when the
         // user configured them in the app (see header comment).
-        var profileParams: [String: Any] = ["path": configURL.path]
-        if let profileOverlay, !profileOverlay.isEmpty {
-            profileParams["overlay"] = profileOverlay
-        }
-        var applyParams: [String: Any] = ["profile": profileParams]
+        var applyParams = TunnelBootSetup.applyParams(
+            configURL: configURL, overlay: profileOverlay, selection: selection)
         // The same overlay the live re-apply path merges (see
         // buildApplyOverlay): startup and live applies must see
         // identical fragments, or the B1 fingerprint below would
@@ -1760,9 +1801,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Must be called on coreQueue (all callers dispatch there):
     /// `pending` / `subscriptions` are only touched on that queue.
     private func tearDownCore() {
+        rpcMailbox?.stop()
+        rpcMailbox = nil
+        locked { cancelledMailboxIDs.removeAll(); mailboxCancellationOverflowUntil = 0 }
         if session != 0 {
             concord_ios_close_session(session)
             session = 0
+        }
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+            CoreRPCMailbox(container: container).cleanupProfiles(nonce: nil, stopping: true)
         }
         for (_, request) in pending {
             request.continuation.resume(throwing: TunnelSetupError.rpcFailed("核心会话已关闭"))
@@ -1794,6 +1841,51 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - App -> extension commands (sendProviderMessage)
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        coreQueue.async { self.handleCoreAppMessage(messageData, completionHandler: completionHandler) }
+    }
+
+    /// All checks and associated state changes run on coreQueue. A deadline
+    /// failure is transport-uncertain: an earlier send may already have run.
+    private func validateMailboxRequest(_ nonce: UUID?, _ generation: UUID?, _ deadline: TimeInterval?) throws {
+        guard let nonce else { return }
+        guard let deadline, deadline.isFinite, deadline > Date().timeIntervalSince1970 else {
+            throw CoreRPCMailbox.Failure.expired
+        }
+        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+        let lease = container.flatMap { CoreRPCMailbox(container: $0).lease() }
+        guard !isStopping, rpcMailbox?.session == nonce, lease?.nonce == nonce,
+              lease?.generation == generation else { throw CoreRPCMailbox.Failure.sessionChanged }
+    }
+
+    private func mailboxWork<T>(_ nonce: UUID?, _ generation: UUID?, _ deadline: TimeInterval?,
+                                _ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            coreQueue.async {
+                do {
+                    try self.validateMailboxRequest(nonce, generation, deadline)
+                    continuation.resume(returning: try work())
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    private func rememberMailboxCancellation(_ id: Int) {
+        let now = Date().timeIntervalSince1970
+        cancelledMailboxIDs = cancelledMailboxIDs.filter { $0.value > now }
+        if cancelledMailboxIDs.count < CoreRPCMailbox.maximumPending * 2 {
+            cancelledMailboxIDs[id] = now + CoreRPCMailbox.maximumLifetime + 5
+        } else {
+            // Never lose a pre-admission cancel merely because tombstones
+            // are full: fail closed on further mailbox admissions instead.
+            mailboxCancellationOverflowUntil = now + CoreRPCMailbox.maximumLifetime + 5
+        }
+    }
+
+    private func handleCoreAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?,
+                                      mailboxNonce: UUID? = nil, mailboxGeneration: UUID? = nil,
+                                      mailboxDeadline: TimeInterval? = nil) {
+        do { try validateMailboxRequest(mailboxNonce, mailboxGeneration, mailboxDeadline) }
+        catch { completionHandler?(errorEnvelope(id: nil, message: error.localizedDescription)); return }
         guard session != 0 else {
             completionHandler?(errorEnvelope(id: nil, message: "核心未运行：请先启动 VPN"))
             return
@@ -1841,11 +1933,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // to before. $/credit needs no translation: its
                 // params name the core-assigned sub directly.
                 let params = (request["params"] as? [String: Any]) ?? [:]
-                if let dartID = (params["id"] as? NSNumber)?.intValue,
-                   let extID = takeForwardedID(appID: dartID) {
-                    var translated = params
-                    translated["id"] = extID
-                    sendCoreNotification(method: method, params: translated)
+                if let dartID = (params["id"] as? NSNumber)?.intValue {
+                    if let extID = takeForwardedID(appID: dartID) {
+                        var translated = params
+                        translated["id"] = extID
+                        sendCoreNotification(method: method, params: translated)
+                    } else if dartID < 0 {
+                        rememberMailboxCancellation(dartID)
+                    }
                 }
                 completionHandler?(nil)
             } else {
@@ -1897,18 +1992,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if (request["method"] as? String) == "delay.run" {
             Task {
                 do {
-                    let response = try await self.forwardAppRequest(request, appID: appID)
+                    let response = try await self.forwardAppRequest(request, appID: appID, mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
                     if let object = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
                        let result = object["result"] as? [String: Any],
                        let sub = (result["sub"] as? NSNumber)?.intValue {
-                        self.coreQueue.async {
-                            // A new run supersedes any previous one; the
-                            // old stream's late events no longer match
-                            // the accumulator's sub and are ignored.
+                        try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
                             self.delayRun = DelayRunAccumulator(sub: sub)
                             self.writeDelaySnapshot()
                         }
                     }
+                    try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) { () }
                     completionHandler?(response)
                 } catch {
                     completionHandler?(self.errorEnvelope(id: appID, message: error.localizedDescription))
@@ -1918,7 +2011,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         Task {
             do {
-                let response = try await self.forwardAppRequest(request, appID: appID)
+                let response = try await self.forwardAppRequest(request, appID: appID, mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
                 // Config B1: a live config.apply / config.patch that
                 // moved the core's (tun, tun_inet4, ipv6) triple
                 // killed the channel TUN runner in reconcile_tun —
@@ -1927,10 +2020,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // re-start is reported via tun-restart-needed.json,
                 // not by failing the apply (the apply itself
                 // succeeded).
-                if let method = request["method"] as? String,
+                try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) { () }
+                let reply = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any]
+                if reply?["error"] == nil, let method = request["method"] as? String,
                    method == "config.apply" || method == "config.patch" {
-                    await self.maybeRestartChannelTun(after: request)
+                    await self.maybeRestartChannelTun(after: request, mailboxNonce: mailboxNonce,
+                        mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
                 }
+                try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) { () }
                 completionHandler?(response)
             } catch {
                 completionHandler?(self.errorEnvelope(id: appID, message: error.localizedDescription))
@@ -1942,41 +2039,46 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// request id is rewritten to the extension's own id space (the app
     /// and the extension share one core session) and restored in the
     /// reply by handleCoreMessage.
-    private func forwardAppRequest(_ request: [String: Any], appID: Int) async throws -> Data {
+    private func forwardAppRequest(_ request: [String: Any], appID: Int,
+                                   mailboxNonce: UUID? = nil, mailboxGeneration: UUID? = nil,
+                                   mailboxDeadline: TimeInterval? = nil) async throws -> Data {
         let isMemory = request["method"] as? String == "core.stats"
-        if isMemory { recordMemoryForwarding("received") }
+        try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+            if isMemory { self.recordMemoryForwarding("received") }
+        }
         let data: Data
         do {
-            data = try await sendRawJSONRPC(request, appID: appID)
-            if isMemory { recordMemoryForwarding("replied") }
+            data = try await sendRawJSONRPC(request, appID: appID,
+                mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
         } catch {
-            if isMemory { recordMemoryForwarding("failed") }
+            try? await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+                if isMemory { self.recordMemoryForwarding("failed") }
+            }
             throw error
         }
-        // The UI needs this process's resident bytes. Use the same Mach
-        // measurement as diagnostics, without rounding to MB or substituting
-        // the Runner's RSS. Preserve every other statistic and RPC errors.
-        guard request["method"] as? String == "core.stats",
-              var response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var result = response["result"] as? [String: Any] else {
-            if isMemory { recordMemoryForwarding("withoutResult") }
-            return data
+        return try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+            if isMemory { self.recordMemoryForwarding("replied") }
+            guard isMemory,
+                  var response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  var result = response["result"] as? [String: Any] else {
+                if isMemory { self.recordMemoryForwarding("withoutResult") }
+                return data
+            }
+            if let rss = self.residentMemoryBytes() {
+                result["rss"] = rss
+                self.recordMemoryForwarding("measured", rss: rss)
+            } else { self.recordMemoryForwarding("measurementFailed") }
+            result["hostProcess"] = "tunnel"
+            response["result"] = result
+            return try JSONSerialization.data(withJSONObject: response)
         }
-        if let rss = residentMemoryBytes() {
-            result["rss"] = rss
-            recordMemoryForwarding("measured", rss: rss)
-        } else {
-            recordMemoryForwarding("measurementFailed")
-        }
-        result["hostProcess"] = "tunnel"
-        response["result"] = result
-        return try JSONSerialization.data(withJSONObject: response)
     }
 
     private func errorEnvelope(id: Int?, message: String) -> Data {
         var envelope: [String: Any] = [
             "jsonrpc": "2.0",
-            "error": ["code": -32001, "message": message],
+            "error": ["code": -32001, "message": message,
+                      "data": ["kind": "transport_error", "outcome": "unknown"]],
         ]
         envelope["id"] = id.map { NSNumber(value: $0) } ?? NSNull()
         return (try? JSONSerialization.data(withJSONObject: envelope)) ?? Data()
@@ -1995,27 +2097,52 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Sends one JSON-RPC request object and awaits its response bytes
     /// (with the app's original id restored when `appID` is set).
-    private func sendRawJSONRPC(_ request: [String: Any], appID: Int? = nil, timeoutSeconds: TimeInterval = 15) async throws -> Data {
+    private func sendRawJSONRPC(_ request: [String: Any], appID: Int? = nil, timeoutSeconds: TimeInterval = 15,
+                                mailboxNonce: UUID? = nil, mailboxGeneration: UUID? = nil,
+                                mailboxDeadline: TimeInterval? = nil,
+                                prepare: (() throws -> [String: Any])? = nil) async throws -> Data {
         let extID = locked { () -> Int in
             let id = nextRequestID
             nextRequestID += 1
             return id
         }
-        var object = request
-        object["jsonrpc"] = "2.0"
-        object["id"] = extID
-        let data = try JSONSerialization.data(withJSONObject: object)
         return try await withCheckedThrowingContinuation { continuation in
             coreQueue.async {
                 guard self.session != 0 else {
                     continuation.resume(throwing: TunnelSetupError.rpcFailed("核心会话已关闭"))
                     return
                 }
+                let data: Data
+                do {
+                    try self.validateMailboxRequest(mailboxNonce, mailboxGeneration, mailboxDeadline)
+                    let now = Date().timeIntervalSince1970
+                    self.cancelledMailboxIDs = self.cancelledMailboxIDs.filter { $0.value > now }
+                    if mailboxNonce != nil, self.mailboxCancellationOverflowUntil > now {
+                        throw TunnelSetupError.rpcFailed("Tunnel RPC cancellation capacity exhausted; execution outcome may be unknown")
+                    }
+                    if let appID, self.cancelledMailboxIDs.removeValue(forKey: appID) != nil {
+                        throw TunnelSetupError.rpcFailed("调用已取消")
+                    }
+                    // FD adoption for a guarded tun.start is prepared here,
+                    // after scope validation and without an intervening await.
+                    var object = try prepare?() ?? request
+                    object["jsonrpc"] = "2.0"
+                    object["id"] = extID
+                    data = try JSONSerialization.data(withJSONObject: object)
+                    try self.validateMailboxRequest(mailboxNonce, mailboxGeneration, mailboxDeadline)
+                } catch { continuation.resume(throwing: error); return }
                 self.pending[extID] = PendingRequest(appID: appID, continuation: continuation)
                 if let appID {
                     // v0.1.17 (F4): remember the id translation for
                     // a later $/cancel (see forwardedRequestIDs).
                     self.recordForwardedID(appID: appID, extID: extID)
+                }
+                do { try self.validateMailboxRequest(mailboxNonce, mailboxGeneration, mailboxDeadline) }
+                catch {
+                    self.pending.removeValue(forKey: extID)
+                    if let appID { self.dropForwardedID(appID: appID) }
+                    continuation.resume(throwing: error)
+                    return
                 }
                 let sent = data.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return Int32(0) }
@@ -2029,7 +2156,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     continuation.resume(throwing: TunnelSetupError.rpcFailed("会话不存在"))
                     return
                 }
-                self.coreQueue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                let remaining = mailboxDeadline.map { max(0, $0 - Date().timeIntervalSince1970) } ?? timeoutSeconds
+                self.coreQueue.asyncAfter(deadline: .now() + min(timeoutSeconds, remaining)) {
                     if let request = self.pending.removeValue(forKey: extID) {
                         // The F4 id mapping is deliberately KEPT on
                         // timeout: the core may still hold this
@@ -2038,7 +2166,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         // it. Completed replies prune it in
                         // handleCoreMessage instead.
                         request.continuation.resume(
-                            throwing: TunnelSetupError.rpcFailed("调用超时（\(Int(timeoutSeconds))s）"))
+                            throwing: TunnelSetupError.rpcFailed("调用超时（\(Int(timeoutSeconds))s）；执行结果可能未知，请先核实当前状态"))
                     }
                 }
             }
@@ -2051,8 +2179,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// but slow boot — config.apply loading GeoIP data, the core
     /// warming up — must not be aborted at 15 s and reported as a
     /// failure that feeds the On-Demand restart loop.
-    private func sendCoreRequest(method: String, params: [String: Any], timeoutSeconds: TimeInterval = 15) async throws -> Any {
-        let data = try await sendRawJSONRPC(["method": method, "params": params], timeoutSeconds: timeoutSeconds)
+    private func sendCoreRequest(method: String, params: [String: Any], timeoutSeconds: TimeInterval = 15,
+                                 mailboxNonce: UUID? = nil, mailboxGeneration: UUID? = nil,
+                                 mailboxDeadline: TimeInterval? = nil,
+                                 prepareParams: (() throws -> [String: Any])? = nil) async throws -> Any {
+        let prepare: (() throws -> [String: Any])?
+        if let prepareParams { prepare = { ["method": method, "params": try prepareParams()] } }
+        else { prepare = nil }
+        let data = try await sendRawJSONRPC(["method": method, "params": params], timeoutSeconds: timeoutSeconds,
+            mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration,
+            mailboxDeadline: mailboxDeadline, prepare: prepare)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw TunnelSetupError.rpcFailed("核心返回了无法解析的响应（\(method)）")
         }
@@ -3058,48 +3194,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// intentionally off, or when there is no runner to restore.
     /// A failed re-start never fails the apply (it succeeded) —
     /// it records the honest "需要重启 VPN" state instead.
-    private func maybeRestartChannelTun(after request: [String: Any]) async {
-        // The fingerprint baseline is the "a TUN runner is live"
-        // state: boot sets it right after its tun.start succeeds,
-        // and every successful re-start below refreshes it. Nil
-        // means no runner was started this run, so there is nothing
-        // to restore. Before v0.1.15 this guarded on
-        // `channelHandle != 0` — a packet-channel handle the
-        // inherited-fd boot never assigns — so for every normally
-        // started tunnel the check was a permanent no-op, and it
-        // returned BEFORE the restart-needed record below could be
-        // written: a killed data plane was neither restarted nor
-        // reported.
-        guard session != 0, channelTunFingerprint != nil, !isStopping else { return }
-        let method = request["method"] as? String ?? ""
-        // v0.1.17 (F1a): fingerprint what the core actually
-        // applied — the request's params overlay — before the
-        // top-level overlay handleAppMessage merged in. The boot
-        // baseline is built from the extension's own overlay, so
-        // the two only ever agree when the effective inputs agree;
-        // see the resolution notes in tunTripleFingerprint.
-        let overlay = (request["params"] as? [String: Any])?["overlay"] as? [String: Any]
-            ?? request["overlay"] as? [String: Any]
-        let patchParams = method == "config.patch"
-            ? (request["params"] as? [String: Any]) : nil
-        let fingerprint = tunTripleFingerprint(overlay: overlay, patchParams: patchParams)
-        guard fingerprint != channelTunFingerprint else { return }
-        if tunDisabledIn(overlay: overlay, patchParams: patchParams) {
-            channelTunFingerprint = fingerprint
-            clearTunRestartNeeded()
-            Self.log.info("live \(method, privacy: .public) disabled TUN; runner stays stopped by design")
-            return
-        }
+    private func maybeRestartChannelTun(after request: [String: Any], mailboxNonce: UUID? = nil,
+                                        mailboxGeneration: UUID? = nil, mailboxDeadline: TimeInterval? = nil) async {
+        let plan: (fingerprint: String, method: String)?
         do {
-            try await restartChannelTun()
-            channelTunFingerprint = fingerprint
-            clearTunRestartNeeded()
-            Self.log.info("TUN runner restarted after live \(method, privacy: .public) (triple changed)")
+            plan = try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+                guard self.session != 0, self.channelTunFingerprint != nil, !self.isStopping else { return nil }
+                let method = request["method"] as? String ?? ""
+                let overlay = (request["params"] as? [String: Any])?["overlay"] as? [String: Any]
+                    ?? request["overlay"] as? [String: Any]
+                let patchParams = method == "config.patch" ? (request["params"] as? [String: Any]) : nil
+                let fingerprint = self.tunTripleFingerprint(overlay: overlay, patchParams: patchParams)
+                guard fingerprint != self.channelTunFingerprint else { return nil }
+                if self.tunDisabledIn(overlay: overlay, patchParams: patchParams) {
+                    self.channelTunFingerprint = fingerprint
+                    self.clearTunRestartNeeded()
+                    Self.log.info("live \(method, privacy: .public) disabled TUN; runner stays stopped by design")
+                    return nil
+                }
+                return (fingerprint, method)
+            }
+        } catch { return } // revoked/expired work must not touch a newer run
+        guard let plan else { return }
+        do {
+            try await restartChannelTun(mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration,
+                                        mailboxDeadline: mailboxDeadline)
+            try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+                self.channelTunFingerprint = plan.fingerprint
+                self.clearTunRestartNeeded()
+                Self.log.info("TUN runner restarted after live \(plan.method, privacy: .public) (triple changed)")
+            }
         } catch {
-            let reason = "配置已应用，但 TUN 数据面重启失败（\(error.localizedDescription)）：流量可能不再走代理，请重启 VPN 恢复"
-            tunRestartNeeded = reason
-            writeTunRestartNeeded(reason: reason)
-            Self.log.error("TUN restart after live \(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public); restart the VPN to restore the data plane")
+            try? await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+                let reason = "配置已应用，但 TUN 数据面重启失败（\(error.localizedDescription)）：流量可能不再走代理，请重启 VPN 恢复"
+                self.tunRestartNeeded = reason
+                self.writeTunRestartNeeded(reason: reason)
+                Self.log.error("TUN restart after live \(plan.method, privacy: .public) failed: \(error.localizedDescription, privacy: .public); restart the VPN to restore the data plane")
+            }
         }
     }
 
@@ -3132,46 +3263,35 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// to v0.1.16 the rebuild re-adopted the raw fd instead, which
     /// the replace inside tun.start then closed under the new
     /// runner (see adoptDup(of:)).
-    private func restartChannelTun() async throws {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupID) else {
-            throw TunnelSetupError.noAppGroup
+    private func restartChannelTun(mailboxNonce: UUID? = nil, mailboxGeneration: UUID? = nil,
+                                   mailboxDeadline: TimeInterval? = nil) async throws {
+        let tunStartResult = try await sendCoreRequest(method: "tun.start", params: [:], timeoutSeconds: 60,
+            mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline,
+            prepareParams: {
+                // Preparation and concord_ios_send share one coreQueue turn.
+                // An old Task cannot adopt an fd or start TUN in a new boot.
+                guard let container = FileManager.default.containerURL(
+                    forSecurityApplicationGroupIdentifier: self.appGroupID) else {
+                    throw TunnelSetupError.noAppGroup
+                }
+                let tun = self.readTunnelSettings(container: container)
+                guard tun.enabled else { throw TunnelSetupError.tunDisabled }
+                let currentFds = self.utunFileDescriptors()
+                let tunFd: Int32
+                if let adopted = self.adoptedTunFd, currentFds.contains(adopted) { tunFd = adopted }
+                else if let highest = currentFds.max() { tunFd = highest }
+                else { throw TunnelSetupError.tunFdNotFound }
+                guard let handle = self.adoptDup(of: tunFd) else { throw TunnelSetupError.tunAdoptFailed }
+                self.adoptedTunFd = tunFd
+                return self.tunStartParams(handle: handle, tun: tun)
+            })
+        try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
+            self.tunStartResultText = String(String(describing: tunStartResult).prefix(200))
+            self.tunStartAt = Date()
+            self.lastTrafficTotals = nil
+            self.lastTrafficEventAt = nil
+            Self.log.info("TUN runner rebuilt on inherited fd \(self.adoptedTunFd ?? -1, privacy: .public)")
         }
-        let tun = readTunnelSettings(container: container)
-        guard tun.enabled else {
-            throw TunnelSetupError.tunDisabled
-        }
-        let currentFds = utunFileDescriptors()
-        let tunFd: Int32
-        if let adopted = adoptedTunFd, currentFds.contains(adopted) {
-            tunFd = adopted
-        } else if let highest = currentFds.max() {
-            tunFd = highest
-        } else {
-            throw TunnelSetupError.tunFdNotFound
-        }
-        // No raw-adopt fallback here (unlike boot): adopting the
-        // scanned fd itself is exactly the trap this rebuild must
-        // not recreate, so a failed dup fails the rebuild honestly
-        // and the caller records the restart-needed state.
-        guard let handle = adoptDup(of: tunFd) else {
-            throw TunnelSetupError.tunAdoptFailed
-        }
-        adoptedTunFd = tunFd
-        let params = tunStartParams(handle: handle, tun: tun)
-        let tunStartResult = try await sendCoreRequest(method: "tun.start", params: params, timeoutSeconds: 60)
-        tunStartResultText = String(String(describing: tunStartResult).prefix(200))
-        // The same post-start bookkeeping boot does: the watchdog's
-        // zero-traffic window restarts from the rebuild, and the
-        // dead runner's totals must not count as signs of life.
-        // zeroTrafficRestartAttempted is deliberately NOT reset
-        // here — the watchdog sets it before calling (its one-shot
-        // semantics survive a rebuild), and a live-apply rebuild
-        // does not re-arm it either.
-        tunStartAt = Date()
-        lastTrafficTotals = nil
-        lastTrafficEventAt = nil
-        Self.log.info("TUN runner rebuilt on inherited fd \(tunFd, privacy: .public)")
     }
 
     /// Writes the restart-needed flag for the app's Dashboard

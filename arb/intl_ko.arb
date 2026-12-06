@@ -1230,7 +1230,7 @@
   "coreStopped": "코어가 중지됨",
   "coreStoppedDesc": "앱과 코어의 연결이 끊어졌습니다",
   "coreStoppedWithReason": "앱과 코어의 연결이 끊어졌습니다: {reason}",
-  "coreUnavailableTip": "코어가 실행되고 있지 않습니다. 시작된 뒤 다시 시도하세요.",
+  "coreUnavailableTip": "코어에 연결할 수 없습니다. VPN 상태를 확인한 후 다시 시도하세요.",
   "mixedPortReset": "혼합 포트는 {value}일 수 없어 {port}(으)로 되돌렸습니다",
   "restartCore": "코어 다시 시작",
   "installUpdate": "업데이트 설치",

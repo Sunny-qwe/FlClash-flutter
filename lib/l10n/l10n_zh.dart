@@ -4022,7 +4022,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get coreUnavailableTip => '核心未运行，请在核心启动后重试';
+  String get coreUnavailableTip => '暂时无法连接核心，请检查 VPN 状态后重试';
 
   @override
   String mixedPortReset(Object value, Object port) {

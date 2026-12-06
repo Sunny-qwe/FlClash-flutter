@@ -1230,7 +1230,7 @@
   "coreStopped": "Núcleo detenido",
   "coreStoppedDesc": "La app perdió la conexión con el núcleo",
   "coreStoppedWithReason": "La app perdió la conexión con el núcleo: {reason}",
-  "coreUnavailableTip": "El núcleo no está en marcha. Inténtalo de nuevo cuando haya arrancado.",
+  "coreUnavailableTip": "No se pudo conectar con el núcleo. Comprueba el estado de la VPN e inténtalo de nuevo.",
   "mixedPortReset": "El puerto mixto no puede ser {value}, se restableció a {port}",
   "restartCore": "Reiniciar núcleo",
   "installUpdate": "Instalar actualización",

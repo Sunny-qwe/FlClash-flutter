@@ -1230,7 +1230,7 @@
   "coreStopped": "核心已停止",
   "coreStoppedDesc": "应用与核心的连接已断开",
   "coreStoppedWithReason": "应用与核心的连接已断开：{reason}",
-  "coreUnavailableTip": "核心未运行，请在核心启动后重试",
+  "coreUnavailableTip": "暂时无法连接核心，请检查 VPN 状态后重试",
   "mixedPortReset": "混合端口不能是 {value}，已恢复为 {port}",
   "restartCore": "重启核心",
   "installUpdate": "安装更新",

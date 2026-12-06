@@ -1230,7 +1230,7 @@
   "coreStopped": "Cœur arrêté",
   "coreStoppedDesc": "L’application a perdu la connexion au cœur",
   "coreStoppedWithReason": "L’application a perdu la connexion au cœur : {reason}",
-  "coreUnavailableTip": "Le cœur n’est pas en marche. Réessayez une fois qu’il aura démarré.",
+  "coreUnavailableTip": "Impossible de joindre le cœur. Vérifiez l’état du VPN, puis réessayez.",
   "mixedPortReset": "Le port mixte ne peut pas être {value}, il a été remis à {port}",
   "restartCore": "Redémarrer le cœur",
   "installUpdate": "Installer la mise à jour",

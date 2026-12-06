@@ -639,3 +639,63 @@ private func stubSession() -> URLSession {
   return URLSession(configuration: config)
 }
 
+
+extension RunnerTests {
+  func testPureFileAndInitializationMethodsStayOnAppCoreWhileVPNIsRunning() throws {
+    let router = CoreFrameRouter()
+    let local = ["core.hello", "core.init", "core.capabilities", "config.read", "config.validate",
+                 "config.decrypt", "profile.inspect", "profile.outbounds", "profile.build",
+                 "validate.proxies", "validate.filters", "convert.subscription", "convert.encodeLinks",
+                 "convert.decodeLinks", "mitm.issueCertificate", "engine.state"]
+    for (index, method) in local.enumerated() {
+      let request = try frame(["id": 700 + index, "method": method, "params": ["path": "/app/profile.yaml"]])
+      let routed = try XCTUnwrap(router.outgoing(request, current: .tunnel))
+      XCTAssertEqual(routed.0, .app, method)
+      XCTAssertEqual(routed.1, request)
+      let reply = try frame(["id": 700 + index, "result": ["method": method]])
+      XCTAssertNotNil(router.incoming(reply, source: .app, current: .tunnel), method)
+    }
+    for (index, method) in ["config.apply", "config.patch", "config.general", "proxy.select", "traffic.watch", "core.stats"].enumerated() {
+      let request = try frame(["id": 800 + index, "method": method])
+      XCTAssertEqual(router.outgoing(request, current: .tunnel)?.0, .tunnel, method)
+    }
+    let watch = try frame(["id": 900, "method": "engine.state", "params": ["credit": 0]])
+    XCTAssertEqual(router.outgoing(watch, current: .tunnel)?.0, .tunnel)
+  }
+
+  func testAppRuntimeRetirementRejectsLateRepliesWithoutRetiringFileOrTunnelWork() throws {
+    let router = CoreFrameRouter()
+    _ = router.outgoing(try frame(["id": 911, "method": "config.apply"]), current: .app)
+    _ = router.outgoing(try frame(["id": 912, "method": "config.read"]), current: .tunnel)
+    _ = router.outgoing(try frame(["id": 913, "method": "core.init"]), current: .tunnel)
+    _ = router.outgoing(try frame(["id": 914, "method": "engine.state"]), current: .app)
+    _ = router.outgoing(try frame(["id": 915, "method": "proxy.select"]), current: .tunnel)
+    let retired = try router.retireAppRuntime().map { try object($0) }
+    XCTAssertEqual(retired.count, 1)
+    XCTAssertEqual(retired.first?["id"] as? Int, 911)
+    let error = try XCTUnwrap(retired.first?["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? Int, -32001)
+    XCTAssertEqual(error["data"] as? NSDictionary, ["kind": "transport_error"] as NSDictionary)
+    XCTAssertNil(router.incoming(try frame(["id": 911, "result": ["stale": true]]), source: .app, current: .tunnel))
+    for id in [912, 913, 914] {
+      XCTAssertNotNil(router.incoming(try frame(["id": id, "result": ["kept": true]]), source: .app, current: .tunnel))
+    }
+    XCTAssertNotNil(router.incoming(try frame(["id": 915, "result": ["selected": true]]), source: .tunnel, current: .tunnel))
+    XCTAssertTrue(router.retireAppRuntime().isEmpty)
+  }
+
+  func testAppRuntimeRetirementDropsWatchCreditAndLateEventsButPreservesNewTunnelSub() throws {
+    let router = CoreFrameRouter()
+    let appSub = try openTraffic(router, id: 921, source: .app, nativeSub: 9, totalDown: 1)
+    XCTAssertTrue(router.retireAppRuntime().isEmpty, "Opened watch already received its unary reply")
+    XCTAssertFalse(router.hasSubscription(nativeSub: 9, source: .app))
+    XCTAssertNil(router.outgoing(try frame(["method": "$/credit", "params": ["sub": appSub, "n": 1]]), current: .tunnel))
+    XCTAssertNil(router.outgoing(try frame(["method": "$/cancel", "params": ["id": 921]]), current: .tunnel))
+    let tunnelSub = try openTraffic(router, id: 922, source: .tunnel, nativeSub: 9, totalDown: 2)
+    XCTAssertNotEqual(tunnelSub, appSub)
+    let event = try frame(["method": "$/event", "params": ["sub": 9, "events": [["totalDown": 99]]]])
+    XCTAssertNil(router.incoming(event, source: .app, current: .tunnel))
+    let received = try object(router.incoming(event, source: .tunnel, current: .tunnel))
+    XCTAssertEqual((received["params"] as? [String: Any])?["sub"] as? Int, tunnelSub)
+  }
+}

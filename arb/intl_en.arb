@@ -1403,7 +1403,7 @@
   "coreStopped": "Core stopped",
   "coreStoppedDesc": "The app lost its connection to the core",
   "coreStoppedWithReason": "The app lost its connection to the core: {reason}",
-  "coreUnavailableTip": "The core is not running. Try again once it has started.",
+  "coreUnavailableTip": "Couldn't connect to the core. Check the VPN status and try again.",
   "mixedPortReset": "The mixed port cannot be {value}, so it was set back to {port}",
   "@mixedPortReset": {
     "placeholders": {

@@ -4276,7 +4276,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get coreUnavailableTip =>
-      'The core is not running. Try again once it has started.';
+      'Couldn\'t connect to the core. Check the VPN status and try again.';
 
   @override
   String mixedPortReset(Object value, Object port) {

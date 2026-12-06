@@ -1230,7 +1230,7 @@
   "coreStopped": "コアが停止しました",
   "coreStoppedDesc": "アプリとコアの接続が切れました",
   "coreStoppedWithReason": "アプリとコアの接続が切れました：{reason}",
-  "coreUnavailableTip": "コアが動いていません。起動してからもう一度お試しください。",
+  "coreUnavailableTip": "コアに接続できません。VPNの状態を確認して、もう一度お試しください。",
   "mixedPortReset": "混合ポートを {value} にはできないため、{port} に戻しました",
   "restartCore": "コアを再起動",
   "installUpdate": "アップデートをインストール",

@@ -211,6 +211,72 @@ void main() {
     ]);
   });
 
+  testWidgets('a pick re-probes a successful IP before route.watch catches up', (
+    tester,
+  ) async {
+    answer(_answer);
+    final container = build();
+    final probe = container.read(outboundIpProbeProvider.notifier);
+    probe.watch(routedOutbound);
+    await tester.pump();
+    expect(container.read(outboundIpProbeProvider).valueOf(routedOutbound)?.ip,
+        '2.2.2.2');
+    expect(container.read(outboundIpProbeProvider).valueOf('HK-01'), isNotNull);
+
+    answer(outboundIpOf(
+      url: 'https://www.cloudflare.com/cdn-cgi/trace',
+      body: 'ip=198.51.100.9\nloc=JP\n',
+      chains: const ['node-b'],
+    ));
+    container.read(routeTrackerProvider.notifier).markPicked();
+    await tester.pump();
+    // Both old routed and unwatched per-node answers are invalid now. No
+    // route version change is needed, and the ordinary 30s throttle loses.
+    expect(container.read(outboundIpProbeProvider).valueOf(routedOutbound),
+        isNull);
+    expect(container.read(outboundIpProbeProvider).valueOf('HK-01'), isNull);
+    await tester.pump(const Duration(milliseconds: 301));
+    await tester.pump();
+    expect(asks, hasLength(2));
+    expect(asks.last.proxy, routedOutbound);
+    expect(container.read(outboundIpProbeProvider).valueOf(routedOutbound)?.ip,
+        '198.51.100.9');
+    expect(container.read(routeTrackerProvider).routeVersion, 1);
+  });
+
+  testWidgets('a pre-pick in-flight answer cannot revive the previous IP', (
+    tester,
+  ) async {
+    final pending = <Completer<OutboundIp>>[];
+    stubOutboundIp(mocks.api, (ask) {
+      asks.add(ask);
+      final result = Completer<OutboundIp>();
+      pending.add(result);
+      return result.future;
+    });
+    final container = build();
+    final probe = container.read(outboundIpProbeProvider.notifier);
+    probe.watch(routedOutbound);
+    await tester.pump();
+    container.read(routeTrackerProvider.notifier).markPicked();
+    await tester.pump();
+    pending.first.complete(_answer);
+    await tester.pump();
+    expect(container.read(outboundIpProbeProvider).isLoading(routedOutbound),
+        isTrue);
+    expect(container.read(outboundIpProbeProvider).valueOf('HK-01'), isNull);
+    await tester.pump(const Duration(milliseconds: 301));
+    expect(asks, hasLength(2));
+    pending.last.complete(outboundIpOf(
+      url: 'https://www.cloudflare.com/cdn-cgi/trace',
+      body: 'ip=198.51.100.9\nloc=JP\n',
+      chains: const ['node-b'],
+    ));
+    await tester.pump();
+    expect(container.read(outboundIpProbeProvider).valueOf(routedOutbound)?.ip,
+        '198.51.100.9');
+  });
+
   test('a Core error is a failure until it is refreshed', () async {
     answer(outboundIpOf(error: 'timeout'));
     final container = build();

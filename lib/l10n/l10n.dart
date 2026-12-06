@@ -7497,7 +7497,7 @@ abstract class AppLocalizations {
   /// No description provided for @coreUnavailableTip.
   ///
   /// In en, this message translates to:
-  /// **'The core is not running. Try again once it has started.'**
+  /// **'Couldn\'t connect to the core. Check the VPN status and try again.'**
   String get coreUnavailableTip;
 
   /// No description provided for @mixedPortReset.

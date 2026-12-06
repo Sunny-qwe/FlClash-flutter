@@ -4144,7 +4144,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get coreUnavailableTip => '코어가 실행되고 있지 않습니다. 시작된 뒤 다시 시도하세요.';
+  String get coreUnavailableTip => '코어에 연결할 수 없습니다. VPN 상태를 확인한 후 다시 시도하세요.';
 
   @override
   String mixedPortReset(Object value, Object port) {

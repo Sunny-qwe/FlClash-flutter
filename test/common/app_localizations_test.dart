@@ -186,7 +186,7 @@ void main() {
     );
   });
 
-  test('says the Core is not running when it cannot be reached', () {
+  test('reports an unreachable Core without claiming its engine stopped', () {
     for (final code in const [
       'core_unavailable',
       'transport_disconnected',
@@ -197,7 +197,7 @@ void main() {
           CoreMethodException(code: code, message: 'Core is not connected'),
           appLocalizations,
         ),
-        'The core is not running. Try again once it has started.',
+        'Couldn\'t connect to the core. Check the VPN status and try again.',
         reason: code,
       );
     }
@@ -206,7 +206,7 @@ void main() {
         const CoreMethodException(code: 'core_unavailable', message: ''),
         lookupAppLocalizations(const Locale('zh')),
       ),
-      '核心未运行，请在核心启动后重试',
+      '暂时无法连接核心，请检查 VPN 状态后重试',
     );
   });
 

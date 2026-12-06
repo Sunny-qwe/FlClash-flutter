@@ -75,6 +75,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var cachedMixedPort: Int?
   private var appCoreSession: UInt64 = 0
   private var appCoreStarted = false
+  private var appCoreHome: String?
+  private let mailboxWorkQueue = DispatchQueue(label: "com.lumen.ios.rpc-staging")
+  private lazy var rpcMailbox: CoreRPCMailbox.Client? = appGroupContainer().map {
+    CoreRPCMailbox.Client(container: $0)
+  }
   private let frameRouter = CoreFrameRouter()
   private var rpcSource: CoreFrameRouter.Source = .app
   private lazy var providerMessages = CoreProviderMessageQueue(
@@ -104,10 +109,12 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       manager?.connection.status == .connected ? .tunnel : .app
     guard next != rpcSource else { return }
     rpcSource = next
+    rpcMailbox?.invalidate()
     providerMessages.invalidate()
     clearSyntheticWatches()
     cancelControllerLeg()
-    for frame in frameRouter.retire(.tunnel) {
+    let retired = frameRouter.retire(.tunnel) + (next == .tunnel ? frameRouter.retireAppRuntime() : [])
+    for frame in retired {
       serviceChannel.invokeMethod("event", arguments: FlutterStandardTypedData(bytes: frame))
     }
     if next == .tunnel { lastFrameSeq = -1 }
@@ -365,6 +372,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
 
   private func handleShutdown(result: @escaping FlutterResult) {
     stopFramePolling()
+    rpcMailbox?.invalidate()
     providerMessages.invalidate()
     frameRouter.reset()
     clearSyntheticWatches()
@@ -762,6 +770,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result(nil)
       return
     }
+    if source == .app,
+       let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+       object["method"] as? String == "core.init" {
+      appCoreHome = (object["params"] as? [String: Any])?["home"] as? String
+    }
     if source == .tunnel {
       guard manager?.connection.status == .connected,
             let session = manager?.connection as? NETunnelProviderSession else {
@@ -784,11 +797,14 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       }
       // v0.1.26: methods with a controller equivalent go over HTTP to
       // 127.0.0.1:9090 instead of the dead queue.
-      if answerFromController(payload: payload) {
+      let method = ((try? JSONSerialization.jsonObject(with: payload)) as? [String: Any])?["method"] as? String
+      // Selection is a real mutation: share the same ordered lane as
+      // config.apply/patch, returning the Core's own seq, never a guessed one.
+      if method != "proxy.select", answerFromController(payload: payload) {
         result(nil)
         return
       }
-      providerMessages.enqueue(payload) { [weak self] outcome in
+      let completion: (Result<Data?, Error>) -> Void = { [weak self] outcome in
         guard let self else { return }
         switch outcome {
         case .success(let reply):
@@ -805,6 +821,44 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
                 ]) else { return }
           self.deliverCoreFrame(bytes, source: .tunnel)
         }
+      }
+      if let container = appGroupContainer(),
+         let nonce = try? CoreRPCMailbox(container: container).nonce(),
+         let mailbox = rpcMailbox {
+        let appHome = appCoreHome
+        mailboxWorkQueue.async { [weak self] in
+          let box = CoreRPCMailbox(container: container)
+          do {
+            let (staged, file) = try box.stageProfile(payload, appHome: appHome)
+            DispatchQueue.main.async {
+              guard let self, self.rpcSource == .tunnel,
+                    (try? box.nonce()) == nonce else {
+                if let file { try? box.remove(file) }
+                completion(.failure(CoreRPCMailbox.Failure.sessionChanged))
+                return
+              }
+              do {
+                try mailbox.send(staged) { outcome in
+                  // A transport timeout does not prove Core stopped reading.
+                  // Leave uncertain files to the server's protected GC.
+                  if case .success(let reply) = outcome, let reply, let file {
+                    let frame = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
+                    let errorData = (frame?["error"] as? [String: Any])?["data"] as? [String: Any]
+                    if errorData?["outcome"] as? String != "unknown" { try? box.remove(file) }
+                  }
+                  completion(outcome)
+                }
+              } catch {
+                if let file { try? box.remove(file) }
+                completion(.failure(error))
+              }
+            }
+          } catch { DispatchQueue.main.async { completion(.failure(error)) } }
+        }
+      } else {
+        // Compatibility with an older extension only. Never resend a nil or
+        // timed-out XPC mutation into the mailbox: its outcome is unknown.
+        providerMessages.enqueue(payload, completion: completion)
       }
       result(nil)
       return
@@ -1120,15 +1174,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   //   returns 400 "Must be a Selector" — surfaced as a -32602 error
   //   (Dart rolls back + shows the banner, exactly as for an RPC
   //   failure); Selector groups and already-pinned groups work.
-  // - probe.outboundIp -> no controller endpoint. The Runner fetches
-  //   Dart's echo URLs itself through the tunnel core's mixed proxy
-  //   (localhost:<mixed-port>, read live from GET /configs, default
-  //   7890), racing them with the core's 800 ms stagger and accepting
-  //   the first HTTP 200 whose body mentions a public IP (the core's
-  //   mentions_ip rule). chains = [proxy], hits = [], and the stamp
-  //   comes from the live route.json snapshot (0/0 when the file is
-  //   absent) — the same accepted losses as Swift's v0.2.125 probe.
-  //   proxy == "DIRECT" fetches direct, with no proxy.
+  // - probe.outboundIp -> POST /probe/outbound-ip; route.check ->
+  //   POST /route/check (core patch 14). JSON DTOs go through unchanged.
+  //   The core pins named proxies, evaluates rules for the empty proxy,
+  //   and returns real chains/hits/epoch/version. The Runner never dials
+  //   echo URLs or falls back to DIRECT/mixed-proxy on this path.
   //
   // NOT moved (no controller endpoint; left on the old path, see
   // REPORT.md §16): config.general (GET /configs drops seq +
@@ -1198,6 +1248,9 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       return true
     case "probe.outboundIp":
       startOutboundIpLeg(id: id, params: params)
+      return true
+    case "route.check":
+      startRouteCheckLeg(id: id, params: params)
       return true
     case "$/cancel":
       return cancelControllerWatch(id: params["id"] as? Int)
@@ -1488,64 +1541,43 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   }
 
   private func startOutboundIpLeg(id: Int, params: [String: Any]) {
-    guard let proxy = params["proxy"] as? String,
-          let urls = params["urls"] as? [String], !urls.isEmpty else {
-      deliverOutboundIpResult(id: id, proxy: params["proxy"] as? String ?? "", error: "failed")
-      return
-    }
-    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 6_000
-    let stamp = liveRouteStamp()
-    let run = { [weak self] (mixedPort: Int) in
-      guard let self else { return }
-      let prober = OutboundIpProber(
-        client: self.controllerClient,
-        proxy: proxy, urls: urls, timeoutMs: timeoutMs, mixedPort: mixedPort,
-        stamp: stamp
-      ) { [weak self] outcome in
-        guard let self else { return }
-        DispatchQueue.main.async {
-          self.controllerProbers.removeValue(forKey: id)
-          switch outcome {
-          case .success(let answer):
-            self.deliverControllerReply(id: id, result: answer)
-          case .failure(let kind):
-            self.deliverOutboundIpResult(id: id, proxy: proxy, error: kind.rawValue, stamp: stamp)
-          }
-        }
-      }
-      self.controllerProbers[id] = prober
-      prober.start()
-    }
-    if let port = cachedMixedPort {
-      run(port)
-    } else {
-      // Resolve the live mixed-port first; fall back to the default
-      // when the controller does not answer.
-      let task = controllerClient.fetchMixedPort { [weak self] port in
-        guard let self else { return }
-        DispatchQueue.main.async {
-          // A flip/shutdown in between cancels the leg (the entry is
-          // gone) — do not start a prober for a retired request.
-          guard self.controllerTasks[id] != nil else { return }
-          let resolved = port ?? TunnelControllerClient.defaultMixedPort
-          self.cachedMixedPort = resolved
-          run(resolved)
-        }
-      }
-      controllerTasks[id] = task
-    }
+    // The core must do the dial: a mixed HTTP proxy follows policy and cannot
+    // pin params.proxy. Only the core can return real chains/hits and its stamp.
+    startProbeControllerLeg(id: id, method: "probe.outboundIp", params: params)
   }
 
-  /// A probe failure is a RESULT with an error, not an error frame —
-  /// the core's outbound_ip returns OutboundIpResult with error set,
-  /// and Dart reads `result.error` for the timed-out flag.
-  private func deliverOutboundIpResult(id: Int, proxy: String, error: String, stamp: (epoch: Int, version: Int) = (0, 0)) {
-    deliverControllerReply(id: id, result: [
-      "url": "", "body": "", "delay": 0, "chains": [proxy],
-      "error": error,
-      "epoch": stamp.epoch, "version": stamp.version,
-      "hits": [], "nodeHits": [],
-    ])
+  private func startRouteCheckLeg(id: Int, params: [String: Any]) {
+    startProbeControllerLeg(id: id, method: "route.check", params: params)
+  }
+
+  private func startProbeControllerLeg(id: Int, method: String, params: [String: Any]) {
+    let task = controllerClient.probe(method: method, params: params) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        // A source flip retires the request and clears this entry.
+        guard self.controllerTasks[id] != nil else { return }
+        switch result {
+        case .success((200, let data)):
+          guard let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            self.deliverControllerTransportError(id: id, message: "Bad probe response")
+            return
+          }
+          self.deliverControllerReply(id: id, result: answer)
+        case .success((400, let data)):
+          self.deliverControllerRequestError(id: id, message: Self.controllerErrorMessage(status: 400, data: data))
+        case .success((let status, let data)):
+          // No DIRECT/mixed-proxy fallback: that would report a different route.
+          self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
+      }
+    }
+    guard let task else {
+      deliverControllerRequestError(id: id, message: "Bad probe params")
+      return
+    }
+    controllerTasks[id] = task
   }
 
   /// Which withManager step last failed ("loadAllFromPreferences",
@@ -1818,6 +1850,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   }
 
   private func drainFrameQueue() {
+    rpcMailbox?.poll()
     // v0.1.25: keep the snapshot-backed watches live (500 ms cadence).
     snapshotPollTick += 1
     if snapshotPollTick % 5 == 0 { pollSnapshotWatches() }
@@ -1911,8 +1944,9 @@ final class CoreFrameRouter {
     let source: Source
     let nativeID: Int
     let requestID: Int
+    let runtime: Bool
   }
-  private var requests: [Int: (source: Source, method: String)] = [:]
+  private var requests: [Int: (source: Source, method: String, runtime: Bool)] = [:]
   private var subscriptions: [Int: Subscription] = [:]
   private var nextSubscription = 0
 
@@ -1920,8 +1954,21 @@ final class CoreFrameRouter {
     guard var frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let method = frame["method"] as? String else { return nil }
     if let id = frame["id"] as? Int {
-      requests[id] = (current, method)
-      return (current, data)
+      // Lifecycle/authoring is always the in-app session. Its initialized
+      // but stopped engine is not the VPN's engine. Watches and all live
+      // mutations stay on the actual serving tunnel Core.
+      let params = frame["params"] as? [String: Any] ?? [:]
+      let local: Set<String> = [
+        "core.hello", "core.init", "core.capabilities",
+        "config.read", "config.validate", "config.decrypt",
+        "profile.inspect", "profile.outbounds", "profile.build",
+        "validate.proxies", "validate.filters", "convert.subscription",
+        "convert.encodeLinks", "convert.decodeLinks", "mitm.issueCertificate",
+      ]
+      let runtime = !(local.contains(method) || (method == "engine.state" && params["credit"] == nil))
+      let source: Source = runtime ? current : .app
+      requests[id] = (source, method, runtime)
+      return (source, data)
     }
     var params = frame["params"] as? [String: Any] ?? [:]
     if method == "$/credit", let id = params["sub"] as? Int {
@@ -1966,7 +2013,7 @@ final class CoreFrameRouter {
           }
           nextSubscription += 1
           subscriptions[nextSubscription] = Subscription(
-            source: source, nativeID: nativeID, requestID: id)
+            source: source, nativeID: nativeID, requestID: id, runtime: request.runtime)
           result["sub"] = nextSubscription
         }
         if request.method == "core.stats" {
@@ -1983,10 +2030,12 @@ final class CoreFrameRouter {
 
   /// Returns explicit errors for unanswered requests; opened watches have
   /// already received their response and are cancelled by Dart on status flip.
-  func retire(_ source: Source) -> [Data] {
-    let oldRequests = requests.filter { $0.value.source == source }
-    requests = requests.filter { $0.value.source != source }
-    subscriptions = subscriptions.filter { $0.value.source != source }
+  func retireAppRuntime() -> [Data] { retire(.app, runtimeOnly: true) }
+
+  func retire(_ source: Source, runtimeOnly: Bool = false) -> [Data] {
+    let oldRequests = requests.filter { $0.value.source == source && (!runtimeOnly || $0.value.runtime) }
+    requests = requests.filter { $0.value.source != source || (runtimeOnly && !$0.value.runtime) }
+    subscriptions = subscriptions.filter { $0.value.source != source || (runtimeOnly && !$0.value.runtime) }
     return oldRequests.keys.compactMap { id in
       try? JSONSerialization.data(withJSONObject: [
         "jsonrpc": "2.0", "id": id,
@@ -2304,6 +2353,30 @@ final class TunnelControllerClient {
     return task
   }
 
+  /// Transport the RPC DTO verbatim to the core. In particular a node name
+  /// is never interpreted as "use the mixed proxy" in the Runner process.
+  func probe(
+    method: String,
+    params: [String: Any],
+    completion: @escaping (Result<(status: Int, data: Data), Error>) -> Void
+  ) -> URLSessionTask? {
+    let path: String
+    switch method {
+    case "probe.outboundIp": path = "probe/outbound-ip"
+    case "route.check": path = "route/check"
+    default: return nil
+    }
+    guard let body = try? JSONSerialization.data(withJSONObject: params) else { return nil }
+    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 6_000
+    return request(
+      method: "POST", url: Self.baseURL.appendingPathComponent(path), body: body,
+      timeout: TimeInterval(min(max(timeoutMs, 0), 30_000)) / 1000 + 5,
+      completion: completion
+    )
+  }
+
+  /// Legacy mixed-proxy helpers retained for existing regression fixtures;
+  /// production probe.outboundIp uses probe(method:params:completion:) above.
   /// The tunnel core's live mixed-port, from GET /configs. Nil when
   /// the controller does not answer.
   func fetchMixedPort(completion: @escaping (Int?) -> Void) -> URLSessionTask {

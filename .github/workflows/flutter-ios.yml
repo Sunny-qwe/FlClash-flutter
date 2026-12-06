@@ -1,8 +1,9 @@
 # Concord Flutter iOS — GitHub Actions build
 # Runs on macOS runners because iOS builds need Xcode / iOS SDK.
-# Builds the REAL Concord core (same pin + 13 patches as the SwiftUI app,
-# see core/README.md), packages ConcordCore.framework, builds the FFI
-# wrapper, then `flutter build ios` (unsigned) -> ad-hoc sign -> unsigned
+# Builds the REAL Concord core (same pin and base patches 01–13 as SwiftUI,
+# plus the reviewed egress patches 14–15; see core/README.md), packages the
+# ConcordCore.framework, builds the FFI wrapper, then `flutter build ios`
+# (unsigned) -> ad-hoc sign -> unsigned
 # IPA for SideKite re-signing. The signed job mirrors the SwiftUI signed
 # job and is UNVERIFIED (see ExportOptions.plist); the unsigned job is
 # the proven release path.
@@ -61,6 +62,55 @@ jobs:
         # Matches upstream: the rust_api hook builds librust_api.so for
         # Linux (Rust cache step above), so the editor tests can load it.
         run: flutter test
+
+  controller-checks:
+    name: Core controller route regression
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read pinned core commit
+        run: echo "UPSTREAM_REF=$(cat core/UPSTREAM_REF)" >> "$GITHUB_ENV"
+
+      - name: Checkout pinned Concord
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: core/upstream
+
+      - name: Cache native controller tests
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/upstream
+          key: controller-route-regression
+
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libclang-dev pkg-config
+
+      - name: Apply pinned core patches
+        run: |
+          cd core/upstream
+          test "$(git rev-parse HEAD)" = "${{ env.UPSTREAM_REF }}"
+          for p in ../patches/*.patch; do
+            git apply "$p" || exit 1
+          done
+
+      - name: Fetch test CA certificates
+        run: |
+          sh tools/fetch-ca-bundle.sh
+          cp concord/assets/ca-certificates.crt core/upstream/assets/ca-certificates.crt
+
+      - name: Test real controller routes
+        working-directory: core/upstream
+        run: cargo test -p concord-controller --test routes
+
+      - name: Test outbound echo redirect isolation
+        working-directory: core/upstream
+        run: cargo test -p concord-engine an_echo_redirect_cannot_escape_the_source_allowlist
 
   unsigned-ipa:
     name: Build unsigned IPA

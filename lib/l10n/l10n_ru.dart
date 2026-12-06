@@ -4274,7 +4274,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get coreUnavailableTip =>
-      'Ядро не запущено. Повторите попытку после его запуска.';
+      'Не удалось подключиться к ядру. Проверьте состояние VPN и повторите попытку.';
 
   @override
   String mixedPortReset(Object value, Object port) {

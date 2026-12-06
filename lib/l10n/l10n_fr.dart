@@ -4327,7 +4327,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get coreUnavailableTip =>
-      'Le cœur n’est pas en marche. Réessayez une fois qu’il aura démarré.';
+      'Impossible de joindre le cœur. Vérifiez l’état du VPN, puis réessayez.';
 
   @override
   String mixedPortReset(Object value, Object port) {

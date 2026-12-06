@@ -4067,7 +4067,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get coreUnavailableTip => 'コアが動いていません。起動してからもう一度お試しください。';
+  String get coreUnavailableTip => 'コアに接続できません。VPNの状態を確認して、もう一度お試しください。';
 
   @override
   String mixedPortReset(Object value, Object port) {

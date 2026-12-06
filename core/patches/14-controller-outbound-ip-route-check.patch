@@ -1,0 +1,378 @@
+diff --git a/crates/controller/Cargo.toml b/crates/controller/Cargo.toml
+--- a/crates/controller/Cargo.toml
++++ b/crates/controller/Cargo.toml
+@@ -34,6 +34,9 @@
+ [dev-dependencies]
+ concord-engine = { workspace = true }
+ concord-test-support = { workspace = true }
++rcgen = { workspace = true }
++rustls = { workspace = true }
++tokio-rustls = { workspace = true }
+ tempfile = { workspace = true }
+ tokio = { workspace = true, features = ["full", "test-util"] }
+ tokio-tungstenite = { workspace = true, features = ["connect"] }
+diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
+--- a/crates/controller/src/routes.rs
++++ b/crates/controller/src/routes.rs
+@@ -7,8 +7,8 @@
+ use concord_proto::types::{
+     ConfigPatchParams, ConnectionCloseParams, CoreEvent, DelayRunEvent, DelayRunParams,
+     DelayTestParams, DnsQueryParams, Empty, EventsWatchParams, GeoUpdateParams, ProviderKind,
+-    ProviderNameParams, ProxySelectParams, ProxyStatesParams, ResourceKind, ResourcePhase,
+-    ServicesParams, TunPatch,
++    OutboundIpParams, ProviderNameParams, ProxySelectParams, ProxyStatesParams, ResourceKind,
++    ResourcePhase, RouteCheckParams, ServicesParams, TunPatch,
+ };
+ use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
+ use futures_util::StreamExt;
+@@ -56,6 +56,8 @@
+             }
+             (&Method::GET, ["logs"]) => self.logs(request).await,
+             (&Method::GET, ["services"]) => self.services(&request).await,
++            (&Method::POST, ["probe", "outbound-ip"]) => self.outbound_ip(request).await,
++            (&Method::POST, ["route", "check"]) => self.route_check(request).await,
+             (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
+             (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
+             (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
+@@ -85,6 +87,8 @@
+                 | ["group", _]
+                 | ["group", _, "delay"]
+                 | ["rules", "disable"]
++                | ["probe", "outbound-ip"]
++                | ["route", "check"]
+                 | ["cache", "fakeip" | "dns", "flush"]
+                 | ["dns", "query"],
+             ) => method_not_allowed(),
+@@ -136,6 +140,48 @@
+         };
+         match self.control.probe_services(params).await {
+             Ok(list) => json(&list),
++            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
++        }
++    }
++
++    // Same DTOs and ControlService calls as RPC: no host-process sockets,
++    // guessed chains, or snapshot-derived stamps. read_json enforces MAX_MESSAGE.
++    async fn outbound_ip(&self, request: Request<Incoming>) -> Response<Body> {
++        let Some(params): Option<OutboundIpParams> = read_json(request).await else {
++            return bad_request();
++        };
++        // This HTTP surface is for the app's echo sources, not an arbitrary
++        // authenticated URL fetcher. Exact matches exclude userinfo, local IPs,
++        // alternate ports and parser tricks. The prober refuses redirects.
++        const SOURCES: &[&str] = &[
++            "https://www.cloudflare.com/cdn-cgi/trace",
++            "https://api.ip.sb/geoip",
++            "https://ipinfo.io/json",
++            "https://ipwho.is",
++            "https://get.geojs.io/v1/ip/geo.json",
++            "https://api.country.is",
++            "https://api.ipquery.io/?format=json",
++            "https://ident.me/json",
++        ];
++        if params.urls.is_empty()
++            || params.urls.len() > SOURCES.len()
++            || params.urls.iter().any(|url| !SOURCES.contains(&url.as_str()))
++            || params.timeout.is_some_and(|ms| ms == 0 || ms > 30_000)
++        {
++            return bad_request();
++        }
++        match self.control.probe_outbound_ip(params).await {
++            Ok(result) => json(&result),
++            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
++        }
++    }
++
++    async fn route_check(&self, request: Request<Incoming>) -> Response<Body> {
++        let Some(params): Option<RouteCheckParams> = read_json(request).await else {
++            return bad_request();
++        };
++        match self.control.route_check(params).await {
++            Ok(result) => json(&result),
+             Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
+         }
+     }
+diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
+--- a/crates/controller/tests/routes.rs
++++ b/crates/controller/tests/routes.rs
+@@ -2023,3 +2023,280 @@
+     rig.stop.cancel();
+     rig.served.await.unwrap();
+ }
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn ip_probe_and_route_check_require_auth_post_and_valid_dtos() {
++    let rig = Rig::new(false).await;
++    for path in ["/probe/outbound-ip", "/route/check"] {
++        assert_eq!(
++            raw(rig.port, "POST", path, &[], Some(json!({})))
++                .await
++                .status,
++            401
++        );
++        assert_eq!(rig.call("GET", path, None).await.status, 405);
++        assert_eq!(rig.call("POST", path, Some(json!({}))).await.status, 400);
++    }
++    for source in [
++        "http://127.0.0.1/",
++        "https://[::1]/",
++        "https://192.168.1.1/",
++        "https://www.cloudflare.com@127.0.0.1/cdn-cgi/trace",
++        "https://www.cloudflare.com:444/cdn-cgi/trace",
++        "https://www.cloudflare.com/cdn-cgi/trace?redirect=http://127.0.0.1",
++    ] {
++        let reply = rig
++            .call(
++                "POST",
++                "/probe/outbound-ip",
++                Some(json!({
++                    "proxy": "DIRECT", "urls": [source], "timeout": 100,
++                })),
++            )
++            .await;
++        assert_eq!(reply.status, 400, "{source}");
++    }
++    for body in [
++        json!({"proxy": "DIRECT", "urls": []}),
++        json!({"proxy": "DIRECT", "urls": ["https://ipwho.is"], "timeout": 0}),
++        json!({"proxy": "DIRECT", "urls": ["https://ipwho.is"], "timeout": 30001}),
++        json!({"proxy": "DIRECT", "urls": ["https://ipwho.is"], "timeout": "oops"}),
++        json!({"proxy": "DIRECT", "urls": vec!["https://ipwho.is"; 9]}),
++    ] {
++        assert_eq!(
++            rig.call("POST", "/probe/outbound-ip", Some(body))
++                .await
++                .status,
++            400
++        );
++    }
++    assert_eq!(
++        rig.call("POST", "/route/check", Some(json!({"routes": "oops"})))
++            .await
++            .status,
++        400
++    );
++    assert_eq!(
++        rig.call("POST", "/route/check", Some(json!({"routes": [[]]})))
++            .await
++            .json()["held"],
++        json!([false])
++    );
++    rig.control.shutdown().await;
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
++    let rig = Rig::new(false).await;
++    rig.control
++        .proxy_select(ProxySelectParams {
++            group: "G".into(),
++            proxy: "REJECT".into(),
++        })
++        .await
++        .unwrap();
++    // No external network: the real tunnel rejects the echo dial. A bogus
++    // mixed-proxy implementation or a DIRECT fallback must not invent success.
++    let mut results = Vec::new();
++    for proxy in ["REJECT", "", "local", "日本高速03/不存在"] {
++        let params = OutboundIpParams {
++            proxy: proxy.into(),
++            urls: vec!["https://www.cloudflare.com/cdn-cgi/trace".into()],
++            timeout: Some(500),
++        };
++        let native = rig.control.probe_outbound_ip(params.clone()).await.unwrap();
++        let native = serde_json::to_value(native).unwrap();
++        let reply = rig
++            .call(
++                "POST",
++                "/probe/outbound-ip",
++                Some(serde_json::to_value(params).unwrap()),
++            )
++            .await;
++        assert_eq!(reply.status, 200, "{}", reply.body);
++        let answer = reply.json();
++        for key in ["url", "body", "error", "chains", "epoch", "version", "hits"] {
++            assert_eq!(answer[key], native[key], "{proxy:?}: {key}");
++        }
++        assert_eq!(answer["error"], "failed");
++        assert_eq!(
++            answer["chains"],
++            json!([]),
++            "never fabricate [proxy] on a failed dial"
++        );
++        assert!(!answer["hits"].as_array().unwrap().is_empty());
++        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
++        let snapshot = rig
++            .control
++            .route_watch(RouteWatchParams::default())
++            .await
++            .unwrap()
++            .snapshot
++            .unwrap();
++        assert_eq!(answer["epoch"], snapshot.epoch);
++        assert_eq!(answer["version"], snapshot.version);
++        results.push(answer);
++    }
++    assert_ne!(results[2]["hits"][0]["exit"], results[1]["hits"][0]["exit"]);
++    let pinned = results[0]["hits"].clone();
++    let routed = results[1]["hits"].clone();
++    let body = json!({"routes": [pinned, routed, []]});
++    let held = rig.call("POST", "/route/check", Some(body.clone())).await;
++    assert_eq!(held.status, 200);
++    assert_eq!(held.json()["held"], json!([true, true, false]));
++    rig.control
++        .proxy_select(ProxySelectParams {
++            group: "G".into(),
++            proxy: "DIRECT".into(),
++        })
++        .await
++        .unwrap();
++    let changed = rig
++        .call("POST", "/route/check", Some(body.clone()))
++        .await
++        .json();
++    assert_eq!(changed["held"], json!([true, false, false]));
++    let native = rig
++        .control
++        .route_check(serde_json::from_value(body).unwrap())
++        .await
++        .unwrap();
++    assert_eq!(changed, serde_json::to_value(native).unwrap());
++    rig.control.shutdown().await;
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
++    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose};
++    use rustls::pki_types::PrivatePkcs8KeyDer;
++    use tokio_rustls::TlsAcceptor;
++
++    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
++    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
++    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
++    let ca_key = KeyPair::generate().unwrap();
++    let ca = ca_params.self_signed(&ca_key).unwrap();
++    let ca_pem = ca.pem();
++    let issuer = Issuer::new(ca_params, ca_key);
++    let leaf_key = KeyPair::generate().unwrap();
++    let leaf = CertificateParams::new(vec!["www.cloudflare.com".into()])
++        .unwrap()
++        .signed_by(&leaf_key, &issuer)
++        .unwrap();
++    let config = rustls::ServerConfig::builder()
++        .with_no_client_auth()
++        .with_single_cert(
++            vec![leaf.der().clone()],
++            PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
++        )
++        .unwrap();
++    let acceptor = TlsAcceptor::from(Arc::new(config));
++
++    async fn echo_proxy(acceptor: TlsAcceptor, ip: &'static str) -> u16 {
++        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let port = listener.local_addr().unwrap().port();
++        tokio::spawn(async move {
++            while let Ok((mut stream, _)) = listener.accept().await {
++                let acceptor = acceptor.clone();
++                tokio::spawn(async move {
++                    // Terminate the proxy CONNECT and then the HTTPS request
++                    // locally. No DNS or external echo service is contacted.
++                    if !read_http_head(&mut stream).await {
++                        return;
++                    }
++                    stream
++                        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
++                        .await
++                        .unwrap();
++                    let mut tls = acceptor.accept(stream).await.unwrap();
++                    let mut head = Vec::new();
++                    let mut byte = [0u8; 1];
++                    while !head.ends_with(b"\r\n\r\n") {
++                        if tls.read(&mut byte).await.unwrap_or(0) == 0 {
++                            return;
++                        }
++                        head.push(byte[0]);
++                    }
++                    let body = format!("ip={ip}\nloc=ZZ\n");
++                    let reply = format!(
++                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
++                        body.len()
++                    );
++                    tls.write_all(reply.as_bytes()).await.unwrap();
++                    let _ = tls.shutdown().await;
++                });
++            }
++        });
++        port
++    }
++    let a = echo_proxy(acceptor.clone(), "203.0.113.11").await;
++    let b = echo_proxy(acceptor, "198.51.100.22").await;
++    let ca_yaml = ca_pem
++        .lines()
++        .map(|line| format!("      {line}\n"))
++        .collect::<String>();
++    let profile = format!("mixed-port: 0\ntls:\n  custom-certificates:\n    - |\n{ca_yaml}proxies:\n  - {{name: A, type: http, server: 127.0.0.1, port: {a}}}\n  - {{name: B, type: http, server: 127.0.0.1, port: {b}}}\nproxy-groups:\n  - {{name: G, type: select, proxies: [B, A]}}\nrules:\n  - MATCH,G\n");
++    let rig = Rig::with_profile(false, &profile).await;
++    let mut answers = Vec::new();
++    for (proxy, node, ip) in [("A", "A", "203.0.113.11"), ("", "B", "198.51.100.22")] {
++        let reply = rig.call("POST", "/probe/outbound-ip", Some(json!({
++            "proxy": proxy, "urls": ["https://www.cloudflare.com/cdn-cgi/trace"], "timeout": 4000,
++        }))).await;
++        assert_eq!(reply.status, 200, "{}", reply.body);
++        let answer = reply.json();
++        assert!(answer.get("error").is_none(), "{answer}");
++        assert!(answer["body"].as_str().unwrap().contains(ip), "{answer}");
++        assert_eq!(answer["chains"][0], node);
++        assert_eq!(answer["hits"][0]["host"], "www.cloudflare.com:443");
++        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
++        assert!(!answer["hits"][0]["exit"].as_str().unwrap().is_empty());
++        let snapshot = rig
++            .control
++            .route_watch(RouteWatchParams::default())
++            .await
++            .unwrap()
++            .snapshot
++            .unwrap();
++        assert_eq!(answer["epoch"], snapshot.epoch);
++        assert_eq!(answer["version"], snapshot.version);
++        if proxy.is_empty() {
++            assert!(answer["chains"].as_array().unwrap().contains(&json!("G")));
++            assert_eq!(answer["nodeHits"][0]["proxy"], "B");
++        }
++        answers.push(answer);
++    }
++    assert_ne!(answers[0]["body"], answers[1]["body"]);
++    // Changing G must invalidate the routed B answer but not an A-pinned one.
++    rig.control
++        .proxy_select(ProxySelectParams {
++            group: "G".into(),
++            proxy: "A".into(),
++        })
++        .await
++        .unwrap();
++    let checked = rig
++        .call(
++            "POST",
++            "/route/check",
++            Some(json!({
++                "routes": [answers[0]["hits"], answers[1]["hits"]],
++            })),
++        )
++        .await
++        .json();
++    assert_eq!(checked["held"], json!([true, false]));
++    let refreshed = rig
++        .call(
++            "POST",
++            "/probe/outbound-ip",
++            Some(json!({
++                "proxy": "", "urls": ["https://www.cloudflare.com/cdn-cgi/trace"], "timeout": 4000,
++            })),
++        )
++        .await
++        .json();
++    assert_eq!(refreshed["chains"][0], "A");
++    assert!(refreshed["body"].as_str().unwrap().contains("203.0.113.11"));
++    assert!(refreshed["version"].as_u64().unwrap() > answers[1]["version"].as_u64().unwrap());
++    rig.control.shutdown().await;
++}

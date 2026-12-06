@@ -1,29 +1,88 @@
 #!/usr/bin/env python3
-"""Run the production frame router's XCTest cases without Flutter/NE signing.
+"""Compile and run the real iOS Foundation helpers with macOS XCTest.
 
-The router is embedded in Runner's already-registered Swift source. Extract
-that exact type, not a test implementation, and compile it with Darwin/XCTest.
+No Flutter/NetworkExtension signing is needed. The router and controller helpers
+are extracted verbatim from the registered Runner source; every test file is
+kept whole, with only its unavailable app-module import removed. Other helpers
+are copied unchanged. A missing Xcode toolchain is an explicit failure, never a
+source-scan substitute for running Swift.
 """
 from pathlib import Path
+import argparse
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 
-root = Path(__file__).resolve().parents[1]
-source = (root / 'ios/Runner/ConcordTunnelPlugin.swift').read_text()
-tests = (root / 'ios/RunnerTests/RunnerTests.swift').read_text()
-helper = source[source.index('final class CoreFrameRouter {'):]
-cases = tests[tests.index('extension RunnerTests {'):]
-with tempfile.TemporaryDirectory(prefix='ios-frame-router-') as directory:
-    path = Path(directory)
-    (path / 'Package.swift').write_text('''// swift-tools-version: 5.9
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCTION = (
+    "ios/Runner/SharedStateStore.swift",
+    "ios/Runner/TunnelStartOptions.swift",
+    "ios/CoreRPCMailbox.swift",
+    "ios/TunnelBootSetup.swift",
+)
+TESTS = (
+    "ios/RunnerTests/RunnerTests.swift",
+    "ios/RunnerTests/OutboundProbeBridgeTests.swift",
+    "ios/RunnerTests/CoreRPCMailboxTests.swift",
+    "ios/RunnerTests/TunnelBootSetupTests.swift",
+)
+PACKAGE = '''// swift-tools-version: 5.9
 import PackageDescription
-let package = Package(name: "FrameRouterChecks", targets: [
+let package = Package(name: "FrameRouterChecks", platforms: [.macOS(.v12)], targets: [
     .testTarget(name: "FrameRouterChecks", path: "Tests")
 ])
-''')
-    (path / 'Tests').mkdir()
-    (path / 'Tests/FrameRouterTests.swift').write_text(
-        'import Foundation\nimport Darwin\nimport XCTest\n'
-        + helper + '\nfinal class RunnerTests: XCTestCase {}\n' + cases
+'''
+
+
+def materialize(path: Path) -> None:
+    tests = path / "Tests"
+    tests.mkdir(parents=True, exist_ok=True)
+    (path / "Package.swift").write_text(PACKAGE)
+    source = (ROOT / "ios/Runner/ConcordTunnelPlugin.swift").read_text()
+    marker = "final class CoreFrameRouter {"
+    if source.count(marker) != 1:
+        raise RuntimeError("Expected exactly one production CoreFrameRouter")
+    # Darwin is required by the real task_info resident-memory implementation.
+    (tests / "ProductionFrameRouter.swift").write_text(
+        "import Foundation\n#if canImport(Darwin)\nimport Darwin\n#endif\n"
+        + source[source.index(marker):]
     )
-    subprocess.run(['xcrun', 'swift', 'test', '--package-path', str(path)], check=True)
+    for name in PRODUCTION:
+        shutil.copyfile(ROOT / name, tests / Path(name).name)
+    for name in TESTS:
+        contents = (ROOT / name).read_text()
+        contents = re.sub(r"^@testable import Runner\s*$", "", contents,
+                          flags=re.MULTILINE)
+        (tests / Path(name).name).write_text(contents)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package-dir", type=Path,
+                        help="Keep the generated SwiftPM package for host inspection")
+    args = parser.parse_args()
+    xcrun = shutil.which("xcrun")
+    if xcrun is None:
+        print("ERROR: xcrun is unavailable; Swift XCTest was NOT compiled or run. "
+              "Run this script on a macOS host with Xcode/Command Line Tools.",
+              file=sys.stderr)
+        return 2
+    subprocess.run([xcrun, "--find", "swift"], check=True)
+    if args.package_dir:
+        path = args.package_dir.resolve()
+        if path.exists() and any(path.iterdir()):
+            parser.error("--package-dir must be absent or empty")
+        materialize(path)
+        subprocess.run([xcrun, "swift", "test", "--package-path", str(path)], check=True)
+    else:
+        with tempfile.TemporaryDirectory(prefix="ios-frame-router-") as directory:
+            path = Path(directory)
+            materialize(path)
+            subprocess.run([xcrun, "swift", "test", "--package-path", str(path)], check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

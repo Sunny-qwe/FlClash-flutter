@@ -1,0 +1,42 @@
+diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
+--- a/crates/engine/src/probe/outbound_ip.rs
++++ b/crates/engine/src/probe/outbound_ip.rs
+@@ -155,6 +155,9 @@
+         request.headers = vec![("User-Agent".to_string(), BROWSER_USER_AGENT.to_string())];
+         request.timeout = timeout;
+         request.max_body = MAX_BODY;
++        // Echo sources are allowlisted by the controller. Do not let a source
++        // redirect this privileged request to another (possibly local) host.
++        request.no_redirect = true;
+         request.recorder = Some(hits.clone());
+         let result = self.run_probe(ctx, request).await?;
+         if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
+diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
+--- a/crates/engine/src/probe/tests/outbound_ip.rs
++++ b/crates/engine/src/probe/tests/outbound_ip.rs
+@@ -272,3 +272,25 @@
+     );
+     assert_eq!(answer.hits[0].proxy, "group-x");
+ }
++
++#[tokio::test]
++async fn an_echo_redirect_cannot_escape_the_source_allowlist() {
++    let env = FakeEnv::new(&["node-a"]);
++    let internal = serve_fn(|_| Resp::ok("ip=203.0.113.99")).await;
++    let location = internal.url("/private");
++    let redirect = serve(handler(move |_| {
++        Resp::status(302).header("Location", &location)
++    }))
++    .await;
++    let answer = lookup(&env.prober(), "node-a", &urls(&[&redirect]), 2000).await;
++    assert_eq!(answer.error, Some("failed"));
++    assert!(concord_common::sync::lock(&internal.requests).is_empty());
++    assert_eq!(concord_common::sync::lock(&env.dials).len(), 1);
++
++    // Refusing the redirect must still allow the next legitimate echo source.
++    let good = serve_fn(|_| Resp::ok("ip=198.51.100.8")).await;
++    let answer = lookup(&env.prober(), "node-a", &urls(&[&redirect, &good]), 2000).await;
++    assert_eq!(answer.error, None);
++    assert_eq!(answer.url, good.url(""));
++    assert!(concord_common::sync::lock(&internal.requests).is_empty());
++}

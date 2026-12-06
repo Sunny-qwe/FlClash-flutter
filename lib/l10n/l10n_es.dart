@@ -4325,7 +4325,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get coreUnavailableTip =>
-      'El núcleo no está en marcha. Inténtalo de nuevo cuando haya arrancado.';
+      'No se pudo conectar con el núcleo. Comprueba el estado de la VPN e inténtalo de nuevo.';
 
   @override
   String mixedPortReset(Object value, Object port) {
