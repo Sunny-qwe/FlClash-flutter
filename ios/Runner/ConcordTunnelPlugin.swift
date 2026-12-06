@@ -281,12 +281,16 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     else { return false }
     let policy = SecPolicyCreateSSL(true, mitmCheckHost as CFString)
     var trust: SecTrust?
-    guard SecTrustCreateWithCertificates(certificate, policy, &trust)
+    guard SecTrustCreateWithCertificates([certificate] as CFArray, policy, &trust)
             == errSecSuccess,
           let trust
     else { return false }
     var error: CFError?
-    return SecTrustEvaluateWithError(trust, &error)
+    let trusted = SecTrustEvaluateWithError(trust, &error)
+    if !trusted, let error {
+      NSLog("[ConcordTunnelPlugin] verifyMitmLeaf untrusted: \(error)")
+    }
+    return trusted
   }
 
   private func appGroupContainer() -> URL? {
@@ -1954,16 +1958,21 @@ final class CoreFrameRouter {
     guard var frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let method = frame["method"] as? String else { return nil }
     if let id = frame["id"] as? Int {
-      // Lifecycle/authoring is always the in-app session. Its initialized
-      // but stopped engine is not the VPN's engine. Watches and all live
-      // mutations stay on the actual serving tunnel Core.
+      // Lifecycle/authoring and MITM CA management always run on the in-app
+      // session (app-private home is the single source of truth; Dart mirrors
+      // ca.crt/ca.key to the App Group via mirrorMitmCAFiles). Keeping all
+      // three mitm.*Certificate methods on AppCore prevents split-brain where
+      // mitm.certificate / mitm.generateCertificate hit TunnelCore (App Group)
+      // while mitm.issueCertificate hits AppCore (app-private), causing a
+      // trusted CA to report "not installed".
       let params = frame["params"] as? [String: Any] ?? [:]
       let local: Set<String> = [
         "core.hello", "core.init", "core.capabilities",
         "config.read", "config.validate", "config.decrypt",
         "profile.inspect", "profile.outbounds", "profile.build",
         "validate.proxies", "validate.filters", "convert.subscription",
-        "convert.encodeLinks", "convert.decodeLinks", "mitm.issueCertificate",
+        "convert.encodeLinks", "convert.decodeLinks",
+        "mitm.certificate", "mitm.generateCertificate", "mitm.issueCertificate",
       ]
       let runtime = !(local.contains(method) || (method == "engine.state" && params["credit"] == nil))
       let source: Source = runtime ? current : .app

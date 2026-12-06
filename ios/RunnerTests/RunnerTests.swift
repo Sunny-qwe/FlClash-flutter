@@ -646,7 +646,8 @@ extension RunnerTests {
     let local = ["core.hello", "core.init", "core.capabilities", "config.read", "config.validate",
                  "config.decrypt", "profile.inspect", "profile.outbounds", "profile.build",
                  "validate.proxies", "validate.filters", "convert.subscription", "convert.encodeLinks",
-                 "convert.decodeLinks", "mitm.issueCertificate", "engine.state"]
+                 "convert.decodeLinks", "mitm.certificate", "mitm.generateCertificate",
+                 "mitm.issueCertificate", "engine.state"]
     for (index, method) in local.enumerated() {
       let request = try frame(["id": 700 + index, "method": method, "params": ["path": "/app/profile.yaml"]])
       let routed = try XCTUnwrap(router.outgoing(request, current: .tunnel))

@@ -170,4 +170,37 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertEqual(params["proxy"] as? String, "NodeB")
     XCTAssertEqual(params["secret"] as? String, "keep")
   }
+
+  func testBootGeneralPatchExtractsMixedPortAndScalarSettingsFromOverlay() {
+    let overlay: [String: Any] = [
+      "mixed-port": 7891,
+      "allow-lan": true,
+      "mode": "global",
+      "log-level": "debug",
+      "find-process-mode": "strict",
+      "geo-auto-update": true,
+      "geo-update-interval": 24,
+      "tun": ["enable": false] as [String: Any],
+      "external-controller": "",
+    ]
+    let patch = TunnelBootSetup.bootGeneralPatch(overlay: overlay, fallbackMixedPort: 7890)
+    XCTAssertEqual(patch["mixedPort"] as? Int, 7891)
+    XCTAssertEqual(patch["allowLan"] as? Bool, true)
+    XCTAssertEqual(patch["mode"] as? String, "global")
+    XCTAssertEqual(patch["logLevel"] as? String, "debug")
+    XCTAssertEqual(patch["findProcessMode"] as? String, "strict")
+    XCTAssertEqual(patch["geoAutoUpdate"] as? Bool, true)
+    XCTAssertEqual(patch["geoUpdateInterval"] as? Int, 24)
+    XCTAssertNil(patch["tun"])
+    XCTAssertNil(patch["externalController"])
+  }
+
+  func testBootGeneralPatchFallsBackWhenOverlayPortIsZeroOrMissing() {
+    let zeroOverlay: [String: Any] = ["mixed-port": 0]
+    let withFallback = TunnelBootSetup.bootGeneralPatch(overlay: zeroOverlay, fallbackMixedPort: 8890)
+    XCTAssertEqual(withFallback["mixedPort"] as? Int, 8890)
+
+    let withDefault = TunnelBootSetup.bootGeneralPatch(overlay: nil, fallbackMixedPort: 0)
+    XCTAssertEqual(withDefault["mixedPort"] as? Int, 7890)
+  }
 }

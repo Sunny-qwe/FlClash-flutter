@@ -1510,6 +1510,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
         }
 
+        // Apply scalar general settings (mixed-port, mode, log-level, etc.)
+        // from Flutter's forwarded profileOverlay / shared-state.json at boot
+        // so mixed-port is already listening before Dart attaches (avoids the
+        // "混合端口不能是 0，已恢复为 7890" banner on every VPN start).
+        let sharedVpnOptions = readSharedJSON(name: "shared-state.json")?["vpnOptions"] as? [String: Any]
+        let fallbackMixedPort = (sharedVpnOptions?["port"] as? NSNumber)?.intValue
+        let bootGeneralPatch = TunnelBootSetup.bootGeneralPatch(
+            overlay: profileOverlay, fallbackMixedPort: fallbackMixedPort)
+        do {
+            _ = try await sendCoreRequest(
+                method: "config.patch",
+                params: bootGeneralPatch,
+                timeoutSeconds: 15)
+            let mixedPort = (bootGeneralPatch["mixedPort"] as? Int) ?? 0
+            appendStartupStep("boot general: ok (mixedPort=\(mixedPort))")
+        } catch {
+            Self.log.error("boot general config.patch failed: \(error.localizedDescription, privacy: .public)")
+            appendStartupStep("boot general: failed: \(error)")
+        }
+
         // v0.2.128 item 2: enable the core's HTTP controller on the
         // loopback (127.0.0.1:9090) so the app can run the VPN-on
         // delay test over plain HTTP. The app<->extension JSON-RPC

@@ -33,6 +33,43 @@ struct TunnelBootSetup {
     return ["profile": profile, "selection": selection]
   }
 
+  /// Extracts safe scalar general settings from the forwarded Flutter profile
+  /// overlay for a startup `config.patch`. Concord's `ProfileRef` carries only
+  /// `path`, so `profile.overlay` is ignored during boot `config.apply`,
+  /// leaving `mixed-port` at 0 when raw subscription YAML omits it and causing
+  /// Dart to flash "混合端口不能是 0，已恢复为 7890" on attach.
+  static func bootGeneralPatch(
+    overlay: [String: Any]?,
+    fallbackMixedPort: Int? = nil
+  ) -> [String: Any] {
+    var patch: [String: Any] = [:]
+    let overlayPort = (overlay?["mixed-port"] as? NSNumber)?.intValue
+    let usableOverlayPort = overlayPort.flatMap { (1...65535).contains($0) ? $0 : nil }
+    let usableFallbackPort = fallbackMixedPort.flatMap { (1...65535).contains($0) ? $0 : nil }
+    patch["mixedPort"] = usableOverlayPort ?? usableFallbackPort ?? 7890
+    if let allowLan = overlay?["allow-lan"] as? Bool {
+      patch["allowLan"] = allowLan
+    }
+    if let mode = overlay?["mode"] as? String, !mode.isEmpty {
+      patch["mode"] = mode
+    }
+    if let logLevel = overlay?["log-level"] as? String, !logLevel.isEmpty {
+      patch["logLevel"] = logLevel
+    }
+    if let findProcessMode = overlay?["find-process-mode"] as? String,
+       !findProcessMode.isEmpty {
+      patch["findProcessMode"] = findProcessMode
+    }
+    if let geoAutoUpdate = overlay?["geo-auto-update"] as? Bool {
+      patch["geoAutoUpdate"] = geoAutoUpdate
+    }
+    if let geoUpdateInterval = (overlay?["geo-update-interval"] as? NSNumber)?.intValue,
+       geoUpdateInterval > 0 {
+      patch["geoUpdateInterval"] = geoUpdateInterval
+    }
+    return patch
+  }
+
   /// Protects the extension's loopback controller and inherited utun runner
   /// when forwarding app JSON-RPC requests (`config.patch` / `config.apply`)
   /// into the PacketTunnel Core:
