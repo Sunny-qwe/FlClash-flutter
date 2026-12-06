@@ -1,0 +1,190 @@
+diff --git a/crates/mitm/src/quickjs/bytecode.rs b/crates/mitm/src/quickjs/bytecode.rs
+index a071ab5..fbeef8e 100644
+--- a/crates/mitm/src/quickjs/bytecode.rs
++++ b/crates/mitm/src/quickjs/bytecode.rs
+@@ -93,6 +93,35 @@ pub(super) fn run(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<(), Thrown> {
+     Ok(())
+ }
+ 
++/// Evaluates global script `source` directly in `ctx` without bytecode round-tripping,
++/// preserving QuickJS's function source strings so `Function.prototype.toString()` returns
++/// the real source body instead of `[bytecode]`.
++#[allow(
++    unsafe_code,
++    reason = "rquickjs 0.14 has no safe call matching JS_Eval global bytecode execution"
++)]
++pub(super) fn eval_source(ctx: &Ctx<'_>, source: &str) -> Result<(), Thrown> {
++    let text = std::ffi::CString::new(source).map_err(failed)?;
++    let raw = ctx.as_raw().as_ptr();
++    let flags = qjs::JS_EVAL_TYPE_GLOBAL as i32;
++    // SAFETY: `text` is NUL-terminated and outlives JS_Eval; the returned value is checked
++    // for an exception and immediately released.
++    unsafe {
++        let result = qjs::JS_Eval(
++            raw,
++            text.as_ptr(),
++            source.len() as _,
++            c"eval_script".as_ptr(),
++            flags,
++        );
++        if qjs::JS_IsException(result) {
++            return Err(thrown(ctx));
++        }
++        drop(Value::from_raw(ctx.clone(), result));
++    }
++    Ok(())
++}
++
+ fn thrown(ctx: &Ctx<'_>) -> Thrown {
+     let value = ctx.catch();
+     Thrown(match value.as_exception() {
+diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
+index 20e98bc..8c3152d 100644
+--- a/crates/mitm/src/quickjs/prelude.js
++++ b/crates/mitm/src/quickjs/prelude.js
+@@ -346,6 +346,24 @@
+     return emit();
+   };
+ 
++  // Headless MITM has no JS debugger; avoid compiling hundreds of throwaway
++  // `new Function('debugger')` bodies per request inside obfuscator.io guards.
++  const OrigFunction = global.Function;
++  const NOOP_DEBUGGER = function () {};
++  const FastFunction = function Function(...args) {
++    if (args.length === 1 && typeof args[0] === 'string' && args[0].trim() === 'debugger') {
++      return NOOP_DEBUGGER;
++    }
++    return OrigFunction(...args);
++  };
++  FastFunction.prototype = OrigFunction.prototype;
++  Object.defineProperty(OrigFunction.prototype, 'constructor', {
++    value: FastFunction,
++    writable: true,
++    configurable: true,
++  });
++  global.Function = FastFunction;
++
+   const timers = new Map();
+   let nextTimer = 0;
+   const scheduleTimer = (callback, delay, args, repeat) => {
+diff --git a/crates/mitm/src/quickjs/run.rs b/crates/mitm/src/quickjs/run.rs
+index 4919964..2af125d 100644
+--- a/crates/mitm/src/quickjs/run.rs
++++ b/crates/mitm/src/quickjs/run.rs
+@@ -318,18 +318,29 @@ fn encode(payload: &impl Serialize, lease: Option<BodyLease>) -> Result<Input, S
+     })
+ }
+ 
++/// Obfuscated scripts (e.g. javascript-obfuscator's `debugProtection` and `selfDefending`)
++/// inspect `fn.toString()` / `fn + 'input'`. QuickJS bytecode (`JS_WriteObject`) strips
++/// function source strings (`[bytecode]`), which trips those checks into `while (true) {}`
++/// infinite loops. Evaluate such scripts directly from source so `toString()` stays intact.
++fn preserves_source(source: &str) -> bool {
++    source.contains("debugger") || source.contains("toString") || source.contains("obfuscator")
++}
++
+ /// A script's source and, once a run has compiled it, its bytecode.
+ pub(super) struct Compiled {
+     source: String,
+     pub(super) quantumult: bool,
++    preserve_source: bool,
+     bytecode: std::sync::Mutex<Option<Arc<[u8]>>>,
+ }
+ 
+ impl Compiled {
+     pub(super) fn new(quantumult: bool, source: String) -> Compiled {
++        let preserve_source = preserves_source(&source);
+         Compiled {
+             source,
+             quantumult,
++            preserve_source,
+             bytecode: std::sync::Mutex::new(None),
+         }
+     }
+@@ -644,7 +655,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
+     // inside one concurrency slot, and enforce the same per-slot memory limit during compile.
+     let prelude =
+         super::bytecode::prelude(setup.program.quantumult, limit).map_err(|e| fail(e.into()))?;
+-    let program = setup.program.bytecode(limit).map_err(|e| fail(e.into()))?;
++    let program = if setup.program.preserve_source {
++        None
++    } else {
++        Some(setup.program.bytecode(limit).map_err(|e| fail(e.into()))?)
++    };
+ 
+     let runtime = Runtime::new().map_err(|err| fail(err.to_string()))?;
+     if limit > 0 {
+@@ -664,7 +679,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
+     let started = context.with(|ctx| -> Result<(), String> {
+         install(&ctx, &state, &setup, input).map_err(|err| err.to_string())?;
+         super::bytecode::run(&ctx, &prelude)?;
+-        match super::bytecode::run(&ctx, &program) {
++        let exec = match &program {
++            Some(bytes) => super::bytecode::run(&ctx, bytes),
++            None => super::bytecode::eval_source(&ctx, &setup.program.source),
++        };
++        match exec {
+             Err(thrown) if state.done.borrow().is_none() => Err(thrown.into()),
+             _ => Ok(()),
+         }
+diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
+index 3e88c31..88e8dba 100644
+--- a/crates/mitm/src/quickjs/tests.rs
++++ b/crates/mitm/src/quickjs/tests.rs
+@@ -1713,6 +1713,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {
+     assert_eq!(res.body.as_deref(), Some(b"3".as_slice()));
+ }
+ 
++#[tokio::test]
++async fn obfuscator_to_string_and_debugger_guard_complete_fast() {
++    let rig = rig();
++    let script = r#"
++        function guard(ret) {
++            function check(counter) {
++                if (typeof counter === 'string') {
++                    return (function () {}).constructor('while (true) {}').apply('counter');
++                }
++                if (('' + counter / counter).length !== 1 || counter % 20 === 0) {
++                    (function () { return true; }).constructor('debugger').call('action');
++                } else {
++                    (function () { return false; }).constructor('debugger').apply('stateObject');
++                }
++                check(++counter);
++            }
++            try {
++                if (ret) return check;
++                check(0);
++            } catch (e) {}
++        }
++        const reg1 = new RegExp('function\\s+check\\s*\\(\\s*counter\\s*\\)');
++        const reg2 = new RegExp('\\+\\+\\s*counter', 'i');
++        const fn = guard('init');
++        if (!reg1.test(fn + 'chain') || !reg2.test(fn + 'input')) {
++            fn('0');
++        } else {
++            guard();
++        }
++        setInterval(() => guard(), 4000);
++        // Ensure real Function(...) calls still work normally.
++        const sum = (function () {}).constructor('a', 'b', 'return a + b')(20, 22);
++        $done({ body: 'ok:' + sum });
++    "#;
++    let started = std::time::Instant::now();
++    let res = tokio::time::timeout(
++        Duration::from_secs(5),
++        run(&rig, script, response_invocation()),
++    )
++    .await
++    .expect("obfuscator guard must not hang in while(true)")
++    .unwrap();
++    assert_eq!(res.body.as_deref(), Some(b"ok:42".as_slice()));
++    assert!(
++        started.elapsed() < Duration::from_secs(2),
++        "obfuscator guard took too long: {:?}",
++        started.elapsed()
++    );
++}
++
+ fn input_pool() -> std::sync::Arc<crate::body_pool::BodyPool> {
+     crate::body_pool::BodyPool::new(1 << 20)
+ }

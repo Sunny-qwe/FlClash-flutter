@@ -441,14 +441,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // memory limit (historically ~15 MB, reported ~50 MB more
     // recently); Jetsam kills the tunnel when it is exceeded.
     private var memoryPressureSource: DispatchSourceMemoryPressure?
-    /// Proactive memory-shedding watermark: OS memory-pressure events can
-    /// arrive too late on iOS NetworkExtension (after RSS has already spiked
-    /// past 60 MB). When `residentMemoryBytes()` crosses 44 MiB on a fast
-    /// tick, shed caches via `core.releaseMemory` at most once per 30 s.
-    private let memoryShedWatermarkBytes: UInt64 = 44 * 1_048_576
+    /// Local diagnostics-buffer watermark: trim Swift-side buffers when RSS
+    /// crosses 55 MiB (at most once per 30 s). Never calls `core.releaseMemory`
+    /// here because that resets live outbound proxy sessions; OS
+    /// `memoryPressureSource` handles real Jetsam pressure instead.
+    private let memoryShedWatermarkBytes: UInt64 = 55 * 1_048_576
     private let memoryShedCooldownSeconds: TimeInterval = 30
     private var lastMemoryShedAt: Date?
-    private var memoryShedInFlight = false
 
     private struct PendingRequest {
         /// The app's original request id, if this request came from
@@ -1221,7 +1220,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         thermalState = "nominal"
         thermalTransitions.removeAll()
         lastMemoryShedAt = nil
-        memoryShedInFlight = false
     }
 
     /// What one start boots from, and where it came from (for the startup diagnostic).
@@ -2960,12 +2958,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         memoryPressureSource = source
     }
 
-    /// Proactive watermark guard (runs on coreQueue from fastSampleTick):
-    /// trims local diagnostics buffers and asks the core to release idle
-    /// caches before RSS approaches the iOS NetworkExtension Jetsam ceiling.
+    /// Local buffer-trimming watermark guard (runs on coreQueue from
+    /// fastSampleTick): trims Swift diagnostics buffers without resetting
+    /// live outbound proxy sessions.
     private func maybeShedMemoryForWatermark() {
-        guard !memoryShedInFlight,
-              let rss = residentMemoryBytes(),
+        guard let rss = residentMemoryBytes(),
               rss >= memoryShedWatermarkBytes else { return }
         let now = Date()
         if let last = lastMemoryShedAt,
@@ -2973,25 +2970,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         lastMemoryShedAt = now
-        memoryShedInFlight = true
-        let rssMB = Int(rss / 1_048_576)
-        Self.log.error("memory watermark reached (\(rssMB, privacy: .public) MB >= 44 MB); trimming buffers and calling core.releaseMemory")
         if logBuffer.count > 50 { logBuffer.removeFirst(logBuffer.count - 50) }
         if dnsBuffer.count > 50 { dnsBuffer.removeFirst(dnsBuffer.count - 50) }
         if eventBuffer.count > 50 { eventBuffer.removeFirst(eventBuffer.count - 50) }
         if endedBuffer.count > 50 { endedBuffer.removeLast(endedBuffer.count - 50) }
-        Task { [weak self] in
-            guard let self else { return }
-            defer {
-                self.coreQueue.async { self.memoryShedInFlight = false }
-            }
-            do {
-                _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:], timeoutSeconds: 10)
-                Self.log.info("proactive core.releaseMemory done (was \(rssMB, privacy: .public) MB)")
-            } catch {
-                Self.log.error("proactive core.releaseMemory failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
     }
 
     // MARK: - Config B1: re-start the TUN runner after a live apply/patch
