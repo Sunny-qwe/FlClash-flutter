@@ -127,9 +127,16 @@ enum OnDemandManager {
   /// itself. The rules are re-installed on the next manual start
   /// (Dart `CoreIos.startListener` re-applies them when the switch
   /// is on).
-  static func suspendRules() {
+  static func suspendRules(completion: @escaping () -> Void = {}) {
     loadManager { managerResult in
-      guard case .success(let manager) = managerResult else { return }
+      guard case .success(let manager) = managerResult else {
+        DispatchQueue.main.async { completion() }
+        return
+      }
+      guard manager.isOnDemandEnabled || !(manager.onDemandRules?.isEmpty ?? true) else {
+        DispatchQueue.main.async { completion() }
+        return
+      }
       manager.onDemandRules = []
       manager.isOnDemandEnabled = false
       manager.saveToPreferences { error in
@@ -138,6 +145,7 @@ enum OnDemandManager {
             "[OnDemandManager] suspend save failed: \(error.localizedDescription)"
           )
         }
+        DispatchQueue.main.async { completion() }
       }
     }
   }

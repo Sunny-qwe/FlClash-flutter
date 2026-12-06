@@ -1109,7 +1109,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     context: context,
                     configURL: boot.configURL,
                     profileOverlay: boot.overlay,
-                    selection: boot.selection)
+                    selection: boot.selection,
+                    bootOptions: boot.options)
                 try await self.startRPCMailbox()
                 self.recordStartup("running")
                 completionHandler(nil)
@@ -1217,6 +1218,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let configURL: URL
         let overlay: [String: Any]?
         let selection: [String: String]
+        let options: [String: Any]?
         let source: String
     }
 
@@ -1281,6 +1283,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             configURL: staged.configURL,
             overlay: staged.overlay,
             selection: staged.selection,
+            options: staged.options,
             source: "forwarded")
     }
 
@@ -1293,7 +1296,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func stageForwardedProfile(
         _ profile: String,
         setupParamsData: Data
-    ) -> (configURL: URL, overlay: [String: Any]?, selection: [String: String])? {
+    ) -> (configURL: URL, overlay: [String: Any]?, selection: [String: String], options: [String: Any]?)? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID),
               var setupJson = try? JSONSerialization.jsonObject(
@@ -1325,7 +1328,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return nil
         }
         let setup = TunnelBootSetup(setup: setupJson)
-        return (configURL: configURL, overlay: setup.overlay, selection: setup.selection)
+        return (configURL: configURL, overlay: setup.overlay, selection: setup.selection, options: setup.options)
     }
 
     /// The previous start's staging: the setupParams it arrived with
@@ -1350,10 +1353,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else {
             return nil
         }
+        let setup = TunnelBootSetup(setup: setupJson)
         return BootProfile(
             configURL: configURL,
-            overlay: TunnelBootSetup(setup: setupJson).overlay,
-            selection: TunnelBootSetup(setup: setupJson).selection,
+            overlay: setup.overlay,
+            selection: setup.selection,
+            options: setup.options,
             source: "staged")
     }
 
@@ -1361,7 +1366,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         context: UnsafeMutableRawPointer,
         configURL: URL,
         profileOverlay: [String: Any]?,
-        selection: [String: String]
+        selection: [String: String],
+        bootOptions: [String: Any]? = nil
     ) async throws {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else {
@@ -1424,24 +1430,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // The MITM + DNS overlays come from mitm.json / dns.json when the
         // user configured them in the app (see header comment).
         var applyParams = TunnelBootSetup.applyParams(
-            configURL: configURL, overlay: profileOverlay, selection: selection)
-        // The same overlay the live re-apply path merges (see
-        // buildApplyOverlay): startup and live applies must see
-        // identical fragments, or the B1 fingerprint below would
-        // report a change on the first live apply when nothing moved.
-        let overlay = buildApplyOverlay()
-        if !overlay.isEmpty {
-            applyParams["overlay"] = overlay
+            configURL: configURL,
+            overlay: profileOverlay,
+            selection: selection,
+            options: bootOptions,
+            homePath: container.path)
+        // Merge any legacy shared-file overrides on top of the forwarded
+        // overlay (preserving Flutter's built mitm / dns / rules / hosts /
+        // sniffer / mixed-port when no legacy files exist).
+        let legacyOverlay = buildApplyOverlay()
+        if !legacyOverlay.isEmpty {
+            var merged = (applyParams["overlay"] as? [String: Any]) ?? [:]
+            for (key, value) in legacyOverlay {
+                merged[key] = value
+            }
+            applyParams["overlay"] = merged
         }
-        // MITM capture: the core's engine.set_capture reads the
-        // `mitmCapture` wire key from config.apply's `options`
-        // (upstream crates/proto/src/types/config.rs Options, camelCase
-        // via the dto! macro; api.json $defs/Options). The Settings
-        // capture switch only writes mitm.json's "capture" flag, so
-        // the flag has to travel here — otherwise capture is never on.
+        let overlay = (applyParams["overlay"] as? [String: Any]) ?? [:]
+        // MITM capture: keep Flutter's forwarded options (mitmCapture, testUrl,
+        // skipCertVerify, delayTestTimeout) and fold legacy mitm.json capture
+        // only when present.
         if let mitmJSON = readSharedJSON(name: mitmFileName),
            let capture = mitmJSON["capture"] as? Bool {
-            applyParams["options"] = ["mitmCapture": capture]
+            var mergedOptions = (applyParams["options"] as? [String: Any]) ?? [:]
+            mergedOptions["mitmCapture"] = capture
+            applyParams["options"] = mergedOptions
         }
         do {
             _ = try await sendCoreRequest(method: "config.apply", params: applyParams, timeoutSeconds: 60)
@@ -1982,32 +1995,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         // Protect the extension's internal loopback controller (127.0.0.1:9090
-        // + tunnel-controller.json) and inherited utun runner from Flutter's
-        // desktop host/tun defaults carried on forwarded config.patch /
-        // config.apply requests.
-        request = TunnelBootSetup.sanitizeForwardedRequest(request)
-        // config.apply with no overlay gets the MITM + DNS overlays
-        // merged in from the shared mitm.json / module-mitm.json /
-        // dns.json (see header comment). A request that already
-        // carries an overlay is forwarded untouched.
-        if (request["method"] as? String) == "config.apply" && request["overlay"] == nil {
-            let overlay = buildApplyOverlay()
-            if !overlay.isEmpty {
-                request["overlay"] = overlay
-            }
-        }
-        // Live re-apply: the app's config.apply params carry options
-        // with mitmCapture always false (ConcordConfigOptions default;
-        // nothing in the app sets it). Merge the mitm.json capture flag
-        // in so a live re-apply honours the capture switch too, keeping
-        // any other option keys the app sent.
+        // + tunnel-controller.json), inherited utun runner, and provider cache
+        // paths from Flutter's desktop host/tun/sandbox defaults carried on
+        // forwarded config.patch / config.apply requests.
+        let appGroupPath = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID)?.path
+        request = TunnelBootSetup.sanitizeForwardedRequest(request, homePath: appGroupPath)
+        // config.apply with no overlay gets legacy MITM + DNS overlays merged
+        // into params.overlay (not top-level request). A request that already
+        // carries params.overlay is forwarded untouched.
         if (request["method"] as? String) == "config.apply" {
-            var options = (request["options"] as? [String: Any]) ?? [:]
+            var params = (request["params"] as? [String: Any]) ?? [:]
+            if params["overlay"] == nil {
+                let overlay = buildApplyOverlay()
+                if !overlay.isEmpty {
+                    params["overlay"] = overlay
+                }
+            }
             if let mitmJSON = readSharedJSON(name: mitmFileName),
                let capture = mitmJSON["capture"] as? Bool {
+                var options = (params["options"] as? [String: Any]) ?? [:]
                 options["mitmCapture"] = capture
+                params["options"] = options
             }
-            request["options"] = options
+            request["params"] = params
         }
         // delay.run is a stream, not a plain request: forward it, then
         // register the accumulator on the sub it returns so its Result /

@@ -736,13 +736,14 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       result(true)
       return
     }
-    // An explicit stop must win over On-Demand: suspend the installed
-    // rules first, or iOS restarts the tunnel on the next network
-    // change (Swift v0.2.31 "VPN 关不了"). The Dart side re-arms them
-    // on the next manual start (`CoreIos.startListener`).
-    OnDemandManager.suspendRules()
-    manager.connection.stopVPNTunnel()
-    result(true)
+    // An explicit stop must win over On-Demand: wait for the suspended rules
+    // to finish saving before stopping the tunnel, or iOS immediately restarts
+    // the tunnel while isOnDemandEnabled is still true (Swift v0.2.31 "VPN 关不了").
+    // The Dart side re-arms them on the next manual start (`CoreIos.startListener`).
+    OnDemandManager.suspendRules {
+      manager.connection.stopVPNTunnel()
+      result(true)
+    }
   }
 
   private func handleSend(
@@ -1639,28 +1640,37 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     _ manager: NETunnelProviderManager,
     completion: @escaping (Result<NETunnelProviderManager, Error>) -> Void
   ) {
-    manager.isEnabled = true
-    if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
-      proto.disconnectOnSleep = false
-      Self.applyNetworkSwitches(to: proto)
-    }
-    manager.saveToPreferences { error in
-      if let error {
-        self.lastManagerErrorStep = "arm saveToPreferences"
+    // Reload preferences first so any On-Demand rules saved by OnDemandManager
+    // on its separate manager instance are preserved instead of overwritten.
+    manager.loadFromPreferences { preLoadError in
+      if let preLoadError {
         NSLog(
-          "[ConcordTunnelPlugin] arm saveToPreferences failed: \(Self.startErrorDetail(for: error))"
+          "[ConcordTunnelPlugin] pre-arm loadFromPreferences failed (tolerated): \(Self.startErrorDetail(for: preLoadError))"
         )
-        completion(.failure(error))
-        return
       }
-      manager.loadFromPreferences { error in
+      manager.isEnabled = true
+      if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
+        proto.disconnectOnSleep = false
+        Self.applyNetworkSwitches(to: proto)
+      }
+      manager.saveToPreferences { error in
         if let error {
-          // Tolerant: the in-memory manager is still usable.
+          self.lastManagerErrorStep = "arm saveToPreferences"
           NSLog(
-            "[ConcordTunnelPlugin] arm loadFromPreferences failed (tolerated): \(Self.startErrorDetail(for: error))"
+            "[ConcordTunnelPlugin] arm saveToPreferences failed: \(Self.startErrorDetail(for: error))"
           )
+          completion(.failure(error))
+          return
         }
-        completion(.success(manager))
+        manager.loadFromPreferences { error in
+          if let error {
+            // Tolerant: the in-memory manager is still usable.
+            NSLog(
+              "[ConcordTunnelPlugin] arm loadFromPreferences failed (tolerated): \(Self.startErrorDetail(for: error))"
+            )
+          }
+          completion(.success(manager))
+        }
       }
     }
   }

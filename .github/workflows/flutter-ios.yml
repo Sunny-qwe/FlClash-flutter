@@ -392,3 +392,44 @@ jobs:
           path: build/ios/iphoneos/Runner.app.dSYM
           retention-days: 30
           if-no-files-found: warn
+
+  release:
+    name: Publish GitHub Release
+    needs: [dart-checks, controller-checks, unsigned-ipa]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download unsigned IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: FlClash-unsigned
+          path: release-assets
+
+      - name: Publish Release with IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          FULL_VERSION="$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}')"
+          VERSION="${FULL_VERSION%%+*}"
+          TAG="v${VERSION}"
+          ASSET="release-assets/FlClash-unsigned_${VERSION}.ipa"
+          cp release-assets/FlClash-unsigned.ipa "$ASSET"
+          SHA256="$(sha256sum "$ASSET" | awk '{print $1}')"
+          NOTES="$(printf '## FlClash iOS %s\n\n- Build: `%s`\n- Commit: `%s` (%s)\n- Asset: `FlClash-unsigned_%s.ipa`\n- SHA-256: `%s`\n' \
+            "$TAG" "$FULL_VERSION" "${GITHUB_SHA::7}" "${GITHUB_REF_NAME}" "$VERSION" "$SHA256")"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --title "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes "$NOTES" \
+              --generate-notes
+          fi

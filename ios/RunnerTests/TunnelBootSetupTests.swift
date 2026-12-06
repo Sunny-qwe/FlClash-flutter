@@ -43,11 +43,14 @@ final class TunnelBootSetupTests: XCTestCase {
     let setup = TunnelBootSetup(setup: try object(Data(setupString.utf8)))
     XCTAssertEqual(setup.overlay.map { $0 as NSDictionary }, overlay as NSDictionary)
     XCTAssertEqual(setup.selection, ["Proxy": "本次新节点", "Fallback": "DIRECT"])
-    let apply = TunnelBootSetup.applyParams(configURL: staged, overlay: setup.overlay, selection: setup.selection)
+    let apply = TunnelBootSetup.applyParams(
+      configURL: staged, overlay: setup.overlay, selection: setup.selection, options: setup.options)
     let profile = try XCTUnwrap(apply["profile"] as? [String: Any])
     XCTAssertEqual(profile["path"] as? String, staged.path)
     XCTAssertNotEqual(profile["path"] as? String, source.path)
-    XCTAssertEqual(profile["overlay"] as? NSDictionary, overlay as NSDictionary)
+    XCTAssertNil(profile["overlay"], "Concord ProfileRef only accepts path; overlay must be top-level")
+    XCTAssertEqual(apply["overlay"] as? NSDictionary, overlay as NSDictionary)
+    XCTAssertEqual((apply["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
     XCTAssertEqual(apply["selection"] as? [String: String], ["Proxy": "本次新节点", "Fallback": "DIRECT"])
     XCTAssertFalse((apply["selection"] as? [String: String])?.values.contains("persisted-old-node") ?? true)
   }
@@ -66,9 +69,12 @@ final class TunnelBootSetupTests: XCTestCase {
     ]
     try json(staged).write(to: setupURL, options: .atomic)
     let setup = TunnelBootSetup(setup: try object(Data(contentsOf: setupURL)))
-    let apply = TunnelBootSetup.applyParams(configURL: config, overlay: setup.overlay, selection: setup.selection)
+    let apply = TunnelBootSetup.applyParams(
+      configURL: config, overlay: setup.overlay, selection: setup.selection, options: setup.options)
     XCTAssertEqual(apply["selection"] as? [String: String], ["Proxy": "forwarded-node", "日本组": "节点B"])
-    XCTAssertEqual((apply["profile"] as? [String: Any])?["overlay"] as? NSDictionary, overlay as NSDictionary)
+    XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
+    XCTAssertEqual(apply["overlay"] as? NSDictionary, overlay as NSDictionary)
+    XCTAssertEqual((apply["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
     XCTAssertEqual((apply["profile"] as? [String: Any])?["path"] as? String, config.path)
     XCTAssertNil(apply["base"], "config.apply takes profile, not the startup-only base key")
   }
@@ -79,6 +85,7 @@ final class TunnelBootSetupTests: XCTestCase {
                                            overlay: setup.overlay, selection: setup.selection)
     XCTAssertEqual(apply["selection"] as? [String: String], [:])
     XCTAssertEqual((apply["profile"] as? [String: Any])?["path"] as? String, "/new/config.yaml")
+    XCTAssertNil(apply["overlay"])
     XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
   }
 
@@ -86,9 +93,11 @@ final class TunnelBootSetupTests: XCTestCase {
     let setup = TunnelBootSetup(setup: ["base": ["overlay": "invalid"], "selection": ["Proxy": 42]])
     XCTAssertNil(setup.overlay)
     XCTAssertTrue(setup.selection.isEmpty)
+    XCTAssertNil(setup.options)
     let apply = TunnelBootSetup.applyParams(configURL: URL(fileURLWithPath: "/new/config.yaml"),
                                            overlay: setup.overlay, selection: setup.selection)
     XCTAssertEqual(apply["selection"] as? [String: String], [:])
+    XCTAssertNil(apply["overlay"])
     XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
   }
 
@@ -202,5 +211,48 @@ final class TunnelBootSetupTests: XCTestCase {
 
     let withDefault = TunnelBootSetup.bootGeneralPatch(overlay: nil, fallbackMixedPort: 0)
     XCTAssertEqual(withDefault["mixedPort"] as? Int, 7890)
+  }
+
+  func testSanitizeOverlayRewritesAppSandboxHttpProviderPathsToRelative() throws {
+    let httpProxy: [String: Any] = [
+      "type": "http",
+      "url": "https://example.com/sub.yaml",
+      "path": "/var/mobile/Containers/Data/Application/APP-UUID/Library/Application Support/profiles/providers/1/proxies/abc123",
+    ]
+    let groupRule: [String: Any] = [
+      "type": "http",
+      "url": "https://example.com/rules.yaml",
+      "path": "/var/mobile/Containers/Shared/AppGroup/GRP-UUID/providers/1/rules/keepme",
+    ]
+    let inlineRule: [String: Any] = [
+      "type": "inline",
+      "payload": ["DOMAIN,example.com"],
+    ]
+    let otherHttpRule: [String: Any] = [
+      "type": "http",
+      "url": "https://example.com/other.yaml",
+      "path": "/var/mobile/Containers/Data/Application/APP-UUID/tmp/cache.yaml",
+    ]
+    let overlay: [String: Any] = [
+      "mitm": ["enable": true] as [String: Any],
+      "proxy-providers": ["sub": httpProxy] as [String: Any],
+      "rule-providers": [
+        "inGroup": groupRule,
+        "inline": inlineRule,
+        "other": otherHttpRule,
+      ] as [String: Any],
+    ]
+    let sanitized = TunnelBootSetup.sanitizeOverlayForTunnel(
+      overlay,
+      homePath: "/var/mobile/Containers/Shared/AppGroup/GRP-UUID")
+    let proxyProviders = try XCTUnwrap(sanitized["proxy-providers"] as? [String: Any])
+    let sub = try XCTUnwrap(proxyProviders["sub"] as? [String: Any])
+    XCTAssertEqual(sub["path"] as? String, "providers/1/proxies/abc123")
+    let ruleProviders = try XCTUnwrap(sanitized["rule-providers"] as? [String: Any])
+    XCTAssertEqual((ruleProviders["inGroup"] as? [String: Any])?["path"] as? String,
+                   "/var/mobile/Containers/Shared/AppGroup/GRP-UUID/providers/1/rules/keepme")
+    XCTAssertNotNil(ruleProviders["inline"])
+    XCTAssertNil((ruleProviders["other"] as? [String: Any])?["path"])
+    XCTAssertEqual((sanitized["mitm"] as? [String: Any])?["enable"] as? Bool, true)
   }
 }
