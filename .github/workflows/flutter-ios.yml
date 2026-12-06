@@ -1,7 +1,8 @@
 # Concord Flutter iOS — GitHub Actions build
 # Runs on macOS runners because iOS builds need Xcode / iOS SDK.
 # Builds the REAL Concord core (same pin and base patches 01–13 as SwiftUI,
-# plus the reviewed egress patches 14–15; see core/README.md), packages the
+# plus the reviewed egress patches 14–15 and test-only adaptation 16;
+# see core/README.md), packages the
 # ConcordCore.framework, builds the FFI wrapper, then `flutter build ios`
 # (unsigned) -> ad-hoc sign -> unsigned
 # IPA for SideKite re-signing. The signed job mirrors the SwiftUI signed
@@ -111,6 +112,10 @@ jobs:
       - name: Test outbound echo redirect isolation
         working-directory: core/upstream
         run: cargo test -p concord-engine an_echo_redirect_cannot_escape_the_source_allowlist
+
+      - name: Test all native outbound IP probe behaviors
+        working-directory: core/upstream
+        run: cargo test -p concord-engine probe::tests::outbound_ip
 
   unsigned-ipa:
     name: Build unsigned IPA

@@ -496,8 +496,10 @@ extension CoreRPCMailbox {
                 output = (try? JSONSerialization.data(withJSONObject: value)) ?? output
               }
               if let id = originalID, (value?["result"] as? [String: Any])?["sub"] == nil,
-                 let mapping = self.mappings.removeValue(forKey: self.key(item.generation, id)), uncertain {
-                self.cancel(mapping, nonce: item.nonce, now: Date().timeIntervalSince1970)
+                 let mapping = self.mappings.removeValue(forKey: self.key(item.generation, id)) {
+                // Every terminal unary releases its mapping; only an unknown
+                // outcome also needs a best-effort native cancellation.
+                if uncertain { self.cancel(mapping, nonce: item.nonce, now: Date().timeIntervalSince1970) }
               }
               if !control && output.isEmpty {
                 self.replyFailure(item, message: "Tunnel RPC returned no reply; execution outcome may be unknown", uncertain: true)

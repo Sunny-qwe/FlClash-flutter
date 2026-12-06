@@ -116,6 +116,33 @@ final class CoreRPCMailboxTests: XCTestCase {
     }
   }
 
+  func testTerminalUnaryMappingsAreReclaimedBeyondTheCapacity() throws {
+    let f = try Fixture(); defer { f.close() }
+    let count = CoreRPCMailbox.maximumPending * 4 + 1
+    var nativeIDs = Set<Int>()
+    for index in 0..<count {
+      var outcome: Result<Data?, Error>?
+      // Reuse an App ID, too: a completed unary must not reserve it forever.
+      let id = 17
+      try f.client.send(json(["id": id, "method": "config.general"])) { outcome = $0 }
+      f.drain()
+      XCTAssertEqual(f.calls.count, index + 1, "Mapping capacity exhausted after \(index) completions")
+      guard f.calls.count == index + 1 else { return }
+      let native = try XCTUnwrap(try object(f.calls[index].data)["id"] as? Int)
+      XCTAssertTrue(nativeIDs.insert(native).inserted)
+      let body: [String: Any] = index.isMultiple(of: 2)
+        ? ["id": native, "result": ["mode": "rule"]]
+        : ["id": native, "error": ["code": -32001, "message": "known native error"]]
+      f.finish(index, try json(body))
+      f.client.poll()
+      var expected = body; expected["id"] = id
+      XCTAssertEqual(try value(outcome) as NSDictionary, expected as NSDictionary)
+      XCTAssertEqual(f.server.activeCount, 0)
+      XCTAssertEqual(f.client.pendingCount, 0)
+    }
+    XCTAssertEqual(f.calls.count, count, "Known unary outcomes must not trigger cancellation")
+  }
+
   func testSingleUnaryFIFOIsAWriteBarrierUntilFirstCompletion() throws {
     let f = try Fixture(); defer { f.close() }
     var completed: [Int] = []

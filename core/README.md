@@ -1,13 +1,14 @@
 # Core — shared Rust Concord core
 
 This directory pins the same Concord commit and base patches 01–13 as the
-SwiftUI app. Patches **14–15 are local Flutter-fork additions** for real
-outbound-IP/route-check controller calls and echo-redirect isolation; the
+SwiftUI app. Patches **14–16 are local Flutter-fork additions** for real
+outbound-IP/route-check controller calls, echo-redirect isolation and test
+signature adaptation; the
 resulting core is no longer byte-identical to the SwiftUI baseline.
 
 Sync rule: when importing a new base from concord-ios, update
 `UPSTREAM_REF`, re-copy base `patches/`, `tools/` and
-`rust/concord-ios-ffi/`, and **review/rebase local patches 14–15 explicitly**.
+`rust/concord-ios-ffi/`, and **review/rebase local patches 14–16 explicitly**.
 Do not silently overwrite local fixes or claim identical core binaries.
 The two layout/path adaptations are noted below.
 
@@ -16,7 +17,7 @@ The two layout/path adaptations are noted below.
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
   `39f7d9d71ba7b26a62f0ae9fda3763f50ea75355` (concord-net/concord).
   CI checks the checkout's HEAD against this file before applying patches.
-- `patches/` — 15 patches, applied in order (`01`–`15`). Base `01`–`13`
+- `patches/` — 16 patches, applied in order (`01`–`16`). Base `01`–`13`
   match concord-ios (the historical `patches/README.md` describes the base):
   `01` bins/ios crate (`cdylib` + `rlib`, the `concord_ios` dylib target),
   `02` packet channel, `03`–`07` iOS build fixes, `08` QUIC IPv4 fallback,
@@ -26,6 +27,8 @@ The two layout/path adaptations are noted below.
   using the same core control methods and DTOs as JSON-RPC, with offline
   real-exit integration tests; `15` prevents outbound echo redirects from
   escaping the source allowlist and includes an engine regression test.
+  `16` only adapts three remaining engine test assertions to patch 11's
+  `Result<Option<GeneralView>>` signature; it changes no production code.
 - `tools/build-tsnet-ios.sh` — builds the Tailscale Go library as a static
   archive (`libconcord_tsnet.a`) for iOS. Runs on the macOS CI runner before
   the dylib build; patch 13's `build.rs` fails loudly if the archive is
@@ -44,7 +47,7 @@ The two layout/path adaptations are noted below.
 ## Build order (CI)
 
 1. Checkout upstream Concord at `UPSTREAM_REF` into `core/upstream/`.
-2. `git apply` all 15 patches in order.
+2. `git apply` all 16 patches in order.
 3. Install CA certificates (`tools/fetch-ca-bundle.sh`).
 4. Setup Go 1.27.3, run `core/tools/build-tsnet-ios.sh`.
 5. `cargo build --release --target aarch64-apple-ios -p concord-ios`

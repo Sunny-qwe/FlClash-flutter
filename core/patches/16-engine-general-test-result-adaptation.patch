@@ -1,0 +1,39 @@
+Subject: [PATCH] tests: adapt remaining general assertions to fallible read
+
+Patch 11 made Engine::general return Result<Option<GeneralView>, Failure>.
+Keep the three remaining engine-unit-test assertions and unwrap the added
+Result layer; this changes tests only, not runtime behavior or patch 14/15.
+
+diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine/commit_tests.rs
+--- a/crates/engine/src/engine/commit_tests.rs
++++ b/crates/engine/src/engine/commit_tests.rs
+@@ -123,7 +123,7 @@
+         "{applied:?}"
+     );
+     assert!(
+-        engine.general().await.is_none(),
++        engine.general().await.unwrap().is_none(),
+         "the old setup applied in the next lifetime"
+     );
+     engine.shutdown().await;
+diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
+--- a/crates/engine/src/engine/tests.rs
++++ b/crates/engine/src/engine/tests.rs
+@@ -457,7 +457,7 @@
+         "{rejected:?}"
+     );
+     assert_eq!(
+-        engine.general().await.unwrap().mixed_port,
++        engine.general().await.unwrap().unwrap().mixed_port,
+         port,
+         "the rejected profile replaced the running one"
+     );
+@@ -1362,7 +1362,7 @@
+         })
+         .await;
+     assert!(matches!(refused, Err(Failure::Config(_))), "{refused:?}");
+-    assert_eq!(engine.general().await.unwrap().mixed_port, port);
++    assert_eq!(engine.general().await.unwrap().unwrap().mixed_port, port);
+     engine.shutdown().await;
+ }
+ 
