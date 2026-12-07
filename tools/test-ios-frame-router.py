@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Compile and run the real iOS Foundation helpers with macOS XCTest.
 
-No Flutter/NetworkExtension signing is needed. The router and controller helpers
-are extracted verbatim from the registered Runner source; every test file is
-kept whole, with only its unavailable app-module import removed. Other helpers
-are copied unchanged. A missing Xcode toolchain is an explicit failure, never a
-source-scan substitute for running Swift.
+No Flutter/NetworkExtension signing is needed. The router, controller and
+profile-script evaluator helpers are extracted verbatim from the registered
+Runner source; every test file is kept whole, with only its unavailable
+app-module import removed. Other helpers are copied unchanged. A missing Xcode
+toolchain is an explicit failure, never a source-scan substitute for running
+Swift.
 """
 from pathlib import Path
 import argparse
@@ -48,6 +49,21 @@ def materialize(path: Path) -> None:
     (tests / "ProductionFrameRouter.swift").write_text(
         "import Foundation\n#if canImport(Darwin)\nimport Darwin\n#endif\n"
         + source[source.index(marker):]
+    )
+    # The profile-script tests call ConcordTunnelPlugin.evaluateProfileScript,
+    # which lives on the Flutter plugin class (Flutter/NetworkExtension) and
+    # cannot be compiled on macOS. The evaluator itself only uses
+    # JavaScriptCore, so extract it verbatim into a shim of the same name.
+    evaluator_marker = "  struct ScriptEvaluationError: Error, Equatable {"
+    if source.count(evaluator_marker) != 1:
+        raise RuntimeError("Expected exactly one production ScriptEvaluationError")
+    evaluator_end = "\n  private func appGroupContainer()"
+    start = source.index(evaluator_marker)
+    end = source.index(evaluator_end, start)
+    (tests / "ProductionScriptEvaluator.swift").write_text(
+        "import Foundation\nimport JavaScriptCore\n\nenum ConcordTunnelPlugin {\n"
+        + source[start:end]
+        + "\n}\n"
     )
     for name in PRODUCTION:
         shutil.copyfile(ROOT / name, tests / Path(name).name)
