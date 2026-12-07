@@ -13,31 +13,34 @@ index 8f97c4e..f3ff0f7 100644
  }
  
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 8344f0a..2b5fe0a 100644
+index 34b4f8f2..a0c5ff45 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
-@@ -18,6 +18,16 @@ pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
+@@ -13,6 +13,19 @@ pub(crate) const DESKTOP_CERTIFICATE_CACHE: i64 = 1024;
+ pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
  pub(crate) const DESKTOP_CAPTURE_ENTRIES: i64 = 2000;
  pub(crate) const ANDROID_CAPTURE_ENTRIES: i64 = 500;
- 
++
 +/// iOS (app + Network Extension) profile: the extension lives under a ~50 MiB
-+/// memory cap, so the MITM budget is 32 MiB — small enough to leave headroom
-+/// for the rest of the core, large enough to keep bodies/scripts/capture usable.
-+pub(crate) const IOS_MEMORY_BUDGET: i64 = 32 << 20;
++/// memory cap, so the per-field MITM caps are small — together (body buffer
++/// 1 MiB + script memory 6 MiB + capture ~6.73 MiB) they stay well inside
++/// the old 32 MiB single-budget total, with headroom for the rest of the core.
 +pub(crate) const IOS_MAX_BODY_SIZE: i64 = 512 << 10;
 +pub(crate) const IOS_SCRIPT_CONCURRENCY: i64 = 1;
 +pub(crate) const IOS_CERTIFICATE_CACHE: i64 = 128;
 +pub(crate) const IOS_MAX_SESSIONS: i64 = 64;
 +pub(crate) const IOS_CAPTURE_ENTRIES: i64 = 128;
-+
- const BODY_PERMITS_PER_SCRIPT: i64 = 2;
- const BODY_REWRITE_PEAK_FACTOR: i64 = 3;
- const SCRIPT_HEAP_PER_BODY: i64 = 12;
-@@ -37,19 +47,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
++/// The capture capacity the old 32 MiB budget left as residual, kept as its
++/// own per-field cap now that `memory-budget` no longer exists.
++pub(crate) const IOS_CAPTURE_BYTES: i64 = 7_051_648;
+ const DESKTOP_CAPTURE_BYTES: i64 = 43_928_576;
+ const ANDROID_CAPTURE_BYTES: i64 = 16 << 20;
+ 
+@@ -28,19 +41,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
  pub enum LimitsProfile {
      Desktop,
      Android,
-+    /// iOS (app + Network Extension): 32 MiB budget for the ~50 MiB extension cap.
++    /// iOS (app + Network Extension): small per-field caps for the ~50 MiB extension cap.
 +    Ios,
  }
  
@@ -54,7 +57,7 @@ index 8344f0a..2b5fe0a 100644
  
 +    /// Profile for the engine's `android` host flag. On iOS the flag is always
 +    /// false (bins/ios passes `android: false`), so without this arm iOS would
-+    /// take the 486 MiB Desktop budget — far above the ~50 MiB extension cap.
++    /// take the Desktop caps — far above the ~50 MiB extension cap.
 +    /// The iOS profile therefore wins on iOS builds regardless of the flag;
 +    /// on every other target the flag selects Android vs Desktop as before.
      pub const fn from_android(android: bool) -> Self {
@@ -65,24 +68,16 @@ index 8344f0a..2b5fe0a 100644
              LimitsProfile::Android
          } else {
              LimitsProfile::Desktop
-@@ -60,6 +81,7 @@ impl LimitsProfile {
-         match self {
-             LimitsProfile::Desktop => DESKTOP_MEMORY_BUDGET,
-             LimitsProfile::Android => ANDROID_MEMORY_BUDGET,
-+            LimitsProfile::Ios => IOS_MEMORY_BUDGET,
-         }
-     }
- }
-@@ -170,8 +192,18 @@ impl Limits {
-                     ANDROID_MAX_SESSIONS,
+@@ -97,8 +121,18 @@ impl Limits {
                      ANDROID_CAPTURE_ENTRIES,
+                     ANDROID_CAPTURE_BYTES,
                  ),
 +                LimitsProfile::Ios => (
-+                    IOS_MEMORY_BUDGET,
 +                    IOS_MAX_BODY_SIZE,
 +                    IOS_MAX_SESSIONS,
 +                    IOS_CERTIFICATE_CACHE,
 +                    IOS_CAPTURE_ENTRIES,
++                    IOS_CAPTURE_BYTES,
 +                ),
              };
 -        let c = DEFAULT_SCRIPT_CONCURRENCY;
@@ -90,20 +85,22 @@ index 8344f0a..2b5fe0a 100644
 +            LimitsProfile::Ios => IOS_SCRIPT_CONCURRENCY,
 +            _ => DEFAULT_SCRIPT_CONCURRENCY,
 +        };
-         let body_buffer = BODY_PERMITS_PER_SCRIPT * c * max_body_size;
-         let script_memory = (SCRIPT_HEAP_PER_BODY * c * max_body_size) as u64;
-         let fixed = match fixed_footprint_checked(
+         Limits {
+             max_body_size,
+             body_buffer: BODY_PERMITS_PER_SCRIPT * c * max_body_size,
 diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
-index 39c08eb..1fb8c74 100644
+index 9c2f7fc5..dd70611a 100644
 --- a/crates/mitm/src/limits_tests.rs
 +++ b/crates/mitm/src/limits_tests.rs
-@@ -32,6 +32,23 @@ fn android_defaults_follow_combo_1_and_keep_16_mib_capture() {
+@@ -36,6 +36,24 @@ fn android_defaults_follow_combo_1_and_keep_16_mib_capture() {
      assert_eq!(limits.capture_bytes, 16 << 20);
  }
  
 +#[test]
 +fn ios_defaults_fit_32_mib_and_keep_capture_headroom() {
-+    // 32 MiB budget, fixed footprint 25.28 MiB, capture residual ~6.73 MiB.
++    // Per-field iOS caps (there is no single `memory-budget` key any more):
++    // body buffer 1 MiB + script memory 6 MiB + capture 7_051_648 B
++    // (~6.73 MiB) stays well inside the old 32 MiB total.
 +    let limits = RawLimits::default()
 +        .resolve_for(LimitsProfile::Ios)
 +        .unwrap();
@@ -111,7 +108,6 @@ index 39c08eb..1fb8c74 100644
 +    assert_eq!(limits.script_concurrency, 1);
 +    assert_eq!(limits.body_buffer, 1 << 20);
 +    assert_eq!(limits.script_memory, 6 << 20);
-+    assert_eq!(limits.script_memory_per_slot(), 6 << 20);
 +    assert_eq!(limits.certificate_cache, 128);
 +    assert_eq!(limits.max_sessions, 64);
 +    assert_eq!(limits.capture_entries, 128);
@@ -119,5 +115,5 @@ index 39c08eb..1fb8c74 100644
 +}
 +
  #[test]
- fn capture_residual_uses_effective_overrides_and_rejects_invalid_or_insufficient_budget() {
-     for budget in [None, Some(ANDROID_MEMORY_BUDGET)] {
+ fn capture_bytes_is_its_own_default_whatever_else_is_written() {
+     let raw = concord_config::parse_raw_str(

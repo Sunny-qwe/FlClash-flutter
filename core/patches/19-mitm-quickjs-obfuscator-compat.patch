@@ -1,5 +1,5 @@
 diff --git a/crates/mitm/src/quickjs/bytecode.rs b/crates/mitm/src/quickjs/bytecode.rs
-index a071ab5..fbeef8e 100644
+index 6ec6175b..7cb408c6 100644
 --- a/crates/mitm/src/quickjs/bytecode.rs
 +++ b/crates/mitm/src/quickjs/bytecode.rs
 @@ -93,6 +93,35 @@ pub(super) fn run(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<(), Thrown> {
@@ -35,14 +35,40 @@ index a071ab5..fbeef8e 100644
 +    Ok(())
 +}
 +
- fn thrown(ctx: &Ctx<'_>) -> Thrown {
-     let value = ctx.catch();
-     Thrown(match value.as_exception() {
+ /// The bytes of a `Uint8Array`, none for a detached one.
+ #[allow(
+     unsafe_code,
+diff --git a/crates/mitm/src/quickjs/mod.rs b/crates/mitm/src/quickjs/mod.rs
+index 5f764955..406133f3 100644
+--- a/crates/mitm/src/quickjs/mod.rs
++++ b/crates/mitm/src/quickjs/mod.rs
+@@ -70,7 +70,12 @@ impl ScriptRuntime for QuickJs {
+             0 => self.default_memory_limit as usize,
+             own => own,
+         };
+-        let bytecode = {
++        let bytecode = if run::preserves_source(text) {
++            // Never compile to bytecode: it would strip the function source strings
++            // `run_thread` needs, and a load-time compile failure would reject a script
++            // that evaluates fine from source.
++            Vec::new()
++        } else {
+             let _one = lock(&COMPILING);
+             bytecode::compile(text, memory_limit).map_err(|err| CompileError(err.into()))?
+         };
+@@ -78,6 +83,7 @@ impl ScriptRuntime for QuickJs {
+             compiled: Arc::new(run::Compiled {
+                 bytecode,
+                 quantumult: quantumult_only(text),
++                source: run::preserves_source(text).then(|| text.to_string()),
+             }),
+             store: self.store.clone(),
+             trust: self.trust.clone(),
 diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
-index 20e98bc..8c3152d 100644
+index 1c47eafe..d7fadefc 100644
 --- a/crates/mitm/src/quickjs/prelude.js
 +++ b/crates/mitm/src/quickjs/prelude.js
-@@ -346,6 +346,24 @@
+@@ -274,6 +274,24 @@
      return emit();
    };
  
@@ -68,70 +94,49 @@ index 20e98bc..8c3152d 100644
    let nextTimer = 0;
    const scheduleTimer = (callback, delay, args, repeat) => {
 diff --git a/crates/mitm/src/quickjs/run.rs b/crates/mitm/src/quickjs/run.rs
-index 4919964..2af125d 100644
+index 3a936f32..de4b0c41 100644
 --- a/crates/mitm/src/quickjs/run.rs
 +++ b/crates/mitm/src/quickjs/run.rs
-@@ -318,18 +318,29 @@ fn encode(payload: &impl Serialize, lease: Option<BodyLease>) -> Result<Input, S
-     })
+@@ -302,9 +302,21 @@ fn input_body(
+     .transpose()
  }
  
 +/// Obfuscated scripts (e.g. javascript-obfuscator's `debugProtection` and `selfDefending`)
 +/// inspect `fn.toString()` / `fn + 'input'`. QuickJS bytecode (`JS_WriteObject`) strips
 +/// function source strings (`[bytecode]`), which trips those checks into `while (true) {}`
 +/// infinite loops. Evaluate such scripts directly from source so `toString()` stays intact.
-+fn preserves_source(source: &str) -> bool {
++pub(super) fn preserves_source(source: &str) -> bool {
 +    source.contains("debugger") || source.contains("toString") || source.contains("obfuscator")
 +}
 +
- /// A script's source and, once a run has compiled it, its bytecode.
  pub(super) struct Compiled {
-     source: String,
+     pub(super) bytecode: Vec<u8>,
      pub(super) quantumult: bool,
-+    preserve_source: bool,
-     bytecode: std::sync::Mutex<Option<Arc<[u8]>>>,
++    /// Set for scripts [preserves_source] flags: evaluate from this source instead of
++    /// `bytecode` (which is then empty), so `Function.prototype.toString()` keeps the
++    /// real source body.
++    pub(super) source: Option<String>,
  }
  
- impl Compiled {
-     pub(super) fn new(quantumult: bool, source: String) -> Compiled {
-+        let preserve_source = preserves_source(&source);
-         Compiled {
-             source,
-             quantumult,
-+            preserve_source,
-             bytecode: std::sync::Mutex::new(None),
-         }
-     }
-@@ -644,7 +655,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
-     // inside one concurrency slot, and enforce the same per-slot memory limit during compile.
-     let prelude =
-         super::bytecode::prelude(setup.program.quantumult, limit).map_err(|e| fail(e.into()))?;
--    let program = setup.program.bytecode(limit).map_err(|e| fail(e.into()))?;
-+    let program = if setup.program.preserve_source {
-+        None
-+    } else {
-+        Some(setup.program.bytecode(limit).map_err(|e| fail(e.into()))?)
-+    };
- 
-     let runtime = Runtime::new().map_err(|err| fail(err.to_string()))?;
-     if limit > 0 {
-@@ -664,7 +679,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
+ pub(super) async fn execute(
+@@ -610,7 +622,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
      let started = context.with(|ctx| -> Result<(), String> {
-         install(&ctx, &state, &setup, input).map_err(|err| err.to_string())?;
-         super::bytecode::run(&ctx, &prelude)?;
--        match super::bytecode::run(&ctx, &program) {
-+        let exec = match &program {
-+            Some(bytes) => super::bytecode::run(&ctx, bytes),
-+            None => super::bytecode::eval_source(&ctx, &setup.program.source),
+         install(&ctx, &state, &setup, input, body).map_err(|err| err.to_string())?;
+         super::bytecode::run(&ctx, prelude)?;
+-        match super::bytecode::run(&ctx, &setup.program.bytecode) {
++        let exec = match &setup.program.source {
++            Some(source) => super::bytecode::eval_source(&ctx, source),
++            None => super::bytecode::run(&ctx, &setup.program.bytecode),
 +        };
 +        match exec {
              Err(thrown) if state.done.borrow().is_none() => Err(thrown.into()),
              _ => Ok(()),
          }
 diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
-index 3e88c31..88e8dba 100644
+index 6ad76295..33b96114 100644
 --- a/crates/mitm/src/quickjs/tests.rs
 +++ b/crates/mitm/src/quickjs/tests.rs
-@@ -1713,6 +1713,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {
+@@ -1978,6 +1978,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {
      assert_eq!(res.body.as_deref(), Some(b"3".as_slice()));
  }
  
@@ -185,6 +190,6 @@ index 3e88c31..88e8dba 100644
 +    );
 +}
 +
- fn input_pool() -> std::sync::Arc<crate::body_pool::BodyPool> {
-     crate::body_pool::BodyPool::new(1 << 20)
- }
+ #[test]
+ fn bytes_copied_out_of_the_engine_are_those_of_the_view_alone() {
+     let runtime = rquickjs::Runtime::new().unwrap();

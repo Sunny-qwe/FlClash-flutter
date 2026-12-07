@@ -1,8 +1,8 @@
 diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
-index e28dc1f..20e98bc 100644
+index 23fce50b..1c47eafe 100644
 --- a/crates/mitm/src/quickjs/prelude.js
 +++ b/crates/mitm/src/quickjs/prelude.js
-@@ -348,24 +348,33 @@
+@@ -276,21 +276,33 @@
  
    const timers = new Map();
    let nextTimer = 0;
@@ -10,22 +10,22 @@ index e28dc1f..20e98bc 100644
 -    if (typeof callback !== 'function') throw new TypeError('setTimeout expects a function');
 +  const scheduleTimer = (callback, delay, args, repeat) => {
 +    if (typeof callback !== 'function') throw new TypeError((repeat ? 'setInterval' : 'setTimeout') + ' expects a function');
-     if (timers.size >= MAX_TIMERS) throw new Error('more than ' + MAX_TIMERS + ' timers are pending');
-     let ms = Number(delay) || 0;
-     if (!(ms >= 0)) ms = 0;
--    ms = Math.min(ms, 24 * 3600 * 1000);
++    let ms = Number(delay) || 0;
++    if (!(ms >= 0)) ms = 0;
 +    ms = Math.min(Math.max(ms, repeat ? 1 : 0), 24 * 3600 * 1000);
      const id = ++nextTimer;
+-    native.timer(id, Number(delay));
 -    timers.set(id, { callback, args });
++    native.timer(id, ms);
 +    timers.set(id, { callback, args, repeat, ms });
-     native.timer(id, ms);
      return id;
    };
 -  global.clearTimeout = (id) => {
 +  global.setTimeout = (callback, delay, ...args) => scheduleTimer(callback, delay, args, false);
 +  global.setInterval = (callback, delay, ...args) => scheduleTimer(callback, delay, args, true);
 +  const cancelTimer = (id) => {
-     if (timers.delete(Number(id))) native.cancel(Number(id));
+     const key = Number(id);
+     if (timers.delete(key)) native.cancel(key);
    };
 +  global.clearTimeout = cancelTimer;
 +  global.clearInterval = cancelTimer;
@@ -43,10 +43,10 @@ index e28dc1f..20e98bc 100644
    };
  
 diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
-index a40a0e2..3e88c31 100644
+index eef2f6cb..6ad76295 100644
 --- a/crates/mitm/src/quickjs/tests.rs
 +++ b/crates/mitm/src/quickjs/tests.rs
-@@ -1685,6 +1685,34 @@ async fn http_client_turns_only_a_post_into_a_get_on_301_and_302() {
+@@ -1950,6 +1950,34 @@ async fn http_client_turns_only_a_post_into_a_get_on_301_and_302() {
      }
  }
  
@@ -78,6 +78,6 @@ index a40a0e2..3e88c31 100644
 +    assert_eq!(res.body.as_deref(), Some(b"3".as_slice()));
 +}
 +
- fn input_pool() -> std::sync::Arc<crate::body_pool::BodyPool> {
-     crate::body_pool::BodyPool::new(1 << 20)
- }
+ #[test]
+ fn bytes_copied_out_of_the_engine_are_those_of_the_view_alone() {
+     let runtime = rquickjs::Runtime::new().unwrap();

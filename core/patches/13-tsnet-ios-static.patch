@@ -21,24 +21,44 @@ index 967a7d6..0542709 100644
  
  [target.'cfg(unix)'.dependencies]
 diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
-new file mode 100644
-index 0000000..bd26416
---- /dev/null
+index 0a7c226c..9c133869 100644
+--- a/crates/tsnet/build.rs
 +++ b/crates/tsnet/build.rs
-@@ -0,0 +1,37 @@
-+//! iOS links the Go Tailscale library from a static archive built beforehand
-+//! (`tools/build-tsnet-ios.sh` in the host repository): a dynamic library cannot
-+//! load outside the signed bundle, and the staged temp-dir copy the dlopen path
-+//! uses is unsigned code. Other targets ignore this file.
-+
-+use std::env;
-+use std::path::PathBuf;
-+
-+fn main() {
+@@ -3,6 +3,12 @@
+ //! only when an input changes, and go's own cache makes the work then incremental.
+ //!
+ //! Outside `OUT_DIR`, go writes its module and build caches and its local telemetry files.
++//!
++//! On `aarch64-apple-ios` none of that runs: iOS links the Go Tailscale library from a static
++//! archive built beforehand (`tools/build-tsnet-ios.sh` in the host repository), because a
++//! dynamic library cannot load outside the signed bundle and the staged temp-dir copy the
++//! dlopen path uses is unsigned code. The iOS branch below fails the build loudly when the
++//! archive is absent; every other target follows the Go build unchanged.
+ 
+ mod build_plan;
+ 
+@@ -30,6 +36,11 @@ struct Built {
+ }
+ 
+ fn main() {
 +    println!("cargo:rerun-if-env-changed=CONCORD_TSNET_LIB_DIR");
-+    if env::var("TARGET").as_deref() != Ok("aarch64-apple-ios") {
++    if env::var("TARGET").as_deref() == Ok("aarch64-apple-ios") {
++        link_static_ios();
 +        return;
 +    }
+     let cargo = Cargo {
+         target: var("TARGET"),
+         host: var("HOST"),
+@@ -232,3 +243,33 @@ fn run(step: &str, command: &mut Command) -> Result<String, Refusal> {
+     }
+     Err(Refusal(format!("{step} {}", output.status)))
+ }
++
++/// iOS links the Go Tailscale library from a static archive built beforehand
++/// (`tools/build-tsnet-ios.sh` in the host repository): a dynamic library cannot
++/// load outside the signed bundle, and the staged temp-dir copy the dlopen path
++/// uses is unsigned code. Other targets ignore this function.
++fn link_static_ios() {
 +    let dir = env::var("CONCORD_TSNET_LIB_DIR")
 +        .map(PathBuf::from)
 +        .unwrap_or_else(|_| {

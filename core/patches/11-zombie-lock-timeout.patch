@@ -99,7 +99,7 @@ index 17d36b0..2b24eaa 100644
      }
  
 diff --git a/crates/engine/src/engine/lifecycle.rs b/crates/engine/src/engine/lifecycle.rs
-index 7296423..eb7be65 100644
+index 4374e82f..8535ba87 100644
 --- a/crates/engine/src/engine/lifecycle.rs
 +++ b/crates/engine/src/engine/lifecycle.rs
 @@ -1,5 +1,6 @@
@@ -109,15 +109,15 @@ index 7296423..eb7be65 100644
  
  use concord_common::Tasks;
  use concord_common::sync::lock;
-@@ -110,6 +111,7 @@ impl Engine {
-     async fn teardown(&self, shutdown_guard: ShutdownGuard) {
-         self.watchdog.seal_discard();
+@@ -111,6 +112,7 @@ impl Engine {
+ 
+     pub(super) async fn teardown(&self, teardown: Teardown) {
          let mut state = self.state.lock().await;
 +        let state_held_since = Instant::now();
-         self.shared.mesh.halt();
-         self.set_running(false);
-         self.pressure.wait_drained().await;
-@@ -123,6 +125,12 @@ impl Engine {
+         // Rebound to drop before the lock does: an unfinished teardown is owed before an init
+         // can take the config.
+         let teardown = teardown;
+@@ -127,6 +129,12 @@ impl Engine {
          self.shared.mesh.drained().await;
          self.shared.geo.close();
          self.shared.rule_providers.store(None);
@@ -254,7 +254,7 @@ index e024fd7..c84ff29 100644
          if let Some(runner) = self.runner.take() {
              runner.stop().await;
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
-index d691d17..d659c9f 100644
+index f70f36ad..b3b55b2a 100644
 --- a/crates/engine/src/engine/update.rs
 +++ b/crates/engine/src/engine/update.rs
 @@ -2,6 +2,7 @@ use std::collections::BTreeMap;
@@ -265,7 +265,7 @@ index d691d17..d659c9f 100644
  
  use concord_common::sync::lock;
  use concord_common::{
-@@ -283,6 +284,13 @@ impl Engine {
+@@ -255,6 +256,13 @@ impl Engine {
          on_committed: Option<super::OnCommitted>,
      ) -> u64 {
          let applied = state.as_mut().expect("checked before the hand-over");
@@ -279,10 +279,10 @@ index d691d17..d659c9f 100644
          let before = Settled::of(applied, &self.shared.geo.urls.load());
          let general = &mut applied.general;
          if let Some(port) = request.mixed_port {
-@@ -343,7 +351,14 @@ impl Engine {
-             self.apply_options(options);
+@@ -315,7 +323,14 @@ impl Engine {
+             Some(options) => self.patch_options(options, applied),
+             None => self.sync_watchdog(applied),
          }
-         self.sync_watchdog(applied);
 -        self.reconcile_listeners(applied).await;
 +        if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
 +            .await
@@ -295,7 +295,7 @@ index d691d17..d659c9f 100644
          if tun_on && self.tun_fault().is_some() {
              applied.tun.enable = false;
          }
-@@ -376,6 +391,12 @@ impl Engine {
+@@ -347,6 +362,12 @@ impl Engine {
              self.route.moved();
          }
          let change = before.change_to(&Settled::of(applied, &self.shared.geo.urls.load()));
