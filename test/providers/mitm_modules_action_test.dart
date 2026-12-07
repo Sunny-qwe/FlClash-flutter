@@ -30,6 +30,7 @@ import '../helpers/module_reads.dart';
 void main() {
   late HttpServer server;
   late Map<String, String> bodies;
+  late List<String?> seenUserAgents;
   var holds = <String, Future<void>>{};
   late Map<String, JsonMap Function(Map<String, String> arguments)> reads;
   late CoreMocks mocks;
@@ -47,6 +48,7 @@ void main() {
     );
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      seenUserAgents.add(request.headers.value(HttpHeaders.userAgentHeader));
       await holds[request.uri.path];
       final response = request.response;
       final body = bodies[request.uri.path];
@@ -66,6 +68,7 @@ void main() {
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = bindingOverrides);
     holds = {};
+    seenUserAgents = [];
     home = await Directory.systemTemp.createTemp('mitm_modules_action');
     addTearDown(() => home.delete(recursive: true));
     await useAppPaths(home);
@@ -1116,4 +1119,19 @@ Sample = type=http-response,pattern=$pattern,script-path=${urlOf('/sample.js')}
     expect(await files(appPath.mitmModulesDirPath), isEmpty);
     expect(await files(appPath.mitmResourcesDirPath), isEmpty);
   });
+
+  test(
+    'addFromUrl and updateModule send the MITM module User-Agent',
+    () async {
+      serve(['Sample']);
+
+      await action().addFromUrl(urlOf('/sample.sgmodule'));
+      await action().updateModule((await stored()).single);
+
+      expect(seenUserAgents, [
+        Request.mitmModuleUserAgent,
+        Request.mitmModuleUserAgent,
+      ]);
+    },
+  );
 }

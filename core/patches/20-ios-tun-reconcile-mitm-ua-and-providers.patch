@@ -1,0 +1,192 @@
+diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
+index 2b24eaa..61f8d3f 100644
+--- a/crates/engine/src/engine.rs
++++ b/crates/engine/src/engine.rs
+@@ -575,6 +575,8 @@ impl Engine {
+                 )
+                 .await;
+             engine.lifecycle_changed();
++            #[cfg(target_os = "ios")]
++            tokio::task::spawn_blocking(concord_platform::release_free_memory);
+             committed
+         })
+         .await?;
+diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
+index 9efe5ec..fa85b19 100644
+--- a/crates/engine/src/engine/mitm/fetch.rs
++++ b/crates/engine/src/engine/mitm/fetch.rs
+@@ -21,8 +21,22 @@ use super::{
+     StoreState,
+ };
+ use crate::error::Failure;
++use concord_group::FetchRequest;
++
+ use crate::resources::{StagedDownloadError, download_into_sink, rule_set_request};
+ 
++/// Rewrite/script mirrors often return an HTML landing page to Clash User-Agents.
++const MITM_RESOURCE_USER_AGENT: &str = "Quantumult%20X/1.4.0";
++
++fn mitm_resource_request(url: &str) -> FetchRequest {
++    let mut req = rule_set_request(url);
++    req.headers.push((
++        "User-Agent".to_string(),
++        MITM_RESOURCE_USER_AGENT.to_string(),
++    ));
++    req
++}
++
+ /// One URL's download: the staged file and the name its content gives it, or why the server gave
+ /// no file.
+ type Fetched = Result<(String, StagedFileGuard), FetchFailure>;
+@@ -265,7 +279,7 @@ impl ResourceStore {
+             Ok(Err(err)) => return Some(Err(FetchFailure::local(err))),
+             Err(err) => return Some(Err(FetchFailure::other(err.to_string()))),
+         };
+-        let req = rule_set_request(url);
++        let req = mitm_resource_request(url);
+         let download_fut =
+             download_into_sink(&*self.fetcher, req, tokio::fs::File::from_std(std_file));
+         let downloaded = tokio::select! {
+@@ -461,6 +475,8 @@ impl ResourceStore {
+         }
+         drop(outcome);
+         self.sweep_unpinned(&index);
++        #[cfg(target_os = "ios")]
++        concord_platform::release_free_memory();
+     }
+ 
+     fn fail_refresh(self: &Arc<Self>, job: &RefreshJob, detail: String) {
+@@ -476,3 +492,16 @@ impl ResourceStore {
+         });
+     }
+ }
++
++#[cfg(test)]
++mod mitm_fetch_ua_tests {
++    use super::*;
++
++    #[test]
++    fn mitm_resource_request_sets_qx_user_agent() {
++        let req = mitm_resource_request("https://example.test/mod.js");
++        assert!(req.headers.iter().any(|(k, v)| {
++            k.eq_ignore_ascii_case("user-agent") && v == MITM_RESOURCE_USER_AGENT
++        }));
++    }
++}
+diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
+index ce47385..d654130 100644
+--- a/crates/engine/src/engine/reconcile.rs
++++ b/crates/engine/src/engine/reconcile.rs
+@@ -120,7 +120,7 @@ impl Engine {
+         });
+         self.faults
+             .set_listeners(errors.iter().filter_map(ServiceFault::listener).collect());
+-        if !self.shared.android {
++        if !self.shared.android && !cfg!(target_os = "ios") {
+             self.reconcile_tun(applied).await;
+         }
+     }
+@@ -257,7 +257,7 @@ impl Engine {
+             stopped.stop().await;
+         }
+         self.faults.set_dns(None);
+-        if !self.shared.android {
++        if !self.shared.android && !cfg!(target_os = "ios") {
+             self.tun.lock().await.close().await;
+             self.faults.set_tun(None);
+         }
+diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
+index 3b417c0..e01052f 100644
+--- a/crates/engine/src/resources/rule_providers.rs
++++ b/crates/engine/src/resources/rule_providers.rs
+@@ -29,8 +29,14 @@ use super::geo::{GEO_REPARSES, GeoUpdater};
+ use crate::error::{ResourceError, RuleLoadError};
+ use crate::route::RouteCounters;
+ 
++#[cfg(target_os = "ios")]
++const PROVIDER_TIMEOUT: Duration = Duration::from_secs(60);
++#[cfg(not(target_os = "ios"))]
+ const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
+ 
++#[cfg(target_os = "ios")]
++const IOS_INITIAL_PROVIDER_CONCURRENCY: usize = 2;
++
+ type Hash = [u8; 16];
+ 
+ pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
+@@ -270,13 +276,27 @@ impl RuleProviders {
+         provider: &RuleProvider,
+         source: PayloadRef,
+     ) -> Result<ParsedRuleSet, RuleLoadError> {
++        #[cfg(target_os = "ios")]
++        let _parse_permit = {
++            static PARSE_GATE: std::sync::OnceLock<tokio::sync::Semaphore> =
++                std::sync::OnceLock::new();
++            PARSE_GATE
++                .get_or_init(|| tokio::sync::Semaphore::new(1))
++                .acquire()
++                .await
++                .ok()
++        };
+         let behavior = behavior_of(provider.def.behavior);
+         let format = Format::from(provider.def.format);
+         let read_limit = provider.budget().decoded_bytes;
+         let mrs_limit = provider.mrs_inflate_limit();
+         let env = self.env.clone();
+         tokio::task::spawn_blocking(move || {
+-            parse_rule_source(&source, behavior, format, &env, read_limit, mrs_limit)
++            let parsed =
++                parse_rule_source(&source, behavior, format, &env, read_limit, mrs_limit);
++            #[cfg(target_os = "ios")]
++            concord_platform::release_free_memory();
++            parsed
+         })
+         .await?
+     }
+@@ -509,15 +529,28 @@ impl RuleProviders {
+         tasks: &TaskTracker,
+     ) {
+         let loading = Arc::new(AtomicUsize::new(self.list.len()));
++        #[cfg(target_os = "ios")]
++        let initial_slots = Arc::new(tokio::sync::Semaphore::new(
++            IOS_INITIAL_PROVIDER_CONCURRENCY,
++        ));
+         for provider in self.list.clone() {
+             let providers = self.clone();
+             let stop = stop.clone();
+             let answered = answered.clone();
+             let loading = loading.clone();
++            #[cfg(target_os = "ios")]
++            let initial_slots = initial_slots.clone();
+             tasks.spawn(async move {
+                 tokio::select! {
+                     () = stop.cancelled() => {}
+-                    () = providers.run(&provider, &answered, &loading, &stop) => {}
++                    () = providers.run(
++                        &provider,
++                        &answered,
++                        &loading,
++                        &stop,
++                        #[cfg(target_os = "ios")]
++                        &initial_slots,
++                    ) => {}
+                 }
+             });
+         }
+@@ -529,6 +562,7 @@ impl RuleProviders {
+         answered: &CancellationToken,
+         loading: &AtomicUsize,
+         stop: &CancellationToken,
++        #[cfg(target_os = "ios")] initial_slots: &tokio::sync::Semaphore,
+     ) {
+         let watch = match (&provider.def.source, &provider.path) {
+             (RuleSource::File { .. }, Some(path)) => {
+@@ -538,6 +572,8 @@ impl RuleProviders {
+         };
+         let report = |phase| self.report(provider, phase);
+         let (fetch, initial) = {
++            #[cfg(target_os = "ios")]
++            let _initial_permit = initial_slots.acquire().await.ok();
+             let load = self.initial(provider);
+             tokio::pin!(load);
+             tokio::select! {

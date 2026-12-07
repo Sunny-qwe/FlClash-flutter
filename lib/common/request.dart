@@ -18,6 +18,11 @@ class Request {
   static const _releasesPerPage = 100;
   static const _releasePages = 5;
 
+  /// Rewrite/script hosts (e.g. Quantumult X / Surge / Loon module mirrors)
+  /// often serve an HTML landing page to Clash User-Agents instead of the raw
+  /// module or script body.
+  static const mitmModuleUserAgent = 'Quantumult%20X/1.4.0';
+
   late final Dio dio;
 
   /// Same headers as [dio], but every connection resolves its host to IPv4
@@ -95,13 +100,20 @@ class Request {
     return FlClashHttpOverrides.findProxyForReader(read, uri);
   }
 
-  Future<Response<T>> _download<T>(String url, ResponseType responseType) {
+  Future<Response<T>> _download<T>(
+    String url,
+    ResponseType responseType, {
+    String? userAgent,
+  }) {
     final target = downloadTarget(url);
+    final headers = userAgent == null
+        ? target.headers
+        : {...target.headers, HttpHeaders.userAgentHeader: userAgent};
     final cancelToken = CancelToken();
     return _clashDio
         .getUri<T>(
           target.uri,
-          options: Options(responseType: responseType, headers: target.headers),
+          options: Options(responseType: responseType, headers: headers),
           cancelToken: cancelToken,
         )
         .timeout(
@@ -128,9 +140,16 @@ class Request {
     }
   }
 
-  Future<Response<String>> getTextResponseForUrl(String url) async {
+  Future<Response<String>> getTextResponseForUrl(
+    String url, {
+    String? userAgent,
+  }) async {
     try {
-      return await _download<String>(url, ResponseType.plain);
+      return await _download<String>(
+        url,
+        ResponseType.plain,
+        userAgent: userAgent,
+      );
     } catch (e) {
       commonPrint.log(
         'getTextResponseForUrl error ${compactError(e)}',

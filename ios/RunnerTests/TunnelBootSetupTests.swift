@@ -255,4 +255,21 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertNil((ruleProviders["other"] as? [String: Any])?["path"])
     XCTAssertEqual((sanitized["mitm"] as? [String: Any])?["enable"] as? Bool, true)
   }
+
+  func testSanitizeOverlayStripsControllerAndTunKeys() {
+    let tun: [String: Any] = ["enable": true, "stack": "system", "auto-route": true]
+    let overlay: [String: Any] = [
+      "mode": "rule",
+      "external-controller": "0.0.0.0:9090",
+      "secret": "profile-secret",
+      "external-controller-tls": "0.0.0.0:9443",
+      "tun": tun,
+    ]
+    let sanitized = TunnelBootSetup.sanitizeOverlayForTunnel(overlay)
+    XCTAssertEqual(sanitized["mode"] as? String, "rule")
+    XCTAssertNil(sanitized["external-controller"])
+    XCTAssertNil(sanitized["secret"])
+    XCTAssertNil(sanitized["external-controller-tls"])
+    XCTAssertNil(sanitized["tun"])
+  }
 }

@@ -16,7 +16,10 @@ class MitmModulesAction extends _$MitmModulesAction {
   void build() {}
 
   Future<MitmModule> addFromUrl(String url) async {
-    final response = await request.getTextResponseForUrl(url);
+    final response = await request.getTextResponseForUrl(
+      url,
+      userAgent: Request.mitmModuleUserAgent,
+    );
     final segments = Uri.tryParse(url)?.pathSegments ?? const <String>[];
     final name = segments.where((segment) => segment.isNotEmpty).lastOrNull;
     return _save(
@@ -81,7 +84,10 @@ class MitmModulesAction extends _$MitmModulesAction {
           superseded: superseded,
         );
       }
-      final response = await request.getTextResponseForUrl(url);
+      final response = await request.getTextResponseForUrl(
+        url,
+        userAgent: Request.mitmModuleUserAgent,
+      );
       return await _save(
         module,
         response.data ?? '',

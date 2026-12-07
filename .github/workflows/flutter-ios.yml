@@ -117,11 +117,12 @@ jobs:
         working-directory: core/upstream
         run: cargo test -p concord-engine probe::tests::outbound_ip
 
-      - name: Test QuickJS setInterval and obfuscator compatibility
+      - name: Test QuickJS setInterval, obfuscator, and MITM fetch UA compatibility
         working-directory: core/upstream
         run: |
           cargo test -p concord-mitm set_interval
           cargo test -p concord-mitm obfuscator_to_string
+          cargo test -p concord-engine mitm_resource_request_sets_qx_user_agent
 
   unsigned-ipa:
     name: Build unsigned IPA
