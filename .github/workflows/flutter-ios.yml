@@ -117,12 +117,15 @@ jobs:
         working-directory: core/upstream
         run: cargo test -p concord-engine probe::tests::outbound_ip
 
-      - name: Test QuickJS setInterval, obfuscator, and MITM fetch UA compatibility
+      - name: Test QuickJS, MITM UA, REALITY compat, and QUIC SNI peek
         working-directory: core/upstream
         run: |
           cargo test -p concord-mitm set_interval
           cargo test -p concord-mitm obfuscator_to_string
           cargo test -p concord-engine mitm_resource_request_sets_qx_user_agent
+          cargo test -p concord-config vless_reality_infers_tls_and_utls_fingerprint
+          cargo test -p concord-config dual_purpose_qx_js_comment_module_has_no_ignored_js_lines
+          cargo test -p concord-tunnel peek_initial_sni_extracts_host_from_single_initial_datagram
 
   unsigned-ipa:
     name: Build unsigned IPA

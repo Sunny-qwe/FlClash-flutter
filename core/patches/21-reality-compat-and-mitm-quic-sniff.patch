@@ -1,0 +1,369 @@
+diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
+index 2cfc7cb..231eea8 100644
+--- a/crates/config/src/mitm/module/surge.rs
++++ b/crates/config/src/mitm/module/surge.rs
+@@ -144,17 +144,48 @@ fn declarations(lines: &[&str], def: &mut ModuleDef) -> Declarations {
+     }
+ }
+ 
++/// Dual-purpose Quantumult X `.js` scripts wrap their `[rewrite_local]` / `[mitm]`
++/// directives inside a leading `/* ... */` block comment followed by JavaScript code.
++/// When that structure is present, return `(open_idx, close_idx)` so only directives inside
++/// the header comment are parsed and trailing JavaScript source does not produce noise.
++fn js_header_comment_bounds(lines: &[&str]) -> Option<(usize, usize)> {
++    let open = lines.iter().position(|line| !line.is_empty())?;
++    if !lines.get(open)?.starts_with("/*") {
++        return None;
++    }
++    let close = lines
++        .iter()
++        .enumerate()
++        .skip(open + 1)
++        .find_map(|(i, line)| line.ends_with("*/").then_some(i))?;
++    let has_section = lines
++        .get(open + 1..close)?
++        .iter()
++        .any(|line| section_name(line).is_some());
++    has_section.then_some((open, close))
++}
++
+ pub(super) fn read_lines(lines: &[&str], input: &ModuleInput<'_>) -> ModuleDef {
+     let mut def = ModuleDef::default();
++    let js_header = js_header_comment_bounds(lines);
++    let decl_lines = js_header.map_or(lines, |(_, close)| &lines[..close]);
+     let Declarations {
+         meta,
+         format,
+         inline_sets,
+-    } = declarations(lines, &mut def);
++    } = declarations(decl_lines, &mut def);
+     let mut reader = Reader::new(input, inline_sets, def);
+     reader.def.format = format;
+     let mut section: Option<(&str, String)> = None;
+     for (index, &trimmed) in lines.iter().enumerate() {
++        if let Some((open, close)) = js_header {
++            if index <= open {
++                continue;
++            }
++            if index >= close {
++                break;
++            }
++        }
+         if trimmed.is_empty() || (is_comment(trimmed) && !trimmed.starts_with("#!REQUIREMENT")) {
+             continue;
+         }
+@@ -176,6 +207,7 @@ pub(super) fn read_lines(lines: &[&str], input: &ModuleInput<'_>) -> ModuleDef {
+         let Some((section, lower)) = section.as_ref().map(|(s, l)| (*s, l.as_str())) else {
+             match qx::kind(line) {
+                 Some(kind) => reader.read_qx(kind, line, number),
++                None if js_header.is_some() => {}
+                 None if reader.def.format == ModuleFormat::QuantumultX => {
+                     reader.ignore(number, IgnoreReason::Unreadable, None)
+                 }
+@@ -683,3 +715,40 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod js_header_module_tests {
++    use std::collections::BTreeMap;
++
++    use crate::mitm::module::{Environment, ModuleFormat, ModuleInput, read_module};
++
++    #[test]
++    fn dual_purpose_qx_js_comment_module_has_no_ignored_js_lines() {
++        let text = "/***********************************************\n"
++            "Sample AdBlock Script\n"
++            "https://example.test\n"
++            "[rewrite_local]\n"
++            "^https?:\\/\\/pan\\.example\\.test\\/ad url reject-dict\n"
++            "[mitm]\n"
++            "hostname = pan.example.test\n"
++            "***********************************************/\n"
++            "const version = '1.0.0';\n"
++            "(function(){ $done({}); })();\n";
++        let args = BTreeMap::new();
++        let attach = BTreeMap::new();
++        let env = Environment {
++            system: String::new(),
++            language: String::new(),
++        };
++        let input = ModuleInput {
++            arguments: &args,
++            attachments: &attach,
++            environment: &env,
++        };
++        let def = read_module(text, &input);
++        assert_eq!(def.format, ModuleFormat::QuantumultX);
++        assert_eq!(def.lists.url_rewrite.len(), 1);
++        assert_eq!(def.lists.hostname.len(), 1);
++        assert!(def.ignored.is_empty(), "unexpected ignored lines: {:?}", def.ignored);
++    }
++}
+diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
+index e1485ef..ce6d7d6 100644
+--- a/crates/config/src/proxy/parse.rs
++++ b/crates/config/src/proxy/parse.rs
+@@ -245,7 +245,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
+     let uuid = f.req_string("uuid")?;
+     let cipher = f.req_string("cipher")?;
+     let mut tls = tls_opts(f, "servername", caps)?;
+-    tls.enabled = f.boolean("tls")?;
++    tls.enabled = if f.has("tls") {
++        f.boolean("tls")?
++    } else {
++        tls.reality
++            .as_ref()
++            .is_some_and(|r| !r.public_key.is_empty())
++    };
+     let network = f.string("network")?;
+     let transport = transport(f, &network, caps)?;
+     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
+@@ -269,7 +275,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
+     let (server, port) = server_port(f)?;
+     let uuid = f.req_string("uuid")?;
+     let mut tls = tls_opts(f, "servername", caps)?;
+-    tls.enabled = f.boolean("tls")?;
++    tls.enabled = if f.has("tls") {
++        f.boolean("tls")?
++    } else {
++        tls.reality
++            .as_ref()
++            .is_some_and(|r| !r.public_key.is_empty())
++    };
+     let network = f.string("network")?;
+     let transport = transport(f, &network, caps)?;
+     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
+diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
+index 76d5373..a51398e 100644
+--- a/crates/config/src/proxy/parse/tls.rs
++++ b/crates/config/src/proxy/parse/tls.rs
+@@ -123,18 +123,44 @@ pub(super) fn tls_without_reality(
+     tls_fields(f, name_key, caps)
+ }
+ 
++/// Subscription panels often emit Xray's `fingerprint: chrome` instead of Clash's
++/// `client-fingerprint: chrome`. Real certificate SHA-256 pins are hex digests, never
++/// browser profile names.
++fn is_utls_client_fingerprint(value: &str) -> bool {
++    matches!(
++        value,
++        "chrome"
++            | "firefox"
++            | "safari"
++            | "ios"
++            | "android"
++            | "edge"
++            | "360"
++            | "qq"
++            | "random"
++            | "chrome120"
++            | "firefox120"
++            | "safari16"
++    ) || crate::proxy::deprecated_fingerprint(value).is_some()
++}
++
+ fn tls_fields(f: &mut Fields<'_>, name_key: &str, caps: &Capabilities) -> R<TlsOpts> {
++    let mut fingerprint = f.string("fingerprint")?;
++    let mut client_fingerprint = f.string("client-fingerprint")?;
++    if client_fingerprint.is_empty() && is_utls_client_fingerprint(&fingerprint) {
++        client_fingerprint = std::mem::take(&mut fingerprint);
++    }
+     Ok(TlsOpts {
+         enabled: false,
+         server_name: f.string(name_key)?,
+         alpn: f.strings("alpn")?,
+         alpn_set: f.has("alpn"),
+         skip_cert_verify: f.boolean("skip-cert-verify")?,
+-        fingerprint: f.string("fingerprint")?,
++        fingerprint,
+         certificate: f.string("certificate")?,
+         private_key: f.string("private-key")?,
+         name_cert_verify: f.string("name-cert-verify")?,
+-        client_fingerprint: f.string("client-fingerprint")?,
++        client_fingerprint,
+         reality: None,
+         jls: None,
+         ech: ech_opts(f, caps)?,
+@@ -158,3 +184,58 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
+         ..TlsOpts::default()
+     })
+ }
++
++#[cfg(test)]
++mod reality_compat_tests {
++    use serde_json::json;
++
++    use crate::proxy::{Capabilities, ProxyKind, ProxyParse, parse_proxy};
++
++    #[test]
++    fn vless_reality_infers_tls_and_utls_fingerprint() {
++        let raw = json!({
++            "name": "test-reality",
++            "type": "vless",
++            "server": "198.51.100.1",
++            "port": 443,
++            "uuid": "11111111-2222-3333-4444-555555555555",
++            "servername": "dl.google.com",
++            "fingerprint": "chrome",
++            "reality-opts": {
++                "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
++                "short-id": "0123456789abcdef",
++            },
++            "flow": "xtls-rprx-vision",
++        });
++        let ProxyParse::Ok(def) = parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap() else {
++            panic!("expected parsed vless proxy");
++        };
++        let ProxyKind::Vless(vless) = def.kind else {
++            panic!("expected vless kind");
++        };
++        assert!(vless.tls.enabled);
++        assert_eq!(vless.tls.client_fingerprint, "chrome");
++        assert!(vless.tls.fingerprint.is_empty());
++
++        let explicit_false = json!({
++            "name": "test-reality-false",
++            "type": "vless",
++            "server": "198.51.100.1",
++            "port": 443,
++            "uuid": "11111111-2222-3333-4444-555555555555",
++            "tls": false,
++            "reality-opts": {
++                "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
++            },
++        });
++        let ProxyParse::Ok(def) =
++            parse_proxy(explicit_false.as_object().unwrap(), &Capabilities::full()).unwrap()
++        else {
++            panic!("expected parsed vless proxy");
++        };
++        let ProxyKind::Vless(vless) = def.kind else {
++            panic!("expected vless kind");
++        };
++        assert!(!vless.tls.enabled);
++    }
++}
+diff --git a/crates/tunnel/src/sniff/mod.rs b/crates/tunnel/src/sniff/mod.rs
+index 1d98d90..a5d62cd 100644
+--- a/crates/tunnel/src/sniff/mod.rs
++++ b/crates/tunnel/src/sniff/mod.rs
+@@ -20,7 +20,7 @@ mod testkit;
+ 
+ pub(crate) use dispatcher::QuicPlan;
+ pub use dispatcher::{Dispatcher, DispatcherConfig, SniffTarget, SnifferEntry, SnifferKind};
+-pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome};
++pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome, peek_initial_sni};
+ 
+ pub trait DomainMatch: Send + Sync {
+     fn matches(&self, domain: &str) -> bool;
+diff --git a/crates/tunnel/src/sniff/quic.rs b/crates/tunnel/src/sniff/quic.rs
+index 5cebaa2..8533e57 100644
+--- a/crates/tunnel/src/sniff/quic.rs
++++ b/crates/tunnel/src/sniff/quic.rs
+@@ -107,6 +107,16 @@ impl SniffOutcome {
+     }
+ }
+ 
++/// Extracts a validated SNI from a single QUIC Initial datagram when present.
++pub(crate) fn peek_initial_sni(packet: &[u8]) -> Option<String> {
++    if packet.first().is_none_or(|byte| byte & 0x80 == 0) {
++        return None;
++    }
++    let mut reassembler = Reassembler::default();
++    let host = reassembler.read_datagram(packet).ok()??;
++    ValidatedHost::parse(host).map(|validated| validated.as_str().to_string())
++}
++
+ impl QuicSniffer {
+     pub(super) fn new(policy: Arc<Policy>, override_dest: DestOverride) -> Self {
+         QuicSniffer {
+diff --git a/crates/tunnel/src/sniff/quic_tests.rs b/crates/tunnel/src/sniff/quic_tests.rs
+index 59f7fdc..63f6324 100644
+--- a/crates/tunnel/src/sniff/quic_tests.rs
++++ b/crates/tunnel/src/sniff/quic_tests.rs
+@@ -531,3 +531,10 @@ fn random_bytes_never_panic() {
+         let _ = r.try_assemble();
+     }
+ }
++
++#[test]
++fn peek_initial_sni_extracts_host_from_single_initial_datagram() {
++    let pkt = unhex(QUIC_GOOGLE[0]);
++    assert_eq!(peek_initial_sni(&pkt).as_deref(), Some("www.google.com"));
++    assert_eq!(peek_initial_sni(b"not-quic"), None);
++}
+diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
+index baa7d29..5cf3f80 100644
+--- a/crates/tunnel/src/udp/mod.rs
++++ b/crates/tunnel/src/udp/mod.rs
+@@ -39,7 +39,7 @@ use self::sweep::start_scanner;
+ use crate::flow::{FlowState, pre_handle};
+ use crate::route::{Decision, route};
+ use crate::runtime::{Inner, Runtime};
+-use crate::sniff::{QUIC_WAIT, QuicPlan, QuicSniffer, SniffOutcome};
++use crate::sniff::{QUIC_WAIT, QuicPlan, QuicSniffer, SniffOutcome, peek_initial_sni};
+ use crate::table::{Registration, Tracked};
+ use crate::target::datagram_target;
+ use crate::tcp::{failed_record, new_record, server_host};
+diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
+index fea1ae9..4c6c62a 100644
+--- a/crates/tunnel/src/udp/nat.rs
++++ b/crates/tunnel/src/udp/nat.rs
+@@ -270,6 +270,7 @@ fn prepare_flow_state(
+     inner: &Inner,
+     runtime: &Runtime,
+     meta: FlowMeta,
++    payload: &[u8],
+ ) -> Option<(FlowState, Option<QuicPlan>)> {
+     let mut state = FlowState::new(meta);
+     if !state.valid() {
+@@ -285,10 +286,19 @@ fn prepare_flow_state(
+         tracing::debug!("[Metadata PreHandle] error: {err}");
+         return None;
+     }
+-    if let Some(slot) = inner.interceptor.load_full()
+-        && slot.0.drop_quic(&handled.intercept())
+-    {
+-        return None;
++    if let Some(slot) = inner.interceptor.load_full() {
++        let mut intercept = handled.intercept();
++        if slot.0.drop_quic(&intercept) {
++            return None;
++        }
++        if intercept.host.is_none()
++            && let Some(sni) = peek_initial_sni(payload)
++        {
++            intercept.host = Some(sni.into());
++            if slot.0.drop_quic(&intercept) {
++                return None;
++            }
++        }
+     }
+ 
+     let plan = runtime
+@@ -321,7 +331,7 @@ fn start_flow(
+     payload: UdpPayload<'_>,
+     reply: Arc<dyn UdpReply>,
+ ) {
+-    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta) else {
++    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta, payload.as_slice()) else {
+         return;
+     };
+     let epoch = CloseEpoch::capture(inner);
+@@ -359,6 +369,14 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
+             return Ok(());
+         }
+         let _ = pre_handle(&mut init.state, &init.runtime.dns);
++        if let Some(slot) = inner.interceptor.load_full()
++            && slot.0.drop_quic(&init.state.intercept())
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::ConnectionAborted,
++                "QUIC blocked by MITM",
++            ));
++        }
+         connect(&inner, &mut init).await
+     };
+     let set_up = until_cancelled(&closing, set_up);
