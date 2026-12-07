@@ -1,6 +1,7 @@
 import Flutter
 import Foundation
 import CoreLocation
+import JavaScriptCore
 import NetworkExtension
 import Security
 
@@ -220,6 +221,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       handleOpenAppSettings(result: result)
     case "verifyMitmLeaf":
       handleVerifyMitmLeaf(call, result: result)
+    case "evaluateScript":
+      handleEvaluateScript(call, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -291,6 +294,165 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       NSLog("[ConcordTunnelPlugin] verifyMitmLeaf untrusted: \(error)")
     }
     return trusted
+  }
+
+  private func handleEvaluateScript(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard let args = call.arguments as? [String: Any],
+          let script = args["script"] as? String,
+          let config = args["config"] as? String
+    else {
+      result(
+        FlutterError(
+          code: "invalid_args",
+          message: "evaluateScript requires script and config strings",
+          details: nil
+        )
+      )
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let outcome = Self.evaluateProfileScript(script: script, config: config)
+      DispatchQueue.main.async {
+        switch outcome {
+        case .success(let json):
+          result(json)
+        case .failure(let error):
+          result(
+            FlutterError(
+              code: "script_error",
+              message: error.message,
+              details: nil
+            )
+          )
+        }
+      }
+    }
+  }
+
+  struct ScriptEvaluationError: Error, Equatable {
+    let message: String
+  }
+
+  /// Evaluates a Clash/FlClash profile override script (`main(config)`) using
+  /// iOS's built-in JavaScriptCore engine, mirroring `rust_api`'s QuickJS
+  /// contract (`const main = (config) => ...`, `function main(config)`, async
+  /// Promises, and null/undefined passthrough).
+  static func evaluateProfileScript(
+    script: String,
+    config: String
+  ) -> Result<String, ScriptEvaluationError> {
+    let maybeVm: JSVirtualMachine? = JSVirtualMachine()
+    guard let vm = maybeVm else {
+      return .failure(ScriptEvaluationError(message: "failed to create JSVirtualMachine"))
+    }
+    let maybeCtx: JSContext? = JSContext(virtualMachine: vm)
+    guard let ctx = maybeCtx else {
+      return .failure(ScriptEvaluationError(message: "failed to create JSContext"))
+    }
+    var capturedError: String?
+    ctx.exceptionHandler = { _, exception in
+      guard let exception else { return }
+      let message = exception.toString() ?? "JavaScript error"
+      let stack = exception.objectForKeyedSubscript("stack")?.toString() ?? ""
+      let trimmedStack = stack.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmedStack.isEmpty && trimmedStack != "undefined" && !message.contains(trimmedStack) {
+        capturedError = "\(message)\n\(trimmedStack)"
+      } else {
+        capturedError = message
+      }
+    }
+    ctx.evaluateScript("var console = { log(){}, info(){}, warn(){}, error(){}, debug(){} };")
+    ctx.evaluateScript(script)
+    if let err = capturedError {
+      return .failure(ScriptEvaluationError(message: err))
+    }
+    // Look up `main` via expression evaluation so top-level lexical bindings
+    // (`const main = ...`) are found just like `function main(...)`.
+    let entry = ctx.evaluateScript("(typeof main === 'function') ? main : undefined")
+    if let err = capturedError {
+      return .failure(ScriptEvaluationError(message: err))
+    }
+    guard let entry, !entry.isUndefined else {
+      return .failure(ScriptEvaluationError(message: "script does not define main()"))
+    }
+    let runnerSource = """
+      (function(entry, configJson) {
+        var parsed;
+        try {
+          parsed = JSON.parse(configJson);
+        } catch (e) {
+          return { settled: true, error: "profile is not valid JSON" };
+        }
+        var outcome = { settled: false, value: undefined, error: undefined };
+        var formatError = function(e) {
+          if (e && e.stack) {
+            var msg = String(e);
+            var st = String(e.stack).trim();
+            return (st && msg.indexOf(st) === -1) ? (msg + "\\n" + st) : msg;
+          }
+          return String(e);
+        };
+        var finish = function(val) {
+          if (val === undefined || val === null) {
+            outcome.settled = true;
+            outcome.value = configJson;
+            return;
+          }
+          try {
+            var out = JSON.stringify(val);
+            if (out === undefined) {
+              outcome.settled = true;
+              outcome.error = "main() returned a value that is not JSON";
+            } else {
+              outcome.settled = true;
+              outcome.value = out;
+            }
+          } catch (e) {
+            outcome.settled = true;
+            outcome.error = formatError(e);
+          }
+        };
+        var fail = function(e) {
+          outcome.settled = true;
+          outcome.error = formatError(e);
+        };
+        try {
+          var res = entry(parsed);
+          if (res !== null && (typeof res === "object" || typeof res === "function") && typeof res.then === "function") {
+            res.then(finish, fail);
+          } else {
+            finish(res);
+          }
+        } catch (e) {
+          fail(e);
+        }
+        return outcome;
+      })
+      """
+    guard let runner = ctx.evaluateScript(runnerSource),
+          let outcome = runner.call(withArguments: [entry, config])
+    else {
+      return .failure(ScriptEvaluationError(message: capturedError ?? "script execution failed"))
+    }
+    if let err = capturedError {
+      return .failure(ScriptEvaluationError(message: err))
+    }
+    if outcome.objectForKeyedSubscript("settled")?.toBool() != true {
+      return .failure(ScriptEvaluationError(message: "main() returned a Promise that did not settle"))
+    }
+    if let errObj = outcome.objectForKeyedSubscript("error"),
+       !errObj.isUndefined && !errObj.isNull {
+      return .failure(ScriptEvaluationError(message: errObj.toString() ?? "script error"))
+    }
+    if let valObj = outcome.objectForKeyedSubscript("value"),
+       !valObj.isUndefined && !valObj.isNull,
+       let str = valObj.toString() {
+      return .success(str)
+    }
+    return .failure(ScriptEvaluationError(message: "main() returned a value that is not JSON"))
   }
 
   private func appGroupContainer() -> URL? {

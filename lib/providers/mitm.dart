@@ -492,18 +492,32 @@ enabledMitmModules(Ref ref) async {
     return const [];
   }
   final modules = await ref.watch(mitmModulesProvider.future);
+  if (!ref.mounted) {
+    return const [];
+  }
+  final pending = [
+    for (final module in modules.where((module) => module.enabled))
+      (
+        module: module,
+        future: ref.watch(mitmModuleContentProvider(module.id).future),
+      ),
+  ];
   final read = <({MitmModule module, MitmModuleDetails details})>[];
-  for (final module in modules.where((module) => module.enabled)) {
+  for (final item in pending) {
     try {
-      final details = await ref.watch(
-        mitmModuleContentProvider(module.id).future,
-      );
+      final details = await item.future;
+      if (!ref.mounted) {
+        return const [];
+      }
       if (details != null) {
-        read.add((module: module, details: details));
+        read.add((module: item.module, details: details));
       }
     } catch (e) {
+      if (!ref.mounted) {
+        return const [];
+      }
       commonPrint.log(
-        'MITM module ${module.name}: ${compactError(e)}',
+        'MITM module ${item.module.name}: ${compactError(e)}',
         logLevel: LogLevel.warning,
       );
     }

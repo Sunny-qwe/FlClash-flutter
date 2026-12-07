@@ -689,9 +689,14 @@ class _PlainTextEditor extends StatelessWidget {
           ...?appFont.fontFamilyFallback,
         ],
       ),
-      decoration: const InputDecoration(
-        border: NoInputBorder(),
-        contentPadding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+      decoration: InputDecoration(
+        border: const NoInputBorder(),
+        contentPadding: EdgeInsets.fromLTRB(
+          16,
+          context.appBarInset + 8,
+          16,
+          16 + context.bottomInset,
+        ),
       ),
     );
   }

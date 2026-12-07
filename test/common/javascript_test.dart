@@ -69,4 +69,21 @@ void main() {
       throwsA(isA<MessageException>()),
     );
   });
+
+  test('rethrows MessageException without double-wrapping', () async {
+    scriptEvaluator = ({required String script, required String config}) async {
+      throw const MessageException('script does not define main()');
+    };
+
+    await expectLater(
+      handleEvaluate('const x = 1;', {}),
+      throwsA(
+        isA<MessageException>().having(
+          (error) => error.message,
+          'message',
+          'script does not define main()',
+        ),
+      ),
+    );
+  });
 }

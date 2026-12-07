@@ -1,16 +1,28 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
+import 'package:fl_clash/plugins/app.dart' show evaluateIosScript;
 import 'package:flutter/foundation.dart';
 import 'package:rust_api/rust_api.dart';
 
 typedef ScriptEvaluator =
     Future<String> Function({required String script, required String config});
 
+Future<String> _defaultScriptEvaluator({
+  required String script,
+  required String config,
+}) {
+  if (Platform.isIOS) {
+    return evaluateIosScript(script: script, config: config);
+  }
+  return evaluateScript(script: script, config: config);
+}
+
 @visibleForTesting
-ScriptEvaluator scriptEvaluator = evaluateScript;
+ScriptEvaluator scriptEvaluator = _defaultScriptEvaluator;
 
 Future<Map<String, dynamic>> handleEvaluate(
   String scriptContent,
@@ -25,6 +37,8 @@ Future<Map<String, dynamic>> handleEvaluate(
       script: scriptContent,
       config: json.encode(config),
     );
+  } on MessageException {
+    rethrow;
   } catch (e) {
     throw MessageException(e.toString());
   }
@@ -40,6 +54,8 @@ Future<ClashConfig> evaluateOutbounds(
   final String result;
   try {
     result = await scriptEvaluator(script: scriptContent, config: input);
+  } on MessageException {
+    rethrow;
   } catch (e) {
     throw MessageException(e.toString());
   }

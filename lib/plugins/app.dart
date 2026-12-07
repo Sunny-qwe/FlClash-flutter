@@ -403,4 +403,23 @@ Future<bool> verifyMitmLeafCertificate(List<int> der) async {
   }
 }
 
+/// Evaluates a profile override script using iOS's built-in JavaScriptCore
+/// engine, since `RustLib` is not initialized on iOS.
+Future<String> Function({required String script, required String config})
+evaluateIosScript = ({required String script, required String config}) async {
+  try {
+    final result = await const MethodChannel(_appChannelName)
+        .invokeMethod<String>('evaluateScript', {
+          'script': script,
+          'config': config,
+        });
+    if (result == null) {
+      throw const MessageException('script evaluator returned null');
+    }
+    return result;
+  } on PlatformException catch (e) {
+    throw MessageException(e.message ?? e.toString());
+  }
+};
+
 final app = system.isAndroid ? App() : null;

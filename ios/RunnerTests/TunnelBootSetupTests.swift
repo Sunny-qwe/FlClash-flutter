@@ -272,4 +272,59 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertNil(sanitized["external-controller-tls"])
     XCTAssertNil(sanitized["tun"])
   }
+
+  func testEvaluateProfileScriptSupportsConstArrowFunctionAndSnifferMutation() throws {
+    let script = """
+      const main = (config) => {
+        config.sniffer = { enable: true, 'parse-pure-ip': true };
+        config.rules = ['IP-CIDR,180.76.76.200/32,REJECT,no-resolve', ...(config.rules || [])];
+        return config;
+      };
+      """
+    let input = #"{"mode":"rule","rules":["MATCH,DIRECT"]}"#
+    let result = ConcordTunnelPlugin.evaluateProfileScript(script: script, config: input)
+    let output = try result.get()
+    let obj = try object(Data(output.utf8))
+    XCTAssertEqual(obj["mode"] as? String, "rule")
+    let sniffer = try XCTUnwrap(obj["sniffer"] as? [String: Any])
+    XCTAssertEqual(sniffer["enable"] as? Bool, true)
+    XCTAssertEqual(sniffer["parse-pure-ip"] as? Bool, true)
+    let rules = try XCTUnwrap(obj["rules"] as? [String])
+    XCTAssertEqual(rules, ["IP-CIDR,180.76.76.200/32,REJECT,no-resolve", "MATCH,DIRECT"])
+  }
+
+  func testEvaluateProfileScriptPassthroughAsyncAndErrorCases() throws {
+    let passthrough = ConcordTunnelPlugin.evaluateProfileScript(
+      script: "function main(config) {}",
+      config: #"{"mode":"rule"}"#
+    )
+    XCTAssertEqual(try passthrough.get(), #"{"mode":"rule"}"#)
+
+    let asyncResult = ConcordTunnelPlugin.evaluateProfileScript(
+      script: "async function main(config) { config.mode = 'global'; return config; }",
+      config: #"{"mode":"rule"}"#
+    )
+    let asyncObj = try object(Data(try asyncResult.get().utf8))
+    XCTAssertEqual(asyncObj["mode"] as? String, "global")
+
+    let missingEntry = ConcordTunnelPlugin.evaluateProfileScript(
+      script: "const value = 1;",
+      config: "{}"
+    )
+    if case .failure(let err) = missingEntry {
+      XCTAssertTrue(err.message.contains("main()"), err.message)
+    } else {
+      XCTFail("Expected missing main() failure")
+    }
+
+    let thrown = ConcordTunnelPlugin.evaluateProfileScript(
+      script: "function main() { throw new Error('bad profile'); }",
+      config: "{}"
+    )
+    if case .failure(let err) = thrown {
+      XCTAssertTrue(err.message.contains("bad profile"), err.message)
+    } else {
+      XCTFail("Expected thrown error failure")
+    }
+  }
 }

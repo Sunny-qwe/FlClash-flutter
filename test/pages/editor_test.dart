@@ -66,6 +66,42 @@ void main() {
     );
   });
 
+  testWidgets('plain-text fallback clears floating app bar and safe areas', (
+    tester,
+  ) async {
+    final ready = editorNativeReady;
+    editorNativeReady = () => false;
+    addTearDown(() => editorNativeReady = ready);
+    const mediaPadding = EdgeInsets.only(top: 59, bottom: 34);
+    await tester.pumpWidget(
+      TestApp(
+        overrides: [
+          viewSizeProvider.overrideWithBuild((_, _) => const Size(390, 844)),
+        ],
+        child: const MediaQuery(
+          data: MediaQueryData(
+            size: Size(390, 844),
+            padding: mediaPadding,
+          ),
+          child: EditorPage(
+            title: 'Editor',
+            content: 'const main = (config) => config;',
+            onSave: _noopSave,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('plainTextEditor')),
+    );
+    final padding = field.decoration?.contentPadding as EdgeInsets?;
+    expect(padding, isNotNull);
+    expect(padding!.top, greaterThan(mediaPadding.top + 44));
+    expect(padding.bottom, greaterThanOrEqualTo(mediaPadding.bottom + 16));
+  });
+
   testWidgets('Ctrl+S saves a changed document off Apple platforms', (
     tester,
   ) async {
