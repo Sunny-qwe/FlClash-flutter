@@ -1,5 +1,5 @@
 diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
-index 2cfc7cb..231eea8 100644
+index 2cfc7cb..78e9bc1 100644
 --- a/crates/config/src/mitm/module/surge.rs
 +++ b/crates/config/src/mitm/module/surge.rs
 @@ -144,17 +144,48 @@ fn declarations(lines: &[&str], def: &mut ModuleDef) -> Declarations {
@@ -30,7 +30,7 @@ index 2cfc7cb..231eea8 100644
  pub(super) fn read_lines(lines: &[&str], input: &ModuleInput<'_>) -> ModuleDef {
      let mut def = ModuleDef::default();
 +    let js_header = js_header_comment_bounds(lines);
-+    let decl_lines = js_header.map_or(lines, |(_, close)| &lines[..close]);
++    let decl_lines = js_header.map_or(lines, |(_, close)| lines.get(..close).unwrap_or(lines));
      let Declarations {
          meta,
          format,
@@ -60,7 +60,7 @@ index 2cfc7cb..231eea8 100644
                  None if reader.def.format == ModuleFormat::QuantumultX => {
                      reader.ignore(number, IgnoreReason::Unreadable, None)
                  }
-@@ -683,3 +715,40 @@ mod tests {
+@@ -683,3 +715,42 @@ mod tests {
          );
      }
  }
@@ -73,16 +73,18 @@ index 2cfc7cb..231eea8 100644
 +
 +    #[test]
 +    fn dual_purpose_qx_js_comment_module_has_no_ignored_js_lines() {
-+        let text = "/***********************************************\n"
-+            "Sample AdBlock Script\n"
-+            "https://example.test\n"
-+            "[rewrite_local]\n"
-+            "^https?:\\/\\/pan\\.example\\.test\\/ad url reject-dict\n"
-+            "[mitm]\n"
-+            "hostname = pan.example.test\n"
-+            "***********************************************/\n"
-+            "const version = '1.0.0';\n"
-+            "(function(){ $done({}); })();\n";
++        let text = concat!(
++            "/***********************************************\n",
++            "Sample AdBlock Script\n",
++            "https://example.test\n",
++            "[rewrite_local]\n",
++            "^https?:\\/\\/pan\\.example\\.test\\/ad url reject-dict\n",
++            "[mitm]\n",
++            "hostname = pan.example.test\n",
++            "***********************************************/\n",
++            "const version = '1.0.0';\n",
++            "(function(){ $done({}); })();\n",
++        );
 +        let args = BTreeMap::new();
 +        let attach = BTreeMap::new();
 +        let env = Environment {
