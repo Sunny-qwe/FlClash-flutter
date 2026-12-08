@@ -1,7 +1,7 @@
-From b2a7b6a7b0d0eb445555d1654296fd9dd327c5b7 Mon Sep 17 00:00:00 2001
+From 1000040bacd9f37da869d0e33dde458909854b79 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Sat, 5 Dec 2026 00:33:51 +0000
-Subject: [PATCH] 11 zombie lock timeout
+Date: Tue, 8 Dec 2026 09:29:27 +0000
+Subject: [PATCH] patch 11
 
 ---
  crates/api/src/control/config.rs      |  1 +
@@ -12,19 +12,19 @@ Subject: [PATCH] 11 zombie lock timeout
  crates/engine/src/engine/reconcile.rs | 63 +++++++++++++++++++++------
  crates/engine/src/engine/tun.rs       |  9 +++-
  crates/engine/src/engine/update.rs    | 23 +++++++++-
- crates/engine/src/engine/views.rs     | 59 ++++++++++++++++++++++---
+ crates/engine/src/engine/views.rs     | 57 +++++++++++++++++++++---
  crates/engine/tests/e2e.rs            |  6 +--
  crates/engine/tests/state_changes.rs  | 14 ++++--
  crates/proto/src/types/config.rs      |  4 ++
  crates/rpc/tests/rpc.rs               |  5 ++-
  schema/api.json                       |  9 +++-
- 14 files changed, 186 insertions(+), 34 deletions(-)
+ 14 files changed, 185 insertions(+), 33 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
-index c86ab0a..c10f569 100644
+index 01829849..17e4a422 100644
 --- a/crates/api/src/control/config.rs
 +++ b/crates/api/src/control/config.rs
-@@ -320,6 +320,7 @@ impl Control {
+@@ -317,6 +317,7 @@ impl Control {
          self.engine
              .general()
              .await
@@ -33,10 +33,10 @@ index c86ab0a..c10f569 100644
              .ok_or_else(|| ApiError::conflict("initialized", "config.apply has not run"))
      }
 diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
-index c43f1f2..0bc19c5 100644
+index 428ec920..d31ea618 100644
 --- a/crates/api/src/control/lifecycle.rs
 +++ b/crates/api/src/control/lifecycle.rs
-@@ -58,6 +58,11 @@ impl Control {
+@@ -67,6 +67,11 @@ impl Control {
      pub(super) async fn core_stats(&self, _params: Empty) -> Result<CoreStats, ApiError> {
          Ok(CoreStats {
              rss: self.engine.memory_stats().rss,
@@ -49,7 +49,7 @@ index c43f1f2..0bc19c5 100644
      }
  
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index aaed7d8..abe8c14 100644
+index c8a3ec93..e783d263 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
 @@ -213,7 +213,7 @@ async fn config_general_is_not_fell_back_before_first_apply_or_after_valid_apply
@@ -62,11 +62,11 @@ index aaed7d8..abe8c14 100644
      rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
      rig.apply().await.unwrap();
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 17d36b0..2b24eaa 100644
+index 65281760..2ca1e9d7 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
- use std::net::SocketAddr;
+@@ -3,7 +3,7 @@ use std::net::SocketAddr;
+ use std::path::PathBuf;
  use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
  use std::sync::{Arc, Mutex as StdMutex};
 -use std::time::Duration;
@@ -74,18 +74,18 @@ index 17d36b0..2b24eaa 100644
  
  use arc_swap::{ArcSwap, ArcSwapOption};
  use concord_common::mesh::{MeshClaims, MeshControl};
-@@ -484,6 +484,10 @@ impl Engine {
-         on_committed: Option<OnCommitted>,
+@@ -544,6 +544,10 @@ impl Engine {
      ) -> Result<Vec<crate::views::WarningView>, Failure> {
+         let (source, read_in) = self.read_source(ticket, request.source).await?;
          let state = self.admitted(ticket).await?;
 +        // The guard moves into the commit task below, so it is held until
 +        // that task finishes; time it here, since a slow apply starves
 +        // every `config.*` read (the zombie).
 +        let state_held_since = Instant::now();
-         let (home, mitm_term) = self.snapshot_setup_target()?;
-         let selections = Arc::new(SelectionStore::new());
-         let standalone = self.profile_controller.load(Ordering::Relaxed);
-@@ -574,6 +578,12 @@ impl Engine {
+         let mitm_term = self.mitm.snapshot_active()?;
+         let home = Arc::clone(mitm_term.home());
+         if read_in.is_some_and(|read_in| !Arc::ptr_eq(&read_in, &home)) {
+@@ -606,6 +610,12 @@ impl Engine {
              committed
          })
          .await?;
@@ -95,11 +95,11 @@ index 17d36b0..2b24eaa 100644
 +                "setup_as held engine.state for {held:?} (slow profile apply?); config.general waits behind it"
 +            );
 +        }
-         result.map(|()| returned)
+         rejected.map_or(Ok(returned), Err)
      }
  
 diff --git a/crates/engine/src/engine/lifecycle.rs b/crates/engine/src/engine/lifecycle.rs
-index 4374e82f..8535ba87 100644
+index fa8584c8..64217b45 100644
 --- a/crates/engine/src/engine/lifecycle.rs
 +++ b/crates/engine/src/engine/lifecycle.rs
 @@ -1,5 +1,6 @@
@@ -107,9 +107,9 @@ index 4374e82f..8535ba87 100644
  use std::sync::atomic::Ordering;
 +use std::time::{Duration, Instant};
  
- use concord_common::Tasks;
  use concord_common::sync::lock;
-@@ -111,6 +112,7 @@ impl Engine {
+ use concord_platform::HomeDir;
+@@ -93,6 +94,7 @@ impl Engine {
  
      pub(super) async fn teardown(&self, teardown: Teardown) {
          let mut state = self.state.lock().await;
@@ -117,7 +117,7 @@ index 4374e82f..8535ba87 100644
          // Rebound to drop before the lock does: an unfinished teardown is owed before an init
          // can take the config.
          let teardown = teardown;
-@@ -127,6 +129,12 @@ impl Engine {
+@@ -109,6 +111,12 @@ impl Engine {
          self.shared.mesh.drained().await;
          self.shared.geo.close();
          self.shared.rule_providers.store(None);
@@ -131,7 +131,7 @@ index 4374e82f..8535ba87 100644
              applied.stop.cancel();
          }
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index 5c92b08..ce47385 100644
+index 5d341ecd..d126383f 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
 @@ -1,6 +1,6 @@
@@ -142,7 +142,7 @@ index 5c92b08..ce47385 100644
  
  use concord_common::BoxStream;
  use concord_common::sync::lock;
-@@ -156,12 +156,24 @@ impl Engine {
+@@ -149,12 +149,24 @@ impl Engine {
  
      pub async fn start_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
          let state = self.admitted(ticket).await?;
@@ -172,7 +172,7 @@ index 5c92b08..ce47385 100644
      }
  
      pub(super) async fn start_admitted(&self, state: &Option<Applied>) {
-@@ -180,8 +192,22 @@ impl Engine {
+@@ -173,8 +185,22 @@ impl Engine {
                      .reconcile(concord_mesh::ReconcileGoal::Clear)
                      .await;
              }
@@ -197,7 +197,7 @@ index 5c92b08..ce47385 100644
              self.sync_watchdog(applied);
          }
          self.reset_resolver_connections();
-@@ -202,13 +228,22 @@ impl Engine {
+@@ -195,13 +221,22 @@ impl Engine {
  
      pub async fn stop_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
          let state = self.admitted(ticket).await?;
@@ -227,7 +227,7 @@ index 5c92b08..ce47385 100644
  
      /// The caller holds `state`.
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index e024fd7..c84ff29 100644
+index 2122b2cb..a99135b9 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
@@ -237,9 +237,9 @@ index e024fd7..c84ff29 100644
 -    TunOptions, TunRunner,
 +    StatsSnapshot, TunOptions, TunRunner,
  };
+ use tokio::task::JoinError;
  
- use super::Engine;
-@@ -32,6 +32,13 @@ impl TunSlot {
+@@ -33,6 +33,13 @@ impl TunSlot {
              .is_some_and(|runner| !runner.is_finished())
      }
  
@@ -254,7 +254,7 @@ index e024fd7..c84ff29 100644
          if let Some(runner) = self.runner.take() {
              runner.stop().await;
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
-index f70f36ad..b3b55b2a 100644
+index 721a34b4..b0f2e4e9 100644
 --- a/crates/engine/src/engine/update.rs
 +++ b/crates/engine/src/engine/update.rs
 @@ -2,6 +2,7 @@ use std::collections::BTreeMap;
@@ -265,7 +265,7 @@ index f70f36ad..b3b55b2a 100644
  
  use concord_common::sync::lock;
  use concord_common::{
-@@ -255,6 +256,13 @@ impl Engine {
+@@ -233,6 +234,13 @@ impl Engine {
          on_committed: Option<super::OnCommitted>,
      ) -> u64 {
          let applied = state.as_mut().expect("checked before the hand-over");
@@ -276,10 +276,10 @@ index f70f36ad..b3b55b2a 100644
 +        // (listener / TUN start); on expiry the reconcile is dropped,
 +        // the lock is released, and the next apply/patch reconciles.
 +        let state_held_since = Instant::now();
-         let before = Settled::of(applied, &self.shared.geo.urls.load());
+         let before = self.general_view(applied, 0);
          let general = &mut applied.general;
          if let Some(port) = request.mixed_port {
-@@ -315,7 +323,14 @@ impl Engine {
+@@ -293,7 +301,14 @@ impl Engine {
              Some(options) => self.patch_options(options, applied),
              None => self.sync_watchdog(applied),
          }
@@ -295,10 +295,10 @@ index f70f36ad..b3b55b2a 100644
          if tun_on && self.tun_fault().is_some() {
              applied.tun.enable = false;
          }
-@@ -347,6 +362,12 @@ impl Engine {
+@@ -325,6 +340,12 @@ impl Engine {
              self.route.moved();
          }
-         let change = before.change_to(&Settled::of(applied, &self.shared.geo.urls.load()));
+         let change = changed(&before, &self.general_view(applied, 0));
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
@@ -309,25 +309,24 @@ index f70f36ad..b3b55b2a 100644
          if !change.is_empty() {
              self.publish_change(&mut seq, origin, Change::General(change));
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 2213d57..0fe1d07 100644
+index 8e74d71e..2e7ff840 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
-@@ -1,10 +1,13 @@
+@@ -1,9 +1,12 @@
 +use std::time::Duration;
 +
  use concord_common::sync::lock;
  use concord_common::{RouteStamp, RouteView};
- use concord_config::general::ControllerCors;
 -use concord_tun::Congestion;
 +use concord_tun::{Congestion, StatsSnapshot};
  
- use super::{Engine, MitmService};
+ use super::{Applied, Engine, MitmService};
  use crate::apply;
 +use crate::error::Failure;
  use crate::faults::ServiceFault;
  use crate::lan;
  use crate::probe::{OutboundIpResult, RouteHit, ServiceItem};
-@@ -20,6 +23,17 @@ impl Engine {
+@@ -19,6 +22,17 @@ impl Engine {
          }
      }
  
@@ -345,14 +344,15 @@ index 2213d57..0fe1d07 100644
      pub fn capabilities(&self) -> Capabilities {
          let config = apply::capabilities();
          Capabilities {
-@@ -58,13 +72,44 @@ impl Engine {
-             .unwrap_or_default()
+@@ -41,11 +55,42 @@ impl Engine {
+         self.shared.clock.nanos()
      }
  
 -    pub async fn general(&self) -> Option<GeneralView> {
 -        let state = self.state.lock().await;
 -        let applied = state.as_ref()?;
 -        let seq = *self.intent.lock().await;
+-        Some(self.general_view(applied, seq))
 +    /// `config.general` with a bounded wait on the `state` / `intent` locks.
 +    /// Those locks are held across awaits by apply / update / listener
 +    /// reconcile, so an unbounded wait here turns a stuck holder into a
@@ -388,27 +388,15 @@ index 2213d57..0fe1d07 100644
 +                ));
 +            }
 +        };
-         let general = &applied.general;
-         let urls = self.shared.geo.urls.load();
--        Some(GeneralView {
-+        Ok(Some(GeneralView {
-             seq,
-             port: general.port,
-             socks_port: general.socks_port,
-@@ -113,7 +158,7 @@ impl Engine {
-                 .map(|outbounds| outbounds.selections())
-                 .unwrap_or_default(),
-             fell_back: applied.fell_back,
--        })
-+        }))
++        Ok(Some(self.general_view(applied, seq)))
      }
  
-     pub fn rules(&self) -> Vec<RuleView> {
+     pub(super) fn general_view(&self, applied: &Applied, seq: u64) -> GeneralView {
 diff --git a/crates/engine/tests/e2e.rs b/crates/engine/tests/e2e.rs
-index 950ac57..8501207 100644
+index 4f9f75fb..bae5472d 100644
 --- a/crates/engine/tests/e2e.rs
 +++ b/crates/engine/tests/e2e.rs
-@@ -578,7 +578,7 @@ async fn the_selected_map_is_honoured_when_a_config_applies() {
+@@ -579,7 +579,7 @@ async fn the_selected_map_is_honoured_when_a_config_applies() {
  async fn a_rejected_config_falls_back_to_direct_and_says_so() {
      let echo = tcp_echo().await;
      let rig = Rig::new();
@@ -417,7 +405,7 @@ index 950ac57..8501207 100644
      let failure = rig
          .apply("rules:\n  - NOT-A-RULE,x,DIRECT\n")
          .await
-@@ -587,7 +587,7 @@ async fn a_rejected_config_falls_back_to_direct_and_says_so() {
+@@ -588,7 +588,7 @@ async fn a_rejected_config_falls_back_to_direct_and_says_so() {
          panic!("{failure:?}");
      };
      assert!(message.contains("NOT-A-RULE"), "{message}");
@@ -426,7 +414,7 @@ index 950ac57..8501207 100644
      rig.engine.start_listeners().await;
      assert!(
          socks_connect(rig.mixed, echo).await.is_err(),
-@@ -1261,7 +1261,7 @@ async fn the_lan_keys_bind_and_filter_the_listeners() {
+@@ -1262,7 +1262,7 @@ async fn the_lan_keys_bind_and_filter_the_listeners() {
      let mut stream = socks_connect(rig.mixed, echo).await.unwrap();
      round_trip(&mut stream).await;
  
@@ -436,7 +424,7 @@ index 950ac57..8501207 100644
      assert_eq!(general.bind_address, "192.0.2.1");
      rig.engine.shutdown().await;
 diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
-index 1e3f1e6..04f16c2 100644
+index 1edeeacf..9f8df1e1 100644
 --- a/crates/engine/tests/state_changes.rs
 +++ b/crates/engine/tests/state_changes.rs
 @@ -163,7 +163,7 @@ async fn changes_carry_their_origin_and_are_numbered_in_the_order_they_took_effe
@@ -482,7 +470,7 @@ index 1e3f1e6..04f16c2 100644
      );
      rig.engine.shutdown().await;
 diff --git a/crates/proto/src/types/config.rs b/crates/proto/src/types/config.rs
-index 0c49a6f..f7d714b 100644
+index 0c49a6f9..f7d714be 100644
 --- a/crates/proto/src/types/config.rs
 +++ b/crates/proto/src/types/config.rs
 @@ -64,6 +64,10 @@ dto! {
@@ -497,10 +485,10 @@ index 0c49a6f..f7d714b 100644
  
      pub struct SetPressureParams {
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index d68dfe8..ad83dd3 100644
+index 732b21d5..d85b22be 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
-@@ -118,7 +118,10 @@ impl ControlService for Mock {
+@@ -119,7 +119,10 @@ impl ControlService for Mock {
      }
  
      async fn core_stats(&self, _params: Empty) -> Result<CoreStats, ApiError> {
@@ -513,7 +501,7 @@ index d68dfe8..ad83dd3 100644
  
      async fn core_init(&self, params: CoreInitParams) -> Result<Empty, ApiError> {
 diff --git a/schema/api.json b/schema/api.json
-index 1de8d08..a3a14c8 100644
+index 492591c7..f4832dbe 100644
 --- a/schema/api.json
 +++ b/schema/api.json
 @@ -1302,10 +1302,17 @@

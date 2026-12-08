@@ -1,8 +1,7 @@
-From 86fc09ca7df788699dcc27aeca37b396eadaba01 Mon Sep 17 00:00:00 2001
+From ba576d45080843e9bbe1aba4fb41993778b9cc60 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:32 +0000
-Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only utun/kern-control
- gates
+Date: Tue, 8 Dec 2026 09:28:23 +0000
+Subject: [PATCH] patch 04
 
 ---
  Cargo.toml                                    |    7 +-
@@ -263,7 +262,7 @@ Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only utun/kern-control
  create mode 100644 vendor/nix-0.31.3-ios/test/test_unistd.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 8f7d5483..cc96c4e2 100644
+index 9ce2648c..1c034726 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -34,7 +34,7 @@ members = [
@@ -275,7 +274,7 @@ index 8f7d5483..cc96c4e2 100644
  
  [workspace.package]
  version = "0.1.0"
-@@ -321,5 +321,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -324,5 +324,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -287,18 +286,18 @@ index 8f7d5483..cc96c4e2 100644
  
  rustls = { path = "vendor/rustls" }
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 57e7b515..4a1cb4fc 100644
+index 0b8a97ad..321cd671 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
-@@ -51,6 +51,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
- | mio | Avoid double `Arc::forget` on immediate `NamedPipe` continuation writes | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
- | mio | Pass `&mut [MaybeUninit<u8>]` spare capacity to `NamedPipe` `read_overlapped` | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
+@@ -61,6 +61,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
+ | mio | Completion keys carry their source, a stranger's packet on a handle mio holds is dropped unread, and the owner of a key's memory leaves the port before freeing it | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
+ | mio | `NamedPipe` counts as registered only once the port took the handle, owns its connect packet by what the call returned, posts readiness only to a live selector, and gives the next client nothing of the one `disconnect` ended | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Nanosecond timed waits through `epoll_pwait2` on Linux | None | PR to tokio-rs/mio |
 +| nix | macOS-only gating of the utun/kern-control items | None | PR to nix-rust/nix gating KextControl/UtunIfname to macOS |
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -293,6 +294,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
+@@ -500,6 +501,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
@@ -316,7 +315,7 @@ index 57e7b515..4a1cb4fc 100644
 +
  ## quinn 0.11.12
  
- - `src/endpoint.rs`, `src/endpoint/recv_buffer.rs`: receive scratch is leased from a thread-local cache only
+ The package archive checksum is `4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11`.
 diff --git a/vendor/UPSTREAM.sha256 b/vendor/UPSTREAM.sha256
 index 15a68e31..9a40a188 100644
 --- a/vendor/UPSTREAM.sha256

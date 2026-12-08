@@ -15,9 +15,9 @@ The two layout/path adaptations are noted below.
 ## What is here
 
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
-  `ff4eae927b776b111c30f9a06567281158e0199d` (concord-net/concord).
+  `3f1084ed54e3bd35412fe2a8f5e12a70771b8943` (concord-net/concord).
   CI checks the checkout's HEAD against this file before applying patches.
-- `patches/` — 20 patches, applied in order (`01`–`20`). Base `01`–`13`
+- `patches/` — 21 patches, applied in order (`01`–`21`). Base `01`–`13`
   match concord-ios (the historical `patches/README.md` describes the base):
   `01` bins/ios crate (`cdylib` + `rlib`, the `concord_ios` dylib target),
   `02` packet channel, `03`–`07` iOS build fixes, `08` QUIC IPv4 fallback,
@@ -38,6 +38,9 @@ The two layout/path adaptations are noted below.
   flagged scripts from source instead of bytecode; `20` (v0.1.34) preserves
   the channel TUN on reconcile, fixes the MITM fetch User-Agent to
   Quantumult X, and bounds rule-provider memory on iOS.
+  `21` (v0.1.36) infers REALITY TLS and maps Xray `fingerprint` names to
+  `client-fingerprint`, parses dual-purpose QX `.js` module headers, and
+  adds QUIC Initial SNI peek for MITM blocking.
 - `tools/build-tsnet-ios.sh` — builds the Tailscale Go library as a static
   archive (`libconcord_tsnet.a`) for iOS. Runs on the macOS CI runner before
   the dylib build; patch 13's `build.rs` fails loudly if the archive is
@@ -56,7 +59,7 @@ The two layout/path adaptations are noted below.
 ## Build order (CI)
 
 1. Checkout upstream Concord at `UPSTREAM_REF` into `core/upstream/`.
-2. `git apply` all 20 patches in order.
+2. `git apply` all 21 patches in order.
 3. Install CA certificates (`tools/fetch-ca-bundle.sh`).
 4. Setup Go 1.27.3, run `core/tools/build-tsnet-ios.sh`.
 5. `cargo build --release --target aarch64-apple-ios -p concord-ios`

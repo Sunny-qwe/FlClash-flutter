@@ -1,5 +1,21 @@
+From 08aab4be941c5ab683f6612cd2966d0bd5385405 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Tue, 8 Dec 2026 09:31:04 +0000
+Subject: [PATCH] patch 21
+
+---
+ crates/config/src/mitm/module/surge.rs | 73 +++++++++++++++++++++-
+ crates/config/src/proxy/parse.rs       | 16 ++++-
+ crates/config/src/proxy/parse/tls.rs   | 85 +++++++++++++++++++++++++-
+ crates/tunnel/src/sniff/mod.rs         |  2 +-
+ crates/tunnel/src/sniff/quic.rs        | 10 +++
+ crates/tunnel/src/sniff/quic_tests.rs  |  7 +++
+ crates/tunnel/src/udp/mod.rs           |  2 +-
+ crates/tunnel/src/udp/nat.rs           | 28 +++++++--
+ 8 files changed, 211 insertions(+), 12 deletions(-)
+
 diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
-index 2cfc7cb..78e9bc1 100644
+index 2cfc7cbe..78e9bc1a 100644
 --- a/crates/config/src/mitm/module/surge.rs
 +++ b/crates/config/src/mitm/module/surge.rs
 @@ -144,17 +144,48 @@ fn declarations(lines: &[&str], def: &mut ModuleDef) -> Declarations {
@@ -104,7 +120,7 @@ index 2cfc7cb..78e9bc1 100644
 +    }
 +}
 diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
-index e1485ef..ce6d7d6 100644
+index e1485ef6..ce6d7d68 100644
 --- a/crates/config/src/proxy/parse.rs
 +++ b/crates/config/src/proxy/parse.rs
 @@ -245,7 +245,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
@@ -138,7 +154,7 @@ index e1485ef..ce6d7d6 100644
      let transport = transport(f, &network, caps)?;
      let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index 76d5373..a51398e 100644
+index 76d5373c..a51398e3 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
 @@ -123,18 +123,44 @@ pub(super) fn tls_without_reality(
@@ -248,23 +264,20 @@ index 76d5373..a51398e 100644
 +    }
 +}
 diff --git a/crates/tunnel/src/sniff/mod.rs b/crates/tunnel/src/sniff/mod.rs
-index 1d98d90..a5d62cd 100644
+index 95ae8429..f82453a5 100644
 --- a/crates/tunnel/src/sniff/mod.rs
 +++ b/crates/tunnel/src/sniff/mod.rs
-@@ -20,7 +20,7 @@ mod testkit;
- 
+@@ -21,4 +21,4 @@ mod testkit;
+ pub use concord_dns::{DomainMatch, IpMatch};
  pub(crate) use dispatcher::QuicPlan;
  pub use dispatcher::{Dispatcher, DispatcherConfig, SniffTarget, SnifferEntry, SnifferKind};
 -pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome};
 +pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome, peek_initial_sni};
- 
- pub trait DomainMatch: Send + Sync {
-     fn matches(&self, domain: &str) -> bool;
 diff --git a/crates/tunnel/src/sniff/quic.rs b/crates/tunnel/src/sniff/quic.rs
-index 5cebaa2..8533e57 100644
+index c642344b..9cd87004 100644
 --- a/crates/tunnel/src/sniff/quic.rs
 +++ b/crates/tunnel/src/sniff/quic.rs
-@@ -107,6 +107,16 @@ impl SniffOutcome {
+@@ -112,6 +112,16 @@ impl SniffOutcome {
      }
  }
  
@@ -282,10 +295,10 @@ index 5cebaa2..8533e57 100644
      pub(super) fn new(policy: Arc<Policy>, override_dest: DestOverride) -> Self {
          QuicSniffer {
 diff --git a/crates/tunnel/src/sniff/quic_tests.rs b/crates/tunnel/src/sniff/quic_tests.rs
-index 59f7fdc..63f6324 100644
+index c5cc538d..62169d97 100644
 --- a/crates/tunnel/src/sniff/quic_tests.rs
 +++ b/crates/tunnel/src/sniff/quic_tests.rs
-@@ -531,3 +531,10 @@ fn random_bytes_never_panic() {
+@@ -484,3 +484,10 @@ fn random_bytes_never_panic() {
          let _ = r.try_assemble();
      }
  }
@@ -297,7 +310,7 @@ index 59f7fdc..63f6324 100644
 +    assert_eq!(peek_initial_sni(b"not-quic"), None);
 +}
 diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index baa7d29..5cf3f80 100644
+index baa7d29e..5cf3f809 100644
 --- a/crates/tunnel/src/udp/mod.rs
 +++ b/crates/tunnel/src/udp/mod.rs
 @@ -39,7 +39,7 @@ use self::sweep::start_scanner;
@@ -310,7 +323,7 @@ index baa7d29..5cf3f80 100644
  use crate::target::datagram_target;
  use crate::tcp::{failed_record, new_record, server_host};
 diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
-index fea1ae9..4c6c62a 100644
+index fea1ae98..4c6c62a7 100644
 --- a/crates/tunnel/src/udp/nat.rs
 +++ b/crates/tunnel/src/udp/nat.rs
 @@ -270,6 +270,7 @@ fn prepare_flow_state(
@@ -369,3 +382,6 @@ index fea1ae9..4c6c62a 100644
          connect(&inner, &mut init).await
      };
      let set_up = until_cancelled(&closing, set_up);
+-- 
+2.43.0
+

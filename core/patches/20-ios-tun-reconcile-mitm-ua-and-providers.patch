@@ -1,8 +1,20 @@
+From 11c0e384b4db2151c5d89bc2b7b9805509474a11 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Tue, 8 Dec 2026 09:30:38 +0000
+Subject: [PATCH] patch 20
+
+---
+ crates/engine/src/engine.rs                   |  2 +
+ crates/engine/src/engine/mitm/fetch.rs        | 31 ++++++++++++++-
+ crates/engine/src/engine/reconcile.rs         |  4 +-
+ crates/engine/src/resources/rule_providers.rs | 39 ++++++++++++++++++-
+ 4 files changed, 71 insertions(+), 5 deletions(-)
+
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 6e9f46b0..cf4b5df2 100644
+index 2ca1e9d7..363afb84 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -578,6 +578,8 @@ impl Engine {
+@@ -607,6 +607,8 @@ impl Engine {
                  )
                  .await;
              engine.lifecycle_changed();
@@ -74,11 +86,11 @@ index b757493c..7e147899 100644
 +    }
 +}
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index bad9467a..6f0680da 100644
+index d126383f..6f69de2d 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
-@@ -120,7 +120,7 @@ impl Engine {
-         });
+@@ -113,7 +113,7 @@ impl Engine {
+         }
          self.faults
              .set_listeners(errors.iter().filter_map(ServiceFault::listener).collect());
 -        if !self.shared.android {
@@ -86,7 +98,7 @@ index bad9467a..6f0680da 100644
              self.reconcile_tun(applied).await;
          }
      }
-@@ -222,7 +222,7 @@ impl Engine {
+@@ -250,7 +250,7 @@ impl Engine {
              stopped.stop().await;
          }
          self.faults.set_dns(None);
@@ -96,7 +108,7 @@ index bad9467a..6f0680da 100644
              self.faults.set_tun(None);
          }
 diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
-index 91ac8739..448352ed 100644
+index f9a68aaf..5f94a2ec 100644
 --- a/crates/engine/src/resources/rule_providers.rs
 +++ b/crates/engine/src/resources/rule_providers.rs
 @@ -29,8 +29,14 @@ use super::geo::{GEO_REPARSES, GeoUpdater};
@@ -114,7 +126,7 @@ index 91ac8739..448352ed 100644
  type Hash = [u8; 16];
  
  pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
-@@ -263,13 +269,26 @@ impl RuleProviders {
+@@ -267,13 +273,26 @@ impl RuleProviders {
          provider: &RuleProvider,
          source: Arc<Payload>,
      ) -> Result<ParsedRuleSet, RuleLoadError> {
@@ -142,7 +154,7 @@ index 91ac8739..448352ed 100644
          })
          .await?
      }
-@@ -498,15 +517,28 @@ impl RuleProviders {
+@@ -502,15 +521,28 @@ impl RuleProviders {
          tasks: &TaskTracker,
      ) {
          let loading = Arc::new(AtomicUsize::new(self.list.len()));
@@ -172,7 +184,7 @@ index 91ac8739..448352ed 100644
                  }
              });
          }
-@@ -518,6 +550,7 @@ impl RuleProviders {
+@@ -522,6 +554,7 @@ impl RuleProviders {
          answered: &CancellationToken,
          loading: &AtomicUsize,
          stop: &CancellationToken,
@@ -180,7 +192,7 @@ index 91ac8739..448352ed 100644
      ) {
          let watch = match (&provider.def.source, &provider.path) {
              (RuleSource::File { .. }, Some(path)) => {
-@@ -527,6 +560,8 @@ impl RuleProviders {
+@@ -531,6 +564,8 @@ impl RuleProviders {
          };
          let report = |phase| self.report(provider, phase);
          let (fetch, initial) = {
@@ -189,3 +201,6 @@ index 91ac8739..448352ed 100644
              let load = self.initial(provider);
              tokio::pin!(load);
              tokio::select! {
+-- 
+2.43.0
+
