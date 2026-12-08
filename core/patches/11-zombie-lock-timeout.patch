@@ -1,4 +1,4 @@
-From 1000040bacd9f37da869d0e33dde458909854b79 Mon Sep 17 00:00:00 2001
+From e0214a2cb9512ca2087ea1c0775cec3433ae511c Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
 Date: Tue, 8 Dec 2026 09:29:27 +0000
 Subject: [PATCH] patch 11
@@ -6,7 +6,9 @@ Subject: [PATCH] patch 11
 ---
  crates/api/src/control/config.rs      |  1 +
  crates/api/src/control/lifecycle.rs   |  5 +++
+ crates/api/src/control/tests.rs       |  2 +-
  crates/api/tests/behaviour.rs         |  2 +-
+ crates/api/tests/lifetime.rs          |  2 +-
  crates/engine/src/engine.rs           | 12 ++++-
  crates/engine/src/engine/lifecycle.rs |  8 ++++
  crates/engine/src/engine/reconcile.rs | 63 +++++++++++++++++++++------
@@ -18,7 +20,7 @@ Subject: [PATCH] patch 11
  crates/proto/src/types/config.rs      |  4 ++
  crates/rpc/tests/rpc.rs               |  5 ++-
  schema/api.json                       |  9 +++-
- 14 files changed, 185 insertions(+), 33 deletions(-)
+ 16 files changed, 187 insertions(+), 35 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
 index 01829849..17e4a422 100644
@@ -48,6 +50,19 @@ index 428ec920..d31ea618 100644
          })
      }
  
+diff --git a/crates/api/src/control/tests.rs b/crates/api/src/control/tests.rs
+index 68d23fa0..c60c7218 100644
+--- a/crates/api/src/control/tests.rs
++++ b/crates/api/src/control/tests.rs
+@@ -139,7 +139,7 @@ async fn a_patch_the_engine_refuses_leaves_the_log_level() {
+         .expect_err("no mode is called sideways");
+     assert_eq!(control.bus.gate().level(), level);
+     assert!(
+-        !control.engine.general().await.unwrap().allow_lan,
++        !control.engine.general().await.unwrap().unwrap().allow_lan,
+         "the valid half of a refused patch took effect"
+     );
+ 
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
 index c8a3ec93..e783d263 100644
 --- a/crates/api/tests/behaviour.rs
@@ -61,6 +76,19 @@ index c8a3ec93..e783d263 100644
  
      rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
      rig.apply().await.unwrap();
+diff --git a/crates/api/tests/lifetime.rs b/crates/api/tests/lifetime.rs
+index 3fbbbc8d..bd4aaeaa 100644
+--- a/crates/api/tests/lifetime.rs
++++ b/crates/api/tests/lifetime.rs
+@@ -103,7 +103,7 @@ async fn a_reload_that_read_its_profile_before_a_restart_is_refused_in_the_next_
+         "the profile read in the last lifetime was written before its lifetime was checked"
+     );
+     assert!(
+-        engine.general().await.is_none(),
++        engine.general().await.unwrap().is_none(),
+         "the profile read in the last lifetime was applied in the next"
+     );
+     control.shutdown().await;
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
 index 65281760..2ca1e9d7 100644
 --- a/crates/engine/src/engine.rs

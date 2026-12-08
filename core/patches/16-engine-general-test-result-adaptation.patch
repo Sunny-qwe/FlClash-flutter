@@ -1,13 +1,18 @@
-Subject: [PATCH] tests: adapt remaining general assertions to fallible read
+From 8a95a1b3c3e1f2f9ccc7d3c3f868b0b63ec1b5ab Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Tue, 8 Dec 2026 09:30:21 +0000
+Subject: [PATCH] patch 16
 
-Patch 11 made Engine::general return Result<Option<GeneralView>, Failure>.
-Keep the three remaining engine-unit-test assertions and unwrap the added
-Result layer; this changes tests only, not runtime behavior or patch 14/15.
+---
+ crates/engine/src/engine/commit_tests.rs | 2 +-
+ crates/engine/src/engine/tests.rs        | 6 +++---
+ 2 files changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine/commit_tests.rs
+index b713b5d9..9da40417 100644
 --- a/crates/engine/src/engine/commit_tests.rs
 +++ b/crates/engine/src/engine/commit_tests.rs
-@@ -123,7 +123,7 @@
+@@ -124,7 +124,7 @@ async fn a_setup_ticketed_before_a_restart_is_refused_after_it() {
          "{applied:?}"
      );
      assert!(
@@ -17,9 +22,10 @@ diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine
      );
      engine.shutdown().await;
 diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
+index ccf4907f..20ce94b3 100644
 --- a/crates/engine/src/engine/tests.rs
 +++ b/crates/engine/src/engine/tests.rs
-@@ -457,7 +457,7 @@
+@@ -459,7 +459,7 @@ async fn a_core_that_owns_its_profile_keeps_running_the_one_a_rejected_profile_w
          "{rejected:?}"
      );
      assert_eq!(
@@ -28,7 +34,7 @@ diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.
          port,
          "the rejected profile replaced the running one"
      );
-@@ -1362,7 +1362,7 @@
+@@ -1574,7 +1574,7 @@ async fn an_empty_profile_file_changes_nothing() {
          })
          .await;
      assert!(matches!(refused, Err(Failure::Config(_))), "{refused:?}");
@@ -37,3 +43,15 @@ diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.
      engine.shutdown().await;
  }
  
+@@ -1604,7 +1604,7 @@ async fn a_profile_read_before_the_home_switched_is_refused() {
+         matches!(&refused, Err(failure) if failure.to_string().contains("the home changed")),
+         "{refused:?}"
+     );
+-    assert_eq!(engine.general().await.unwrap().mixed_port, port);
++    assert_eq!(engine.general().await.unwrap().unwrap().mixed_port, port);
+     assert!(!other.path().join("config.yaml").exists());
+     engine.shutdown().await;
+ }
+-- 
+2.43.0
+
