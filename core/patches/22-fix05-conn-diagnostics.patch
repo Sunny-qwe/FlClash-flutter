@@ -1,0 +1,1629 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index aaa066bd..e6b65eff 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -32,6 +32,13 @@ mod tun;
+ 
+ pub use config::Reload;
+ 
++/// Build identity for the connection diagnostics, so a log names the exact build
++/// that made it: the pinned upstream commit and the patch set applied on top.
++/// Update both on every core rebase or patch-set change; the pin must match
++/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
++const CORE_PIN: &str = "17485e08";
++const PATCHES: &str = "01-22";
++
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+ pub struct ControlOptions {
+@@ -95,6 +102,8 @@ impl Control {
+             state: EngineState::Created,
+             kind: None,
+             faults: Vec::new(),
++            core_pin: Some(CORE_PIN.to_string()),
++            patches: Some(PATCHES.to_string()),
+         });
+         Arc::new_cyclic(|control: &std::sync::Weak<Control>| {
+             let this = control.clone();
+@@ -196,6 +205,8 @@ impl Control {
+                 .into_iter()
+                 .map(convert::fault)
+                 .collect(),
++            core_pin: Some(CORE_PIN.to_string()),
++            patches: Some(PATCHES.to_string()),
+         }
+     }
+ 
+diff --git a/crates/api/src/convert.rs b/crates/api/src/convert.rs
+index 59901552..ba277759 100644
+--- a/crates/api/src/convert.rs
++++ b/crates/api/src/convert.rs
+@@ -3,8 +3,9 @@ use std::sync::atomic::Ordering;
+ use std::time::{SystemTime, UNIX_EPOCH};
+ 
+ use concord_common::{
+-    Change, ConnEnd, ConnFailure, ConnRecord, ConnStep, ConnTiming, DnsRecord, EndReason,
+-    FailureKind, GeneralChange as EngineChange, LogLevel as EngineLevel, Origin, StateChange,
++    Change, ConnEnd, ConnFailure, ConnRecord, ConnStep, ConnTiming, DiagDirection, DiagStage,
++    DnsRecord, EndReason, FailureKind, GeneralChange as EngineChange, LogLevel as EngineLevel,
++    Origin, StateChange,
+ };
+ use concord_engine::{
+     DelayRecord as EngineDelay, Failure, GeneralView, GroupView, NodeStateView, NodeView,
+@@ -12,12 +13,13 @@ use concord_engine::{
+ };
+ use concord_proto::ApiError;
+ use concord_proto::types::{
+-    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndReason, ConnectionFailure,
+-    ConnectionFailureKind, ConnectionInfo, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry,
+-    DnsQueryResult, DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features,
+-    GeneralChange, GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo,
+-    ProviderKind, ProxyState, ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth,
+-    UsageBatch, UsageEntry, Warning,
++    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndDirection, ConnectionEndReason,
++    ConnectionEndStage, ConnectionFailure, ConnectionFailureKind, ConnectionInfo,
++    ConnectionStageBytes, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry, DnsQueryResult,
++    DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features, GeneralChange,
++    GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo, ProviderKind, ProxyState,
++    ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth, UsageBatch, UsageEntry,
++    Warning,
+ };
+ use serde_json::Value;
+ use time::OffsetDateTime;
+@@ -208,12 +210,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
+         rule_index: record.rule_index,
+         upload: record.upload.load(Ordering::Relaxed),
+         download: record.download.load(Ordering::Relaxed),
++        stage_bytes: stage_bytes(record),
++        outbound_target_kind: record
++            .outbound_target_kind
++            .get()
++            .copied()
++            .map(str::to_string),
++        outbound_target: record.outbound_target.get().cloned(),
++        outer_tls_state: outer_tls_state(record),
++        first_byte_down_us: record.timing.first_byte_down_us(),
+         failure: record.failure.get().map(connection_failure),
+         timing: connection_timing(&record.timing),
+         dns_queries: record.dns_queries.to_vec(),
+     }
+ }
+ 
++/// Bytes per stage, left out while nothing has moved.
++fn stage_bytes(record: &ConnRecord) -> Option<ConnectionStageBytes> {
++    let bytes = ConnectionStageBytes {
++        tun_read: record.tun_read.load(Ordering::Relaxed),
++        proxy_written: record.proxy_written.load(Ordering::Relaxed),
++        proxy_read: record.proxy_read.load(Ordering::Relaxed),
++        tun_written: record.tun_written.load(Ordering::Relaxed),
++    };
++    (bytes.tun_read > 0 || bytes.proxy_written > 0 || bytes.proxy_read > 0 || bytes.tun_written > 0)
++        .then_some(bytes)
++}
++
++/// Whether the outbound's own TLS handshake completed, failed, was never attempted,
++/// or does not exist on this outbound. A failed dial that never connected never
++/// attempted it; a live connection through a plain transport has none.
++fn outer_tls_state(record: &ConnRecord) -> Option<String> {
++    let timing = &record.timing;
++    timing.accepted()?;
++    Some(
++        if timing.get(ConnStep::Tls).is_some() {
++            "completed"
++        } else if record.failure.get().is_some() {
++            if timing.get(ConnStep::Connected).is_some() {
++                "failed"
++            } else {
++                "not-attempted"
++            }
++        } else {
++            "none"
++        }
++        .to_string(),
++    )
++}
++
+ fn connection_timing(timing: &ConnTiming) -> Option<ConnectionTiming> {
+     Some(ConnectionTiming {
+         accepted: unix_millis(timing.accepted()?),
+@@ -244,6 +289,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
+         },
+         ended_at: unix_millis(end.at),
+         message: end.message.clone(),
++        error_stage: end.stage.map(|stage| match stage {
++            DiagStage::Dial => ConnectionEndStage::Dial,
++            DiagStage::OuterTls => ConnectionEndStage::OuterTls,
++            DiagStage::InnerTls => ConnectionEndStage::InnerTls,
++            DiagStage::Relay => ConnectionEndStage::Relay,
++            DiagStage::WriteBack => ConnectionEndStage::WriteBack,
++        }),
++        error_direction: end.direction.map(|direction| match direction {
++            DiagDirection::Upstream => ConnectionEndDirection::Upstream,
++            DiagDirection::Downstream => ConnectionEndDirection::Downstream,
++        }),
+     }
+ }
+ 
+diff --git a/crates/common/src/conn.rs b/crates/common/src/conn.rs
+index 028ac07c..f63ed2bd 100644
+--- a/crates/common/src/conn.rs
++++ b/crates/common/src/conn.rs
+@@ -6,7 +6,7 @@ use std::time::SystemTime;
+ 
+ use tokio_util::sync::CancellationToken;
+ 
+-use crate::addr::{Host, Network};
++use crate::addr::{Address, Host, Network};
+ use crate::error::CoreError;
+ use crate::meta::{DnsMode, InboundInfo};
+ use crate::timing::ConnTiming;
+@@ -62,6 +62,17 @@ pub struct ConnRecord {
+     /// How much of `upload` and `download` the usage ledger has already counted.
+     pub counted_upload: AtomicU64,
+     pub counted_download: AtomicU64,
++    /// Per-stage bytes, so a stalled connection shows where its bytes stopped: read
++    /// from the client, written to the outbound, read from the outbound, written
++    /// back to the client. The write sides are what `upload` and `download` count
++    /// on the relay path; the read sides are new.
++    pub tun_read: AtomicU64,
++    pub proxy_written: AtomicU64,
++    pub proxy_read: AtomicU64,
++    pub tun_written: AtomicU64,
++    /// The address the outbound was dialed for: a domain or an IP, as the dial saw it.
++    pub outbound_target_kind: OnceLock<&'static str>,
++    pub outbound_target: OnceLock<String>,
+     pub cancel: CancellationToken,
+     /// Decided after the dial: a held connection is marked as it is listed.
+     pub mitm: AtomicBool,
+@@ -88,11 +99,42 @@ pub enum EndReason {
+     Failed,
+ }
+ 
++/// Which phase of a connection an error belongs to, for telling where bytes stop.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DiagStage {
++    /// The dial never completed: the route, the TCP connect, or the exchange after
++    /// the outbound's handshake.
++    Dial,
++    /// The outbound's own TLS handshake failed.
++    OuterTls,
++    /// The MITM engine's TLS handshake with the destination failed; the TCP relay
++    /// never sets this, as a decrypted connection never reaches it.
++    InnerTls,
++    /// The relay itself failed moving bytes.
++    Relay,
++    /// Bytes arrived from the outbound but the relay failed writing them back to
++    /// the client.
++    WriteBack,
++}
++
++/// Which way the failing bytes were going.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DiagDirection {
++    /// Client toward the outbound.
++    Upstream,
++    /// Outbound toward the client.
++    Downstream,
++}
++
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct ConnEnd {
+     pub reason: EndReason,
+     pub at: SystemTime,
+     pub message: String,
++    /// Which phase the error belongs to, when the end is an error.
++    pub stage: Option<DiagStage>,
++    /// Which way the failing bytes were going, when the end is an error.
++    pub direction: Option<DiagDirection>,
+ }
+ 
+ impl ConnEnd {
+@@ -101,6 +143,8 @@ impl ConnEnd {
+             reason,
+             at: SystemTime::now(),
+             message: String::new(),
++            stage: None,
++            direction: None,
+         }
+     }
+ 
+@@ -204,6 +248,12 @@ impl ConnRecord {
+             download: AtomicU64::new(0),
+             counted_upload: AtomicU64::new(0),
+             counted_download: AtomicU64::new(0),
++            tun_read: AtomicU64::new(0),
++            proxy_written: AtomicU64::new(0),
++            proxy_read: AtomicU64::new(0),
++            tun_written: AtomicU64::new(0),
++            outbound_target_kind: OnceLock::new(),
++            outbound_target: OnceLock::new(),
+             cancel: CancellationToken::new(),
+             mitm: AtomicBool::new(false),
+             mitm_refused: AtomicBool::new(false),
+@@ -218,6 +268,15 @@ impl ConnRecord {
+         self.cancel.cancel();
+     }
+ 
++    /// The address the outbound is dialed for, kept once: a socket address is an
++    /// IP, a named address a domain.
++    pub fn set_outbound_target(&self, dst: &Address) {
++        let _ = self
++            .outbound_target_kind
++            .set(if dst.ip().is_some() { "ip" } else { "domain" });
++        let _ = self.outbound_target.set(dst.to_string());
++    }
++
+     pub fn is_closed(&self) -> bool {
+         self.closed.load(Ordering::Relaxed)
+     }
+diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
+index 8deec693..9a828621 100644
+--- a/crates/common/src/lib.rs
++++ b/crates/common/src/lib.rs
+@@ -81,7 +81,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
+ pub use timing::{ConnStep, ConnTiming};
+ 
+ #[cfg(feature = "io")]
+-pub use conn::{ConnEnd, ConnFailure, ConnMeta, ConnRecord, EndReason, FailureKind};
++pub use conn::{
++    ConnEnd, ConnFailure, ConnMeta, ConnRecord, DiagDirection, DiagStage, EndReason, FailureKind,
++};
+ #[cfg(feature = "io")]
+ pub use error::{CoreError, Joined, io_error, is_refused, no_retry, shared};
+ #[cfg(feature = "io")]
+diff --git a/crates/common/src/timing.rs b/crates/common/src/timing.rs
+index c6d5dc37..952d560f 100644
+--- a/crates/common/src/timing.rs
++++ b/crates/common/src/timing.rs
+@@ -39,6 +39,9 @@ impl ConnStep {
+ pub struct ConnTiming {
+     accepted: Option<(SystemTime, Instant)>,
+     steps: [AtomicU32; ConnStep::ALL.len()],
++    /// Microseconds after `accepted` of the first byte read from the outbound; `u32::MAX`
++    /// while none has arrived.
++    first_byte_down: AtomicU32,
+ }
+ 
+ impl ConnTiming {
+@@ -46,6 +49,7 @@ impl ConnTiming {
+         ConnTiming {
+             accepted: Some((SystemTime::now(), Instant::now())),
+             steps: std::array::from_fn(|_| AtomicU32::new(u32::MAX)),
++            first_byte_down: AtomicU32::new(u32::MAX),
+         }
+     }
+ 
+@@ -62,6 +66,21 @@ impl ConnTiming {
+         );
+     }
+ 
++    /// The first byte from the outbound is the one that says the far side answered;
++    /// a later byte must not move it.
++    pub fn mark_first_byte_down(&self) {
++        let Some((_, base)) = self.accepted else {
++            return;
++        };
++        let micros = u32::try_from(base.elapsed().as_micros()).unwrap_or(u32::MAX - 1);
++        let _ = self.first_byte_down.compare_exchange(
++            u32::MAX,
++            micros,
++            Ordering::Relaxed,
++            Ordering::Relaxed,
++        );
++    }
++
+     /// When the flow was accepted; `None` for a record that was never timed.
+     pub fn accepted(&self) -> Option<SystemTime> {
+         self.accepted.map(|(at, _)| at)
+@@ -71,6 +90,13 @@ impl ConnTiming {
+         let micros = self.steps[step as usize].load(Ordering::Relaxed);
+         (self.accepted.is_some() && micros != u32::MAX).then_some(micros)
+     }
++
++    /// Microseconds after `accepted` of the first byte from the outbound; `None`
++    /// while none has arrived.
++    pub fn first_byte_down_us(&self) -> Option<u64> {
++        let micros = self.first_byte_down.load(Ordering::Relaxed);
++        (self.accepted.is_some() && micros != u32::MAX).then_some(u64::from(micros))
++    }
+ }
+ 
+ impl Clone for ConnTiming {
+@@ -80,6 +106,7 @@ impl Clone for ConnTiming {
+             steps: std::array::from_fn(|index| {
+                 AtomicU32::new(self.steps[index].load(Ordering::Relaxed))
+             }),
++            first_byte_down: AtomicU32::new(self.first_byte_down.load(Ordering::Relaxed)),
+         }
+     }
+ }
+diff --git a/crates/net/src/relay.rs b/crates/net/src/relay.rs
+index 08adefb6..2b18995a 100644
+--- a/crates/net/src/relay.rs
++++ b/crates/net/src/relay.rs
+@@ -19,10 +19,15 @@ const TCP_BATCH_BUFFERS: usize = 8;
+ const ATTACHED_REPORT: Duration = Duration::from_secs(1);
+ 
+ /// Receives every chunk as it is written; the caller adds it to an atomic counter.
+-/// Upload is the first stream's bytes going to the second.
++/// Upload is the first stream's bytes going to the second. The `*_read` callbacks
++/// fire where a half reads its source, so a stalled connection shows whether its
++/// bytes never arrived or never went out; a meter that only totals writes leaves
++/// them at their no-op default.
+ pub trait Meter: Send + Sync {
+     fn on_upload(&self, bytes: u64);
+     fn on_download(&self, bytes: u64);
++    fn on_upload_read(&self, _bytes: u64) {}
++    fn on_download_read(&self, _bytes: u64) {}
+ }
+ 
+ #[derive(Debug)]
+@@ -41,6 +46,8 @@ pub struct RelayOutcome {
+     /// either direction finished, or ran attached to a stack that reports only the whole
+     /// connection.
+     pub first_finished: Option<Direction>,
++    /// The half whose read or write failed; `None` unless `end` is an error from one half.
++    pub failed_direction: Option<Direction>,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -130,6 +137,34 @@ enum Phase {
+     Finished,
+ }
+ 
++/// What one half charges: bytes read from its source and bytes written to its
++/// destination. A splice or direct move reads and writes in one step, so it charges
++/// both.
++struct HalfMeter<'a> {
++    meter: &'a dyn Meter,
++    direction: Direction,
++}
++
++impl<'a> HalfMeter<'a> {
++    fn new(meter: &'a dyn Meter, direction: Direction) -> Self {
++        HalfMeter { meter, direction }
++    }
++
++    fn read(&self, bytes: u64) {
++        match self.direction {
++            Direction::Upload => self.meter.on_upload_read(bytes),
++            Direction::Download => self.meter.on_download_read(bytes),
++        }
++    }
++
++    fn write(&self, bytes: u64) {
++        match self.direction {
++            Direction::Upload => self.meter.on_upload(bytes),
++            Direction::Download => self.meter.on_download(bytes),
++        }
++    }
++}
++
+ struct Half {
+     buffer: Option<StreamBuffer>,
+     read_queue: VecDeque<StreamBuffer>,
+@@ -178,6 +213,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         socket: &tokio::net::TcpStream,
+         options: ReadBufferOptions,
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<StreamBuffer>> {
+         loop {
+             ready!(socket.poll_read_ready(cx))?;
+@@ -205,6 +241,9 @@ impl Half {
+                 Ok(0) => return Poll::Ready(Ok(StreamBuffer::default())),
+                 Ok(filled) => filled,
+             };
++            // Every buffer this read filled counts, queued ones included: they were
++            // all read from the socket here, and only the front one goes out now.
++            meter.read(filled as u64);
+             for mut buffer in buffers.into_iter().take(slots) {
+                 let capacity = buffer.spare_mut().len();
+                 let take = filled.min(capacity);
+@@ -266,7 +305,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         src: &TcpStream,
+         dst: &TcpStream,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Moved>> {
+         if matches!(self.bulk, Bulk::Unused) {
+             self.bulk = match SplicePipe::new() {
+@@ -284,7 +323,9 @@ impl Half {
+                     Ok(0) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
+                     Ok(moved) => {
+                         self.total += moved as u64;
+-                        meter(moved as u64);
++                        // A splice moves the bytes in one step: read and written together.
++                        meter.read(moved as u64);
++                        meter.write(moved as u64);
+                         return Poll::Ready(Ok(Moved::Some));
+                     }
+                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+@@ -332,13 +373,15 @@ impl Half {
+         }
+     }
+ 
+-    fn record_direct_io(&mut self, moved: usize, meter: &dyn Fn(u64)) -> DirectStep {
++    fn record_direct_io(&mut self, moved: usize, meter: &HalfMeter<'_>) -> DirectStep {
+         if moved == 0 {
+             self.phase = Phase::ReadDone;
+             return DirectStep::Continue;
+         }
+         self.total += moved as u64;
+-        meter(moved as u64);
++        // A direct move reads and writes in one step.
++        meter.read(moved as u64);
++        meter.write(moved as u64);
+         DirectStep::Progress
+     }
+ 
+@@ -347,7 +390,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<DirectStep>>
+     where
+         R: Stream + ?Sized,
+@@ -388,7 +431,7 @@ impl Half {
+     fn poll_queue_tcp(
+         &mut self,
+         cx: &mut Context<'_>,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Step>> {
+         // An accepted buffered write does no socket I/O, so it must charge its own budget.
+         let budget = ready!(poll_proceed(cx));
+@@ -402,7 +445,7 @@ impl Half {
+         self.remaining = 0;
+         self.total += written as u64;
+         self.need_flush = true;
+-        meter(written as u64);
++        meter.write(written as u64);
+         budget.made_progress();
+         Poll::Ready(Ok(Step::Progress))
+     }
+@@ -411,7 +454,7 @@ impl Half {
+         &mut self,
+         cx: &mut Context<'_>,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Option<Step>>> {
+         if !self.queued.is_empty() {
+             ready!(self.drain(cx, writer))?;
+@@ -427,7 +470,7 @@ impl Half {
+             .ok_or(io::ErrorKind::InvalidData)?;
+         self.total += written as u64;
+         self.need_flush = true;
+-        meter(written as u64);
++        meter.write(written as u64);
+         if self.remaining == 0 {
+             if !buffer.is_empty() {
+                 return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
+@@ -455,6 +498,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<()>>
+     where
+         R: Stream + ?Sized,
+@@ -478,7 +522,7 @@ impl Half {
+         };
+         let vectored = socket.is_some();
+         let result = if let Some(socket) = socket {
+-            self.poll_read_vectored(cx, socket, options)
++            self.poll_read_vectored(cx, socket, options, meter)
+         } else {
+             reader.poll_read_buffer(cx, options)
+         };
+@@ -498,7 +542,9 @@ impl Half {
+             Poll::Ready(Ok(buffer)) if buffer.is_empty() => self.phase = Phase::ReadDone,
+             Poll::Ready(Ok(buffer)) => {
+                 if !vectored {
++                    // A vectored read already charged every buffer it filled.
+                     self.read_was_full = buffer.tailroom() == requirements.rear;
++                    meter.read(buffer.len() as u64);
+                 }
+                 self.remaining = buffer.len();
+                 self.buffer = Some(buffer);
+@@ -512,7 +558,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Step>>
+     where
+         R: Stream + ?Sized,
+@@ -560,7 +606,7 @@ impl Half {
+             if self.read_done() {
+                 return self.poll_finish(cx, writer);
+             }
+-            ready!(self.poll_read_next(cx, reader, writer))?;
++            ready!(self.poll_read_next(cx, reader, writer, meter))?;
+         }
+     }
+ }
+@@ -640,9 +686,12 @@ fn report(handover: &Handover, up: &mut Half, down: &mut Half, meter: &dyn Meter
+         download.saturating_sub(down.total),
+     );
+     if new_up > 0 {
++        // The stack moved the bytes end to end: read and written together.
++        meter.on_upload_read(new_up);
+         meter.on_upload(new_up);
+     }
+     if new_down > 0 {
++        meter.on_download_read(new_down);
+         meter.on_download(new_down);
+     }
+     up.total = upload;
+@@ -661,12 +710,13 @@ pub async fn relay(
+     let (mut a, mut b) = (Some(a), Some(b));
+     let (mut up, mut down) = (Half::new(), Half::new());
+     let mut cancelled = pin!(cancel.cancelled());
+-    let on_upload = |bytes| meter.on_upload(bytes);
+-    let on_download = |bytes| meter.on_download(bytes);
++    let up_meter = HalfMeter::new(meter, Direction::Upload);
++    let down_meter = HalfMeter::new(meter, Direction::Download);
+     let mut attached: Option<Handover> = None;
+     let mut attach_off = false;
+     let mut ticker: Option<Pin<Box<Sleep>>> = None;
+     let mut first_finished = None;
++    let mut failed_direction = None;
+ 
+     let end = poll_fn(|cx| {
+         if cancelled.as_mut().poll(cx).is_ready() {
+@@ -719,8 +769,11 @@ pub async fn relay(
+             };
+             let mut progressed = false;
+             if !up.finished() {
+-                match up.poll(cx, &mut *a, &mut *b, &on_upload) {
+-                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
++                match up.poll(cx, &mut *a, &mut *b, &up_meter) {
++                    Poll::Ready(Err(err)) => {
++                        failed_direction = Some(Direction::Upload);
++                        return Poll::Ready(RelayEnd::Error(err));
++                    }
+                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
+                     Poll::Ready(Ok(Step::Finished)) => {
+                         first_finished.get_or_insert(Direction::Upload);
+@@ -729,8 +782,11 @@ pub async fn relay(
+                 }
+             }
+             if !down.finished() {
+-                match down.poll(cx, &mut *b, &mut *a, &on_download) {
+-                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
++                match down.poll(cx, &mut *b, &mut *a, &down_meter) {
++                    Poll::Ready(Err(err)) => {
++                        failed_direction = Some(Direction::Download);
++                        return Poll::Ready(RelayEnd::Error(err));
++                    }
+                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
+                     Poll::Ready(Ok(Step::Finished)) => {
+                         first_finished.get_or_insert(Direction::Download);
+@@ -757,6 +813,7 @@ pub async fn relay(
+         download: down.total,
+         end,
+         first_finished,
++        failed_direction,
+     }
+ }
+ 
+diff --git a/crates/net/src/relay/tests.rs b/crates/net/src/relay/tests.rs
+index ba76d247..b418bf4e 100644
+--- a/crates/net/src/relay/tests.rs
++++ b/crates/net/src/relay/tests.rs
+@@ -11,6 +11,8 @@ use super::*;
+ struct Counters {
+     up: AtomicU64,
+     down: AtomicU64,
++    up_read: AtomicU64,
++    down_read: AtomicU64,
+ }
+ 
+ impl Meter for Counters {
+@@ -21,6 +23,28 @@ impl Meter for Counters {
+     fn on_download(&self, bytes: u64) {
+         self.down.fetch_add(bytes, Ordering::Relaxed);
+     }
++
++    fn on_upload_read(&self, bytes: u64) {
++        self.up_read.fetch_add(bytes, Ordering::Relaxed);
++    }
++
++    fn on_download_read(&self, bytes: u64) {
++        self.down_read.fetch_add(bytes, Ordering::Relaxed);
++    }
++}
++
++/// A meter that counts nothing, for half tests that only watch the buffers.
++struct NullMeter;
++
++impl Meter for NullMeter {
++    fn on_upload(&self, _bytes: u64) {}
++    fn on_download(&self, _bytes: u64) {}
++}
++
++/// One half's meter, counting nothing; every half test below polls the upload half.
++fn null_meter() -> HalfMeter<'static> {
++    static NULL: NullMeter = NullMeter;
++    HalfMeter::new(&NULL, Direction::Upload)
+ }
+ 
+ fn pair(capacity: usize) -> (BoxStream, DuplexStream) {
+@@ -55,6 +79,9 @@ async fn bytes_cross_in_both_directions_and_are_metered() {
+     assert_eq!((outcome.upload, outcome.download), (7, 9));
+     assert_eq!(meter.up.load(Ordering::Relaxed), 7);
+     assert_eq!(meter.down.load(Ordering::Relaxed), 9);
++    // The reads are metered where they happen, not only the writes.
++    assert_eq!(meter.up_read.load(Ordering::Relaxed), 7);
++    assert_eq!(meter.down_read.load(Ordering::Relaxed), 9);
+ }
+ 
+ #[tokio::test]
+@@ -209,6 +236,21 @@ async fn a_read_error_ends_the_relay_with_that_error() {
+     assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
+ }
+ 
++#[tokio::test]
++async fn a_read_error_names_the_half_that_failed() {
++    let (b, _b_far) = pair(1024);
++    let meter = Counters::default();
++    let outcome = relay(Box::new(Broken), b, &meter, &CancellationToken::new()).await;
++    assert!(matches!(outcome.end, RelayEnd::Error(_)));
++    assert_eq!(outcome.failed_direction, Some(Direction::Upload));
++
++    let (a, _a_far) = pair(1024);
++    let meter = Counters::default();
++    let outcome = relay(a, Box::new(Broken), &meter, &CancellationToken::new()).await;
++    assert!(matches!(outcome.end, RelayEnd::Error(_)));
++    assert_eq!(outcome.failed_direction, Some(Direction::Download));
++}
++
+ #[tokio::test]
+ async fn a_large_transfer_arrives_intact() {
+     let payload: Vec<u8> = (0..1_500_000u32).map(|n| (n % 251) as u8).collect();
+@@ -816,7 +858,7 @@ async fn each_read_is_written_before_the_next_read() {
+     let mut reader = Chunky { left: 7000 };
+     let mut writer = Recorder::default();
+     loop {
+-        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}));
++        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()));
+         if let Step::Finished = step.await.unwrap() {
+             break;
+         }
+@@ -846,9 +888,9 @@ async fn data_read_before_an_error_is_written_first() {
+     let mut half = Half::new();
+     let mut writer = Recorder::default();
+     let mut reader = DataThenReset(false);
+-    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {})).await;
++    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter())).await;
+     assert!(matches!(first, Ok(Step::Progress)));
+-    let second = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {})).await;
++    let second = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter())).await;
+     assert_eq!(
+         second.err().map(|e| e.kind()),
+         Some(io::ErrorKind::ConnectionReset)
+@@ -940,7 +982,7 @@ async fn a_tcp_writer_holds_owned_reads_until_the_batch_or_eof() {
+     let mut reader = Chunky { left: 7000 };
+     let mut half = Half::new();
+     for held in 1..=TCP_BATCH_BUFFERS {
+-        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+             .await
+             .unwrap();
+         assert!(matches!(step, Step::Progress));
+@@ -952,7 +994,7 @@ async fn a_tcp_writer_holds_owned_reads_until_the_batch_or_eof() {
+         );
+     }
+     loop {
+-        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+             .await
+             .unwrap();
+         if matches!(step, Step::Finished) {
+@@ -984,7 +1026,7 @@ async fn a_full_tcp_batch_waits_for_the_writer_before_reading_more() {
+     let unread = reader.left;
+     poll_fn(|cx| {
+         assert!(
+-            half.poll(cx, &mut reader, &mut writer, &|_| {})
++            half.poll(cx, &mut reader, &mut writer, &null_meter())
+                 .is_pending()
+         );
+         assert_eq!(reader.left, unread);
+@@ -1001,13 +1043,13 @@ async fn a_pending_source_flushes_a_partial_tcp_batch_without_eof() {
+     let (mut reader, mut source) = duplex(1024);
+     source.write_all(b"request").await.unwrap();
+     let mut half = Half::new();
+-    let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++    let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+         .await
+         .unwrap();
+     assert!(matches!(step, Step::Progress));
+     assert_eq!(half.queued.len(), 1);
+     poll_fn(
+-        |cx| match half.poll(cx, &mut reader, &mut writer, &|_| {}) {
++        |cx| match half.poll(cx, &mut reader, &mut writer, &null_meter()) {
+             Poll::Pending if half.queued.is_empty() => Poll::Ready(()),
+             Poll::Pending => Poll::Pending,
+             Poll::Ready(result) => panic!("source is still open: {}", result.is_ok()),
+@@ -1026,11 +1068,11 @@ async fn a_source_reset_drains_accepted_tcp_buffers_first() {
+     let (mut writer, mut receiver) = crate::test_support::loopback_pair().await;
+     let mut reader = DataThenReset(false);
+     let mut half = Half::new();
+-    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+         .await
+         .unwrap();
+     assert!(matches!(first, Step::Progress));
+-    let second = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {})).await;
++    let second = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter())).await;
+     assert_eq!(
+         second.err().map(|err| err.kind()),
+         Some(io::ErrorKind::ConnectionReset)
+@@ -1125,7 +1167,7 @@ async fn a_source_error_flushes_scalar_prefetched_and_drained_acceptances() {
+             half.need_flush = mode == 2;
+         }
+         loop {
+-            match poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {})).await {
++            match poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter())).await {
+                 Ok(Step::Progress) => {}
+                 Ok(Step::Finished) => panic!("the source resets"),
+                 Err(err) => {
+@@ -1266,7 +1308,7 @@ async fn tcp_scatter_preserves_default_and_large_mtu_fallback_buffers() {
+         let mut half = Half::new();
+         let mut prefetched = false;
+         loop {
+-            let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++            let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+                 .await
+                 .unwrap();
+             if writer.writes.len() == 1 {
+@@ -1314,7 +1356,7 @@ async fn framed_tcp_reads_keep_mtu_and_order_through_readv_pending_and_eof() {
+     let mut saw_prefetch = false;
+     let mut steps = 0;
+     loop {
+-        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+             .await
+             .unwrap();
+         steps += 1;
+@@ -1356,7 +1398,7 @@ async fn framed_tcp_readv_preserves_a_peeked_prefix() {
+     let mut half = Half::new();
+     loop {
+         if matches!(
+-            poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++            poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+                 .await
+                 .unwrap(),
+             Step::Finished
+@@ -1384,7 +1426,7 @@ async fn short_framed_tcp_requests_keep_one_read_owner() {
+     let mut half = Half::new();
+     for byte in [1, 2, 3] {
+         source.write_all(&[byte]).await.unwrap();
+-        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++        let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+             .await
+             .unwrap();
+         assert!(matches!(step, Step::Progress));
+@@ -1394,7 +1436,7 @@ async fn short_framed_tcp_requests_keep_one_read_owner() {
+     source.shutdown().await.unwrap();
+     loop {
+         if matches!(
+-            poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {}))
++            poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter()))
+                 .await
+                 .unwrap(),
+             Step::Finished
+@@ -1426,7 +1468,7 @@ async fn prefetched_frames_are_written_before_a_source_reset() {
+     }
+     let mut reader = DataThenReset(true);
+     loop {
+-        match poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &|_| {})).await {
++        match poll_fn(|cx| half.poll(cx, &mut reader, &mut writer, &null_meter())).await {
+             Ok(Step::Progress) => {}
+             Ok(Step::Finished) => panic!("the source resets"),
+             Err(err) => {
+@@ -1465,7 +1507,7 @@ async fn cancelling_a_prefetched_write_returns_every_owner() {
+     let mut reader = DataThenReset(true);
+     let mut cx = Context::from_waker(std::task::Waker::noop());
+     assert!(
+-        half.poll(&mut cx, &mut reader, &mut writer, &|_| {})
++        half.poll(&mut cx, &mut reader, &mut writer, &null_meter())
+             .is_pending()
+     );
+     let addresses: std::collections::BTreeSet<_> = half
+@@ -1494,12 +1536,15 @@ async fn an_in_place_write_keeps_its_buffer_across_pending_and_counts_plaintext(
+     let mut writer: BoxStream = Box::new(concord_common::PeekedStream::new(Vec::new(), sink));
+     let mut reader = Chunky { left: 21 };
+     let mut half = Half::new();
+-    let counted = std::cell::Cell::new(0);
++    let counted = Counters::default();
+     loop {
+         let step = poll_fn(|cx| {
+-            half.poll(cx, &mut reader, &mut writer, &|n| {
+-                counted.set(counted.get() + n)
+-            })
++            half.poll(
++                cx,
++                &mut reader,
++                &mut writer,
++                &HalfMeter::new(&counted, Direction::Upload),
++            )
+         })
+         .await
+         .unwrap();
+@@ -1514,7 +1559,7 @@ async fn an_in_place_write_keeps_its_buffer_across_pending_and_counts_plaintext(
+         .collect();
+     assert_eq!(*lock(&wire), expected);
+     assert_eq!(half.total, 21);
+-    assert_eq!(counted.get(), 21);
++    assert_eq!(counted.up.load(Ordering::Relaxed), 21);
+ }
+ 
+ #[tokio::test]
+@@ -1527,7 +1572,7 @@ async fn dropping_a_pending_in_place_write_returns_the_storage() {
+     let mut half = Half::new();
+     let mut cx = Context::from_waker(std::task::Waker::noop());
+     assert!(
+-        half.poll(&mut cx, &mut reader, &mut writer, &|_| {})
++        half.poll(&mut cx, &mut reader, &mut writer, &null_meter())
+             .is_pending()
+     );
+     let pointer = half.buffer.as_ref().unwrap().as_slice().as_ptr();
+@@ -1549,8 +1594,7 @@ async fn bare_tcp_sockets_are_spliced_once_the_transfer_is_long() {
+     let (mut sender, mut source) = pair().await;
+     let (mut target, mut receiver) = pair().await;
+     let payload: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
+-    let total = std::cell::Cell::new(0u64);
+-    let note = |bytes| total.set(total.get() + bytes);
++    let total = Counters::default();
+ 
+     let send = async {
+         sender.write_all(&payload).await.unwrap();
+@@ -1564,7 +1608,14 @@ async fn bare_tcp_sockets_are_spliced_once_the_transfer_is_long() {
+     let copy = async {
+         let mut half = Half::new();
+         loop {
+-            let step = poll_fn(|cx| half.poll(cx, &mut source, &mut target, &note));
++            let step = poll_fn(|cx| {
++                half.poll(
++                    cx,
++                    &mut source,
++                    &mut target,
++                    &HalfMeter::new(&total, Direction::Upload),
++                )
++            });
+             if let Step::Finished = step.await.unwrap() {
+                 return half;
+             }
+@@ -1573,15 +1624,14 @@ async fn bare_tcp_sockets_are_spliced_once_the_transfer_is_long() {
+     let ((), received, half) = tokio::join!(send, receive, copy);
+     assert!(received == payload);
+     assert!(matches!(half.bulk, Bulk::Pipe(_)));
+-    assert_eq!(total.get(), payload.len() as u64);
++    assert_eq!(total.up.load(Ordering::Relaxed), payload.len() as u64);
+ }
+ 
+ #[tokio::test]
+ async fn each_completed_read_returns_its_buffer_even_after_bulk_traffic() {
+     let (mut source, mut reader_side) = duplex(64 * 1024);
+     let mut writer_side = Recorder::default();
+-    let counted = std::cell::Cell::new(0u64);
+-    let note = |bytes| counted.set(counted.get() + bytes);
++    let counted = Counters::default();
+ 
+     let writer = async move {
+         source.write_all(&vec![7u8; 2 * 1024 * 1024]).await.unwrap();
+@@ -1590,7 +1640,14 @@ async fn each_completed_read_returns_its_buffer_even_after_bulk_traffic() {
+     let copier = async {
+         let mut half = Half::new();
+         loop {
+-            let step = poll_fn(|cx| half.poll(cx, &mut reader_side, &mut writer_side, &note));
++            let step = poll_fn(|cx| {
++                half.poll(
++                    cx,
++                    &mut reader_side,
++                    &mut writer_side,
++                    &HalfMeter::new(&counted, Direction::Upload),
++                )
++            });
+             if let Step::Finished = step.await.unwrap() {
+                 return half;
+             }
+@@ -1603,7 +1660,7 @@ async fn each_completed_read_returns_its_buffer_even_after_bulk_traffic() {
+     };
+     let ((), half) = tokio::join!(writer, copier);
+     assert_eq!(half.total, 2 * 1024 * 1024);
+-    assert_eq!(counted.get(), half.total);
++    assert_eq!(counted.up.load(Ordering::Relaxed), half.total);
+ }
+ 
+ struct Endless {
+@@ -1673,12 +1730,18 @@ async fn peeked_stream_reclassifies_within_one_half_poll_for_direct_and_tcp() {
+     };
+     let mut reader = concord_common::PeekedStream::new(head.clone(), stack);
+     let mut half = Half::new();
+-    let counted = std::cell::Cell::new(0u64);
+-    let note = |bytes| counted.set(counted.get() + bytes);
+-
+-    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut target, &note))
+-        .await
+-        .unwrap();
++    let counted = Counters::default();
++
++    let first = poll_fn(|cx| {
++        half.poll(
++            cx,
++            &mut reader,
++            &mut target,
++            &HalfMeter::new(&counted, Direction::Upload),
++        )
++    })
++    .await
++    .unwrap();
+     assert!(matches!(first, Step::Progress));
+     assert!(
+         half.queued.is_empty(),
+@@ -1693,9 +1756,16 @@ async fn peeked_stream_reclassifies_within_one_half_poll_for_direct_and_tcp() {
+     };
+     let finish = async {
+         loop {
+-            let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut target, &note))
+-                .await
+-                .unwrap();
++            let step = poll_fn(|cx| {
++                half.poll(
++                    cx,
++                    &mut reader,
++                    &mut target,
++                    &HalfMeter::new(&counted, Direction::Upload),
++                )
++            })
++            .await
++            .unwrap();
+             if matches!(step, Step::Finished) {
+                 break;
+             }
+@@ -1704,18 +1774,24 @@ async fn peeked_stream_reclassifies_within_one_half_poll_for_direct_and_tcp() {
+     let (got, ()) = tokio::join!(receive, finish);
+     let expected = [head.as_slice(), tail.as_slice()].concat();
+     assert_eq!(got, expected);
+-    assert_eq!(counted.get(), expected.len() as u64);
++    assert_eq!(counted.up.load(Ordering::Relaxed), expected.len() as u64);
+ 
+     let (mut sender, source) = pair().await;
+     let (mut target, mut receiver) = pair().await;
+     let mut reader = concord_common::PeekedStream::new(head.clone(), source);
+     let mut half = Half::new();
+-    let counted = std::cell::Cell::new(0u64);
+-    let note = |bytes| counted.set(counted.get() + bytes);
+-
+-    let first = poll_fn(|cx| half.poll(cx, &mut reader, &mut target, &note))
+-        .await
+-        .unwrap();
++    let counted = Counters::default();
++
++    let first = poll_fn(|cx| {
++        half.poll(
++            cx,
++            &mut reader,
++            &mut target,
++            &HalfMeter::new(&counted, Direction::Upload),
++        )
++    })
++    .await
++    .unwrap();
+     assert!(matches!(first, Step::Progress));
+     assert!(
+         half.queued.is_empty(),
+@@ -1735,9 +1811,16 @@ async fn peeked_stream_reclassifies_within_one_half_poll_for_direct_and_tcp() {
+     };
+     let finish = async {
+         loop {
+-            let step = poll_fn(|cx| half.poll(cx, &mut reader, &mut target, &note))
+-                .await
+-                .unwrap();
++            let step = poll_fn(|cx| {
++                half.poll(
++                    cx,
++                    &mut reader,
++                    &mut target,
++                    &HalfMeter::new(&counted, Direction::Upload),
++                )
++            })
++            .await
++            .unwrap();
+             if matches!(step, Step::Finished) {
+                 break;
+             }
+@@ -1746,7 +1829,7 @@ async fn peeked_stream_reclassifies_within_one_half_poll_for_direct_and_tcp() {
+     let ((), got, ()) = tokio::join!(send, receive, finish);
+     let expected = [head.as_slice(), tcp_tail.as_slice()].concat();
+     assert_eq!(got, expected);
+-    assert_eq!(counted.get(), expected.len() as u64);
++    assert_eq!(counted.up.load(Ordering::Relaxed), expected.len() as u64);
+     #[cfg(any(target_os = "linux", target_os = "android"))]
+     assert!(matches!(half.bulk, Bulk::Pipe(_)));
+ }
+diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
+index 9e4acbca..9fb648b5 100644
+--- a/crates/proto/src/types/live.rs
++++ b/crates/proto/src/types/live.rs
+@@ -84,6 +84,15 @@ dto! {
+         pub watch: WatchOptions,
+     }
+ 
++    /// Bytes per stage of one connection: read from the client, written to the
++    /// outbound, read from the outbound, written back to the client.
++    pub struct ConnectionStageBytes {
++        pub tun_read: u64,
++        pub proxy_written: u64,
++        pub proxy_read: u64,
++        pub tun_written: u64,
++    }
++
+     pub struct ConnectionInfo {
+         pub id: u64,
+         pub start: i64,
+@@ -151,6 +160,24 @@ dto! {
+         pub rule_index: Option<u32>,
+         pub upload: u64,
+         pub download: u64,
++        /// Bytes per stage, so a stalled connection shows where its bytes stopped.
++        /// Absent while nothing has moved.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub stage_bytes: Option<ConnectionStageBytes>,
++        /// Whether the outbound was dialed for a domain or an IP.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub outbound_target_kind: Option<String>,
++        /// The address the outbound was dialed for, as the dial saw it.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub outbound_target: Option<String>,
++        /// Whether the outbound's own TLS handshake completed, failed, was never
++        /// attempted, or does not exist on this outbound.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub outer_tls_state: Option<String>,
++        /// Microseconds after `accepted` of the first byte from the outbound;
++        /// absent while none has arrived.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub first_byte_down_us: Option<u64>,
+         /// Present only on a connection whose dial failed. It is never in `connection.list`;
+         /// `connection.watch` sends it in `opened` and `closed` of the same delta, with zero
+         /// traffic. A route that could not be decided is not reported.
+@@ -223,6 +250,12 @@ dto! {
+         /// The error's text for `timeout`, `reset` and `error`, for display only.
+         #[serde(default, skip_serializing_if = "String::is_empty")]
+         pub message: String,
++        /// Which phase the error belongs to, for `timeout`, `reset` and `error`.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub error_stage: Option<ConnectionEndStage>,
++        /// Which way the failing bytes were going, for `timeout`, `reset` and `error`.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub error_direction: Option<ConnectionEndDirection>,
+     }
+ 
+     /// An `opened` entry that a client already has is a repeat and replaces it.
+@@ -369,6 +402,13 @@ dto! {
+         /// Requested services that did not start, as of the last apply, patch, start or stop.
+         #[serde(default, skip_serializing_if = "Vec::is_empty")]
+         pub faults: Vec<ServiceFault>,
++        /// The pinned upstream commit this build was made from, so a log names the
++        /// exact core.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub core_pin: Option<String>,
++        /// The iOS patch set applied on top, as a range such as `01-22`.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub patches: Option<String>,
+     }
+ 
+     pub struct ServiceFault {
+@@ -432,6 +472,25 @@ pub enum ConnectionEndReason {
+     Failed,
+ }
+ 
++/// Which phase of a connection an error belongs to.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++#[serde(rename_all = "snake_case")]
++pub enum ConnectionEndStage {
++    Dial,
++    OuterTls,
++    InnerTls,
++    Relay,
++    WriteBack,
++}
++
++/// Which way the failing bytes were going.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++#[serde(rename_all = "snake_case")]
++pub enum ConnectionEndDirection {
++    Upstream,
++    Downstream,
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ #[serde(rename_all = "snake_case")]
+ pub enum FaultService {
+diff --git a/crates/rpc/src/session.rs b/crates/rpc/src/session.rs
+index e84a0eac..0a218877 100644
+--- a/crates/rpc/src/session.rs
++++ b/crates/rpc/src/session.rs
+@@ -517,6 +517,8 @@ mod tests {
+                     state: EngineState::Created,
+                     kind: None,
+                     faults: Vec::new(),
++                    core_pin: None,
++                    patches: None,
+                 },
+                 debug: false,
+             }
+diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
+index d85b22be..92843a54 100644
+--- a/crates/rpc/tests/rpc.rs
++++ b/crates/rpc/tests/rpc.rs
+@@ -113,6 +113,8 @@ impl ControlService for Mock {
+                 state: EngineState::Created,
+                 kind: None,
+                 faults: Vec::new(),
++                core_pin: None,
++                patches: None,
+             },
+             debug: self.debug,
+         }
+diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
+index 1eb38553..ffb390bd 100644
+--- a/crates/tunnel/src/flow.rs
++++ b/crates/tunnel/src/flow.rs
+@@ -47,6 +47,11 @@ pub(crate) struct FlowState {
+     pub http: Option<Arc<HttpFacts>>,
+     /// Every address the rules' lookup gave.
+     pub resolved: Vec<IpAddr>,
++    /// The address the outbound is dialed for, kept so the connection record can
++    /// say what it was dialed for after the dial. `stream_target` in the TCP path,
++    /// `aim` in the UDP path; they differ where a hosts or redir-host entry maps
++    /// the name to an address.
++    pub dial_target: Option<Address>,
+     pub mesh_use: MeshUse,
+     pub timing: ConnTiming,
+     pub dns_queries: Vec<u64>,
+@@ -127,6 +132,7 @@ impl FlowState {
+             observed: Observed::default(),
+             http: None,
+             resolved: Vec::new(),
++            dial_target: None,
+             mesh_use: MeshUse::Allowed,
+             timing: ConnTiming::start(),
+             dns_queries: Vec::new(),
+diff --git a/crates/tunnel/src/smart.rs b/crates/tunnel/src/smart.rs
+index 96f08f0e..c3cfe51e 100644
+--- a/crates/tunnel/src/smart.rs
++++ b/crates/tunnel/src/smart.rs
+@@ -32,8 +32,17 @@ impl Meter for SmartMeter<'_> {
+ 
+     fn on_download(&self, bytes: u64) {
+         self.tracked.downloaded(bytes);
++        self.tracked.wrote_back(bytes);
+         self.flow.on_download();
+     }
++
++    fn on_upload_read(&self, bytes: u64) {
++        self.tracked.read_upload(bytes);
++    }
++
++    fn on_download_read(&self, bytes: u64) {
++        self.tracked.read_download(bytes);
++    }
+ }
+ 
+ pub(crate) fn flow_end(outcome: &RelayOutcome) -> FlowEnd {
+@@ -244,6 +253,7 @@ mod tests {
+             download: 20,
+             end,
+             first_finished,
++            failed_direction: None,
+         }
+     }
+ 
+diff --git a/crates/tunnel/src/table.rs b/crates/tunnel/src/table.rs
+index 14566503..b54020c4 100644
+--- a/crates/tunnel/src/table.rs
++++ b/crates/tunnel/src/table.rs
+@@ -124,6 +124,11 @@ pub struct Tracked {
+ impl Tracked {
+     pub fn uploaded(self: &Arc<Self>, bytes: u64) {
+         self.record.upload.fetch_add(bytes, Ordering::Relaxed);
++        // Every `uploaded` call is a write to the outbound, on the relay path and
++        // on the core's own streams alike.
++        self.record
++            .proxy_written
++            .fetch_add(bytes, Ordering::Relaxed);
+         self.table
+             .push(Direction::Upload, self.record.direct, bytes);
+         self.mark_dirty();
+@@ -136,6 +141,35 @@ impl Tracked {
+         self.mark_dirty();
+     }
+ 
++    /// Bytes the relay read from the client, before they reached the outbound.
++    pub fn read_upload(self: &Arc<Self>, bytes: u64) {
++        if bytes == 0 {
++            return;
++        }
++        self.record.tun_read.fetch_add(bytes, Ordering::Relaxed);
++        self.mark_dirty();
++    }
++
++    /// Bytes the relay read from the outbound. The first one says the far side
++    /// answered, even when the write back to the client never happens.
++    pub fn read_download(self: &Arc<Self>, bytes: u64) {
++        if bytes == 0 {
++            return;
++        }
++        self.record.proxy_read.fetch_add(bytes, Ordering::Relaxed);
++        self.record.timing.mark_first_byte_down();
++        self.mark_dirty();
++    }
++
++    /// Bytes the relay wrote back to the client.
++    pub fn wrote_back(self: &Arc<Self>, bytes: u64) {
++        if bytes == 0 {
++            return;
++        }
++        self.record.tun_written.fetch_add(bytes, Ordering::Relaxed);
++        self.mark_dirty();
++    }
++
+     fn mark_dirty(self: &Arc<Self>) {
+         if self.listed.load(Ordering::Acquire)
+             && self.table.events.wants_connection_counters()
+diff --git a/crates/tunnel/src/tcp.rs b/crates/tunnel/src/tcp.rs
+index 023126cc..c8c3ccaf 100644
+--- a/crates/tunnel/src/tcp.rs
++++ b/crates/tunnel/src/tcp.rs
+@@ -12,7 +12,7 @@ use concord_common::stream::PeekedStream;
+ use concord_common::stream_buffer::{ReadBufferOptions, StreamBuffer};
+ use concord_common::{
+     Address, BoxRead, BoxStream, BoxWrite, ConnEnd, ConnFailure, ConnMeta, ConnRecord, ConnStep,
+-    EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
++    DiagDirection, DiagStage, EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
+ };
+ use concord_group::Touch;
+ use concord_net::{Direction, Meter, RelayEnd, RelayOutcome, relay};
+@@ -42,6 +42,15 @@ impl Meter for TrackedMeter<'_> {
+ 
+     fn on_download(&self, bytes: u64) {
+         self.0.downloaded(bytes);
++        self.0.wrote_back(bytes);
++    }
++
++    fn on_upload_read(&self, bytes: u64) {
++        self.0.read_upload(bytes);
++    }
++
++    fn on_download_read(&self, bytes: u64) {
++        self.0.read_download(bytes);
+     }
+ }
+ 
+@@ -104,7 +113,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
+             None => EndReason::Finished,
+         }),
+         RelayEnd::Cancelled => ConnEnd::new(EndReason::Core),
+-        RelayEnd::Error(err) => ConnEnd::of_error(err),
++        RelayEnd::Error(err) => {
++            let mut end = ConnEnd::of_error(err);
++            let (stage, direction) = relay_error_stage(outcome, err);
++            end.stage = stage;
++            end.direction = direction;
++            end
++        }
++    }
++}
++
++/// Which phase a relay error belongs to. A `tls: ` error on the upload half is the
++/// outbound's TLS session failing — the peer closed it and the next write ran into
++/// the close; a broken pipe on the download half is the write back to the client
++/// failing. Anything else is the relay itself, and the stage bytes say which side
++/// had data when it died.
++fn relay_error_stage(
++    outcome: &RelayOutcome,
++    err: &io::Error,
++) -> (Option<DiagStage>, Option<DiagDirection>) {
++    match outcome.failed_direction {
++        Some(Direction::Upload) => {
++            let stage = if err.to_string().starts_with("tls: ") {
++                DiagStage::OuterTls
++            } else {
++                DiagStage::Relay
++            };
++            (Some(stage), Some(DiagDirection::Upstream))
++        }
++        Some(Direction::Download) => {
++            let stage = if err.kind() == io::ErrorKind::BrokenPipe {
++                DiagStage::WriteBack
++            } else {
++                DiagStage::Relay
++            };
++            (Some(stage), Some(DiagDirection::Downstream))
++        }
++        None => (None, None),
+     }
+ }
+ 
+@@ -307,6 +352,9 @@ pub(crate) async fn dial_decided(
+     decision: Decision,
+ ) -> Result<(BoxStream, Decision), FailedDial> {
+     let dst = stream_target(runtime, flow, &decision);
++    // The record is built after the dial, so the target it was dialed for is kept
++    // on the flow until then.
++    flow.dial_target = Some(dst.clone());
+     flow.timing.mark(ConnStep::DialStart);
+     let (dialed, queries) = traced(async {
+         if decision.smart {
+@@ -396,9 +444,31 @@ pub(crate) fn failed_record(
+     let destination = server_host(&decision.leaf.info().addr);
+     let record = new_record(flow, decision, destination, None);
+     let _ = record.failure.set(ConnFailure::of(error));
++    // Set here: the table's `failed` only keeps the first end it is given.
++    record.set_end(dial_end(flow, decision));
+     record
+ }
+ 
++/// Which phase a failed dial reached, from the timing marks: no `DialStart` means
++/// the route or preparation failed; `Connected` without `Tls` means the outbound's
++/// TLS handshake failed, unless the leaf is DIRECT, which has no TLS to fail.
++fn dial_end(flow: &FlowState, decision: &Decision) -> ConnEnd {
++    let timing = &flow.timing;
++    let stage = if timing.get(ConnStep::DialStart).is_none()
++        || timing.get(ConnStep::Connected).is_none()
++        || timing.get(ConnStep::Tls).is_some()
++        || decision.leaf.info().kind.is_direct()
++    {
++        DiagStage::Dial
++    } else {
++        DiagStage::OuterTls
++    };
++    let mut end = ConnEnd::new(EndReason::Failed);
++    end.stage = Some(stage);
++    end.direction = Some(DiagDirection::Upstream);
++    end
++}
++
+ pub(crate) fn new_record(
+     flow: &FlowState,
+     decision: &Decision,
+@@ -425,6 +495,9 @@ pub(crate) fn new_record(
+     record.rule_index = decision.rule.as_ref().and_then(|rule| rule.index);
+     record.timing = flow.timing.clone();
+     record.dns_queries = flow.dns_queries.clone().into();
++    if let Some(dst) = &flow.dial_target {
++        record.set_outbound_target(dst);
++    }
+     Arc::new(record)
+ }
+ 
+@@ -496,6 +569,7 @@ pub(crate) async fn associate_inner(
+     let deadline = Instant::now() + DIAL_TIMEOUT;
+     flow.timing.mark(ConnStep::DialStart);
+     let routed = decision.aim(&flow);
++    flow.dial_target = Some(routed.clone());
+     let attempt = async {
+         let prepared = prepare(runtime, &flow, &mut decision, routed).await?;
+         let cx = prepared.dial_cx(&flow, &decision, deadline)?;
+@@ -550,6 +624,7 @@ impl PacketSession for MeteredSession {
+         let received = ready!(self.inner.poll_recv(cx, buf));
+         if received.is_ok() {
+             self.registration.tracked().downloaded(buf.len() as u64);
++            self.registration.tracked().read_download(buf.len() as u64);
+         }
+         Poll::Ready(received)
+     }
+@@ -607,6 +682,7 @@ impl AsyncRead for MeteredStream {
+         let bytes = buf.filled().len().saturating_sub(before) as u64;
+         if bytes > 0 {
+             this.registration.tracked().downloaded(bytes);
++            this.registration.tracked().read_download(bytes);
+         }
+         Poll::Ready(Ok(()))
+     }
+@@ -649,6 +725,9 @@ impl Stream for MeteredStream {
+         let buffer = ready!(self.inner.poll_read_buffer(cx, options))?;
+         if !buffer.is_empty() {
+             self.registration.tracked().downloaded(buffer.len() as u64);
++            self.registration
++                .tracked()
++                .read_download(buffer.len() as u64);
+         }
+         Poll::Ready(Ok(buffer))
+     }
+@@ -716,6 +795,7 @@ impl AsyncRead for MeteredRead {
+         let bytes = buf.filled().len().saturating_sub(before) as u64;
+         if bytes > 0 {
+             this.registration.tracked().downloaded(bytes);
++            this.registration.tracked().read_download(bytes);
+         }
+         Poll::Ready(Ok(()))
+     }
+diff --git a/crates/tunnel/src/udp/recv.rs b/crates/tunnel/src/udp/recv.rs
+index ecb0e822..4d0c783e 100644
+--- a/crates/tunnel/src/udp/recv.rs
++++ b/crates/tunnel/src/udp/recv.rs
+@@ -147,6 +147,7 @@ pub(super) fn arrived(
+ fn note_received(session: &Session, tracked: &Arc<Tracked>, now: u32, bytes: u64) {
+     session.last_active.store(now, Ordering::Relaxed);
+     tracked.downloaded(bytes);
++    tracked.read_download(bytes);
+ }
+ 
+ /// The address to answer the client from, keeping the flow it answers alive.
+diff --git a/schema/api.json b/schema/api.json
+index f4832dbe..80f431ff 100644
+--- a/schema/api.json
++++ b/schema/api.json
+@@ -1213,6 +1213,20 @@
+             "$ref": "#/$defs/ServiceFault"
+           },
+           "description": "Requested services that did not start, as of the last apply, patch, start or stop."
++        },
++        "corePin": {
++          "type": [
++            "string",
++            "null"
++          ],
++          "description": "The pinned upstream commit this build was made from, so a log names the\nexact core."
++        },
++        "patches": {
++          "type": [
++            "string",
++            "null"
++          ],
++          "description": "The iOS patch set applied on top, as a range such as `01-22`."
+         }
+       },
+       "required": [
+@@ -3627,6 +3641,47 @@
+           "format": "uint64",
+           "minimum": 0
+         },
++        "stageBytes": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/ConnectionStageBytes"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "Bytes per stage, so a stalled connection shows where its bytes stopped.\nAbsent while nothing has moved."
++        },
++        "outboundTargetKind": {
++          "type": [
++            "string",
++            "null"
++          ],
++          "description": "Whether the outbound was dialed for a domain or an IP."
++        },
++        "outboundTarget": {
++          "type": [
++            "string",
++            "null"
++          ],
++          "description": "The address the outbound was dialed for, as the dial saw it."
++        },
++        "outerTlsState": {
++          "type": [
++            "string",
++            "null"
++          ],
++          "description": "Whether the outbound's own TLS handshake completed, failed, was never\nattempted, or does not exist on this outbound."
++        },
++        "firstByteDownUs": {
++          "type": [
++            "integer",
++            "null"
++          ],
++          "format": "uint64",
++          "minimum": 0,
++          "description": "Microseconds after `accepted` of the first byte from the outbound;\nabsent while none has arrived."
++        },
+         "failure": {
+           "anyOf": [
+             {
+@@ -3679,6 +3734,38 @@
+         "udp"
+       ]
+     },
++    "ConnectionStageBytes": {
++      "type": "object",
++      "properties": {
++        "tunRead": {
++          "type": "integer",
++          "format": "uint64",
++          "minimum": 0
++        },
++        "proxyWritten": {
++          "type": "integer",
++          "format": "uint64",
++          "minimum": 0
++        },
++        "proxyRead": {
++          "type": "integer",
++          "format": "uint64",
++          "minimum": 0
++        },
++        "tunWritten": {
++          "type": "integer",
++          "format": "uint64",
++          "minimum": 0
++        }
++      },
++      "required": [
++        "tunRead",
++        "proxyWritten",
++        "proxyRead",
++        "tunWritten"
++      ],
++      "description": "Bytes per stage of one connection: read from the client, written to the\noutbound, read from the outbound, written back to the client."
++    },
+     "ConnectionFailure": {
+       "type": "object",
+       "properties": {
+@@ -3877,6 +3964,28 @@
+         "message": {
+           "type": "string",
+           "description": "The error's text for `timeout`, `reset` and `error`, for display only."
++        },
++        "errorStage": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/ConnectionEndStage"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "Which phase the error belongs to, for `timeout`, `reset` and `error`."
++        },
++        "errorDirection": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/ConnectionEndDirection"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "Which way the failing bytes were going, for `timeout`, `reset` and `error`."
+         }
+       },
+       "required": [
+@@ -3900,6 +4009,25 @@
+       ],
+       "description": "Why a connection ended. `local`, `remote`: that side finished first. `finished`: both\ndid and nothing tells which first. `core`: the core closed it (`connection.close`, a\nconfig change, a full UDP table, a stop). `failed`: its dial failed, as `failure` says."
+     },
++    "ConnectionEndStage": {
++      "type": "string",
++      "enum": [
++        "dial",
++        "outer_tls",
++        "inner_tls",
++        "relay",
++        "write_back"
++      ],
++      "description": "Which phase of a connection an error belongs to."
++    },
++    "ConnectionEndDirection": {
++      "type": "string",
++      "enum": [
++        "upstream",
++        "downstream"
++      ],
++      "description": "Which way the failing bytes were going."
++    },
+     "ConnectionCloseParams": {
+       "type": "object",
+       "properties": {

@@ -186,12 +186,76 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
         logString += entry.value;
       }
     }
+    // The effective config the core runs from, so a log that shows a stall
+    // also shows the DNS mode, sniffer, mux and TUN settings it ran under.
+    // Only the named keys below are read; proxies, rules, secrets and hosts
+    // never enter the log.
+    logString += '\n\n--- effective-config ---\n';
+    logString += await _effectiveConfigSummary();
     final tempFilePath = await appPath.tempFilePath;
     final file = File(tempFilePath);
     await file.safeWriteAsString(logString);
     bool res = false;
     res = await picker.saveFileWithPath(logFileName, tempFilePath) != null;
     return res;
+  }
+
+  /// The effective config as the core received it, reduced to the settings that
+  /// decide whether traffic flows. Reads the built profile YAML the app wrote
+  /// for the core; falls back to the app's patch config when the file is absent
+  /// or unparsable. Only the named keys in [_summarizeConfig] are read.
+  Future<String> _effectiveConfigSummary() async {
+    try {
+      final path = await appPath.configFilePath;
+      final config = loadPlainYaml(await File(path).readAsString());
+      if (config is Map<String, Object?>) {
+        return _summarizeConfig(config);
+      }
+      return '(built config did not parse as a map)';
+    } on Exception catch (error) {
+      final patch = ref.read(patchClashConfigProvider);
+      return '(built config unreadable: ${compactError(error)})\n'
+          'dns: enable=${patch.dns.enable} '
+          'enhanced-mode=${patch.dns.enhancedMode.name} '
+          'nameserver=${patch.dns.nameserver} '
+          'default-nameserver=${patch.dns.defaultNameserver}\n'
+          'tun: enable=${patch.tun.enable} mtu=${patch.tun.mtu}\n'
+          'mode: ${patch.mode.name} ipv6: ${patch.ipv6}\n'
+          'sniffer/mux: (from profile: unavailable)';
+    }
+  }
+
+  String _summarizeConfig(Map<String, Object?> config) {
+    final lines = <String>[];
+    void addSection(String name, List<String> keys) {
+      final section = config[name];
+      if (section is! Map<String, Object?>) {
+        lines.add('$name: (absent)');
+        return;
+      }
+      final parts = <String>[];
+      for (final key in keys) {
+        final value = section[key];
+        if (value != null) parts.add('$key=$value');
+      }
+      lines.add('$name: ${parts.isEmpty ? '(absent)' : parts.join(' ')}');
+    }
+
+    addSection('dns', [
+      'enable',
+      'enhanced-mode',
+      'nameserver',
+      'default-nameserver',
+      'listen',
+    ]);
+    addSection('sniffer', ['enable']);
+    addSection('mux', ['enable']);
+    addSection('tun', ['enable', 'mtu', 'dns-hijack']);
+    lines.add(
+      'mode: ${config['mode'] ?? '(absent)'} '
+      'ipv6: ${config['ipv6'] ?? '(absent)'}',
+    );
+    return lines.join('\n');
   }
 }
 
