@@ -1133,6 +1133,57 @@ Map<Object?, Object?> _rawSniff(Map<String, dynamic> raw) {
   };
 }
 
+/// iOS: the TUN hands the Core bare IPs — the app's own DNS never goes
+/// through it, so the Core cannot learn a domain from a DNS mapping the way
+/// it does on Android. Without sniffing, every TUN connection dials the bare
+/// IP and the far end resets it; with the SNI as the outbound target it
+/// works. Keys the user picked in the sniffer override page keep their
+/// values; the rest fall back to sniffing TLS, HTTP and QUIC with
+/// override-destination, so the sniffed SNI becomes the dialed target.
+Map<String, dynamic> applyIosSnifferDefaults(
+  Map<String, dynamic> raw,
+  Set<SnifferOverrideKey> picked,
+) {
+  final sniffer = Map<String, dynamic>.from(raw);
+  if (!picked.contains(SnifferOverrideKey.enable)) {
+    sniffer['enable'] = true;
+  }
+  if (!picked.contains(SnifferOverrideKey.overrideDest)) {
+    sniffer['override-destination'] = true;
+  }
+  if (!picked.contains(SnifferOverrideKey.forceDnsMapping)) {
+    sniffer['force-dns-mapping'] = true;
+  }
+  if (!picked.contains(SnifferOverrideKey.parsePureIp)) {
+    sniffer['parse-pure-ip'] = true;
+  }
+  final sniff = <String, dynamic>{
+    for (final entry in _rawSniff(sniffer).entries)
+      '${entry.key}': entry.value,
+  };
+  const protocolDefaults = {
+    SnifferOverrideKey.sniffTls: [443, 8443],
+    SnifferOverrideKey.sniffHttp: [80, '8080-8880'],
+    SnifferOverrideKey.sniffQuic: [443, 8443],
+  };
+  for (final entry in protocolDefaults.entries) {
+    final key = entry.key;
+    if (picked.contains(key)) {
+      continue;
+    }
+    if (sniff.keys.any(
+      (name) => '$name'.toUpperCase() == key.field.toUpperCase(),
+    )) {
+      continue;
+    }
+    sniff[key.field] = {'ports': entry.value};
+  }
+  if (sniff.isNotEmpty) {
+    sniffer[SnifferOverrideKey.sniffSection] = sniff;
+  }
+  return sniffer;
+}
+
 /// The desktop TUN takes only [TunExt.coreJson]; Android's VPN starts from all.
 @freezed
 abstract class Tun with _$Tun {

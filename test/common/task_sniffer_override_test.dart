@@ -33,6 +33,7 @@ const _overrides = ProfileOverrides(
 Future<YamlMap?> _snifferOf({
   required Map<String, dynamic> rawConfig,
   ProfileOverrides overrides = _overrides,
+  String? os,
 }) async {
   final result = await makeRealProfileTask(
     MakeRealProfileState(
@@ -46,6 +47,7 @@ Future<YamlMap?> _snifferOf({
       rules: const [],
       addedRules: const [],
       defaultUA: 'FlClash-Test',
+      os: os,
     ),
   );
   final config = loadYaml(result.yaml) as YamlMap;
@@ -120,6 +122,111 @@ void main() {
         'TLS': {
           'ports': ['443', '8443'],
         },
+      },
+    });
+  });
+
+  test('iOS fills a working sniffer without picked keys', () async {
+    final sniffer = await _snifferOf(
+      rawConfig: {},
+      overrides: const ProfileOverrides(),
+      os: 'ios',
+    );
+
+    expect(sniffer!['enable'], true);
+    expect(sniffer['override-destination'], true);
+    expect(sniffer['force-dns-mapping'], true);
+    expect(sniffer['parse-pure-ip'], true);
+    expect(sniffer['sniff'], {
+      'TLS': {
+        'ports': ['443', '8443'],
+      },
+      'HTTP': {
+        'ports': ['80', '8080-8880'],
+      },
+      'QUIC': {
+        'ports': ['443', '8443'],
+      },
+    });
+  });
+
+  test('iOS flips a script TLS override-destination while keeping its ports',
+      () async {
+    final sniffer = await _snifferOf(
+      rawConfig: {
+        'sniffer': jsonDecode('''
+{
+  "enable": true,
+  "override-destination": false,
+  "parse-pure-ip": true,
+  "force-dns-mapping": true,
+  "sniff": {
+    "TLS": {"ports": [443, 8443]},
+    "HTTP": {"ports": [80, "8080-8880"], "override-destination": true},
+    "QUIC": {"ports": [443, 8443]}
+  }
+}
+'''),
+      },
+      overrides: const ProfileOverrides(),
+      os: 'ios',
+    );
+
+    expect(sniffer!['enable'], true);
+    expect(sniffer['override-destination'], true);
+    expect(sniffer['sniff'], {
+      'TLS': {
+        'ports': ['443', '8443'],
+      },
+      'HTTP': {
+        'ports': ['80', '8080-8880'],
+        'override-destination': true,
+      },
+      'QUIC': {
+        'ports': ['443', '8443'],
+      },
+    });
+  });
+
+  test('iOS respects a picked sniffer disable', () async {
+    final sniffer = await _snifferOf(
+      rawConfig: {},
+      overrides: const ProfileOverrides(
+        sniffer: Sniffer(enable: false),
+        snifferOverrideKeys: {SnifferOverrideKey.enable},
+      ),
+      os: 'ios',
+    );
+
+    expect(sniffer!['enable'], false);
+    expect(sniffer['override-destination'], true);
+  });
+
+  test('iOS respects a picked TLS entry and fills the other protocols',
+      () async {
+    final sniffer = await _snifferOf(
+      rawConfig: {},
+      overrides: const ProfileOverrides(
+        sniffer: Sniffer(
+          sniff: {
+            'TLS': SnifferConfig(ports: ['8443']),
+          },
+        ),
+        snifferOverrideKeys: {SnifferOverrideKey.sniffTls},
+      ),
+      os: 'ios',
+    );
+
+    expect(sniffer!['enable'], true);
+    expect(sniffer['sniff'], {
+      'TLS': {
+        'ports': ['8443'],
+      },
+      'HTTP': {
+        'ports': ['80', '8080-8880'],
+      },
+      'QUIC': {
+        'ports': ['443', '8443'],
       },
     });
   });

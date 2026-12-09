@@ -284,6 +284,16 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       snifferOverride,
     );
   }
+  // iOS: the app's DNS bypasses the Core, so without sniffing the Core never
+  // learns the domain behind a TUN connection's bare IP.
+  if (os == 'ios') {
+    rawConfig['sniffer'] = applyIosSnifferDefaults(
+      rawConfig['sniffer'] is Map
+          ? Map<String, dynamic>.from(rawConfig['sniffer'] as Map)
+          : <String, dynamic>{},
+      overrides.snifferOverrideKeys,
+    );
+  }
   if (rawConfig['sniffer']?['sniff'] != null) {
     for (final value in (rawConfig['sniffer']?['sniff'] as Map).values) {
       if (value['ports'] != null && value['ports'] is List) {
