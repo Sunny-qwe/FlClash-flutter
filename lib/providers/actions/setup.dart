@@ -1250,13 +1250,22 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // MuYu _setupConfig: remember the base the extension boots from. A
     // script or custom profile has no base, so the built config file
     // (written below when setupParams.base is null) stands in as the
-    // base, with an empty overlay. A failed build keeps the last-good
-    // base: the next start still forwards it instead of booting nothing.
+    // base — and the full built config stands in as the overlay: the
+    // Core only takes proxies/proxy-groups/sub-rules from the profile
+    // file, everything else (rule-providers, proxy-providers, dns, ...)
+    // comes from the overlay, so an empty overlay dropped every
+    // rule-provider a script or custom profile added while its RULE-SET
+    // rules stayed, failing VPN start with "rule set [<name>] not
+    // found". A failed build keeps the last-good base: the next start
+    // still forwards it instead of booting nothing.
     if (!profileFailed) {
       // realProfile is non-null here (profileFailed is false); only its
       // base may be null (script / custom profile).
       _appliedBase = realProfile.base ??
-          SetupBase(path: await appPath.configFilePath, overlay: const {});
+          SetupBase(
+            path: await appPath.configFilePath,
+            overlay: overlayOfBuiltConfig(realProfile.yaml),
+          );
     }
     final inputs = switch (setupState) {
       final state? when !profileFailed => (

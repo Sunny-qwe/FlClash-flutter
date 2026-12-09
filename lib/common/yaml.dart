@@ -21,6 +21,30 @@ final yaml = Yaml();
 /// Applies `<<` merge keys as mihomo does; package:yaml keeps them as keys.
 Object? loadPlainYaml(String content) => _plainYaml(loadYaml(content));
 
+/// The overlay a script or custom profile forwards to the extension Core:
+/// the full built config, parsed back into a map. The Core only takes
+/// proxies/proxy-groups/sub-rules from the profile file; rule-providers,
+/// proxy-providers, dns, tun and the rest come from the overlay, so a
+/// script whose build adds rule-providers (e.g. a RULE-SET rule and its
+/// provider) must forward them here or the extension start fails with
+/// "rule set [<name>] not found". Plain profiles forward the same map
+/// straight from the build (see `keepOverlay`); this is the parse-back
+/// equivalent for profiles with no base. A build with no rule-providers
+/// simply yields an overlay without that section. Unparseable input
+/// falls back to an empty overlay — the previous behavior — so a bad
+/// build still fails loudly at the Core apply instead of crashing setup.
+Map<String, dynamic> overlayOfBuiltConfig(String yamlString) {
+  try {
+    final parsed = loadPlainYaml(yamlString);
+    if (parsed is Map<String, dynamic>) {
+      return Map<String, dynamic>.from(parsed);
+    }
+  } catch (_) {
+    // Fall through to the empty overlay below.
+  }
+  return const {};
+}
+
 /// The config the iOS PacketTunnel extension boots from: the merged profile
 /// YAML with the app-sandbox provider cache paths removed, so the extension
 /// Core (home: the App Group) confines them to its own home and downloads
