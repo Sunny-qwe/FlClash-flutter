@@ -1,20 +1,20 @@
-From 11c0e384b4db2151c5d89bc2b7b9805509474a11 Mon Sep 17 00:00:00 2001
+From 12388d113acb0d4bc8d0c9e1f407ff39b6679917 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:30:38 +0000
+Date: Wed, 09 Dec 2026 10:20:47 +0000
 Subject: [PATCH] patch 20
 
 ---
- crates/engine/src/engine.rs                   |  2 +
- crates/engine/src/engine/mitm/fetch.rs        | 31 ++++++++++++++-
- crates/engine/src/engine/reconcile.rs         |  4 +-
- crates/engine/src/resources/rule_providers.rs | 39 ++++++++++++++++++-
+ crates/engine/src/engine.rs                        |  2 ++
+ crates/engine/src/engine/mitm/fetch.rs             | 31 ++++++++++++++++++++++++++++++-
+ crates/engine/src/engine/reconcile.rs              |  4 ++--
+ crates/engine/src/resources/rule_providers.rs      | 39 +++++++++++++++++++++++++++++++++++++--
  4 files changed, 71 insertions(+), 5 deletions(-)
 
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 2ca1e9d7..363afb84 100644
+index 5bdea738..a641d94b 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -607,6 +607,8 @@ impl Engine {
+@@ -599,6 +599,8 @@ impl Engine {
                  )
                  .await;
              engine.lifecycle_changed();
@@ -86,19 +86,19 @@ index b757493c..7e147899 100644
 +    }
 +}
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index d126383f..6f69de2d 100644
+index 8c2b6f99..26a0d0ec 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
-@@ -113,7 +113,7 @@ impl Engine {
-         }
-         self.faults
-             .set_listeners(errors.iter().filter_map(ServiceFault::listener).collect());
+@@ -124,7 +124,7 @@ impl Engine {
+                 .chain(applied.inbounds.unbuilt.iter().cloned())
+                 .collect(),
+         );
 -        if !self.shared.android {
 +        if !self.shared.android && !cfg!(target_os = "ios") {
              self.reconcile_tun(applied).await;
          }
      }
-@@ -250,7 +250,7 @@ impl Engine {
+@@ -261,7 +261,7 @@ impl Engine {
              stopped.stop().await;
          }
          self.faults.set_dns(None);
@@ -201,6 +201,3 @@ index f9a68aaf..5f94a2ec 100644
              let load = self.initial(provider);
              tokio::pin!(load);
              tokio::select! {
--- 
-2.43.0
-
