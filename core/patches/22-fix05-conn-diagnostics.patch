@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index aaa066bd..e6b65eff 100644
+index aaa066bd..acb726d1 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -32,6 +32,13 @@ mod tun;
@@ -10,7 +10,7 @@ index aaa066bd..e6b65eff 100644
 +/// that made it: the pinned upstream commit and the patch set applied on top.
 +/// Update both on every core rebase or patch-set change; the pin must match
 +/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
-+const CORE_PIN: &str = "17485e08";
++const CORE_PIN: &str = "21298c6d";
 +const PATCHES: &str = "01-22";
 +
  /// What the process that embeds the core knows and the core cannot find out.
@@ -35,7 +35,7 @@ index aaa066bd..e6b65eff 100644
      }
  
 diff --git a/crates/api/src/convert.rs b/crates/api/src/convert.rs
-index 59901552..ba277759 100644
+index 4499ef1c..d2f54de2 100644
 --- a/crates/api/src/convert.rs
 +++ b/crates/api/src/convert.rs
 @@ -3,8 +3,9 @@ use std::sync::atomic::Ordering;
@@ -70,7 +70,7 @@ index 59901552..ba277759 100644
  };
  use serde_json::Value;
  use time::OffsetDateTime;
-@@ -208,12 +210,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
+@@ -222,12 +224,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
          rule_index: record.rule_index,
          upload: record.upload.load(Ordering::Relaxed),
          download: record.download.load(Ordering::Relaxed),
@@ -126,7 +126,7 @@ index 59901552..ba277759 100644
  fn connection_timing(timing: &ConnTiming) -> Option<ConnectionTiming> {
      Some(ConnectionTiming {
          accepted: unix_millis(timing.accepted()?),
-@@ -244,6 +289,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
+@@ -258,6 +303,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
          },
          ended_at: unix_millis(end.at),
          message: end.message.clone(),
@@ -257,10 +257,10 @@ index 028ac07c..f63ed2bd 100644
          self.closed.load(Ordering::Relaxed)
      }
 diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
-index 8deec693..9a828621 100644
+index 70b1f3c5..ddbf4ffa 100644
 --- a/crates/common/src/lib.rs
 +++ b/crates/common/src/lib.rs
-@@ -81,7 +81,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
+@@ -83,7 +83,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
  pub use timing::{ConnStep, ConnTiming};
  
  #[cfg(feature = "io")]
@@ -1149,10 +1149,10 @@ index 9e4acbca..9fb648b5 100644
  #[serde(rename_all = "snake_case")]
  pub enum FaultService {
 diff --git a/crates/rpc/src/session.rs b/crates/rpc/src/session.rs
-index e84a0eac..0a218877 100644
+index 3d62ccec..c36dc87b 100644
 --- a/crates/rpc/src/session.rs
 +++ b/crates/rpc/src/session.rs
-@@ -517,6 +517,8 @@ mod tests {
+@@ -520,6 +520,8 @@ mod tests {
                      state: EngineState::Created,
                      kind: None,
                      faults: Vec::new(),
@@ -1162,7 +1162,7 @@ index e84a0eac..0a218877 100644
                  debug: false,
              }
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index d85b22be..92843a54 100644
+index 0c0f3858..5d27b48c 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
 @@ -113,6 +113,8 @@ impl ControlService for Mock {
@@ -1229,7 +1229,7 @@ index 96f08f0e..c3cfe51e 100644
      }
  
 diff --git a/crates/tunnel/src/table.rs b/crates/tunnel/src/table.rs
-index 14566503..b54020c4 100644
+index 1c311045..3a01f1b4 100644
 --- a/crates/tunnel/src/table.rs
 +++ b/crates/tunnel/src/table.rs
 @@ -124,6 +124,11 @@ pub struct Tracked {
@@ -1461,10 +1461,10 @@ index ecb0e822..4d0c783e 100644
  
  /// The address to answer the client from, keeping the flow it answers alive.
 diff --git a/schema/api.json b/schema/api.json
-index f4832dbe..80f431ff 100644
+index 725f99b3..0c4f8c6f 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -1213,6 +1213,20 @@
+@@ -1214,6 +1214,20 @@
              "$ref": "#/$defs/ServiceFault"
            },
            "description": "Requested services that did not start, as of the last apply, patch, start or stop."
@@ -1485,7 +1485,7 @@ index f4832dbe..80f431ff 100644
          }
        },
        "required": [
-@@ -3627,6 +3641,47 @@
+@@ -3628,6 +3642,47 @@
            "format": "uint64",
            "minimum": 0
          },
@@ -1533,7 +1533,7 @@ index f4832dbe..80f431ff 100644
          "failure": {
            "anyOf": [
              {
-@@ -3679,6 +3734,38 @@
+@@ -3680,6 +3735,38 @@
          "udp"
        ]
      },
@@ -1572,7 +1572,7 @@ index f4832dbe..80f431ff 100644
      "ConnectionFailure": {
        "type": "object",
        "properties": {
-@@ -3877,6 +3964,28 @@
+@@ -3878,6 +3965,28 @@
          "message": {
            "type": "string",
            "description": "The error's text for `timeout`, `reset` and `error`, for display only."
@@ -1601,7 +1601,7 @@ index f4832dbe..80f431ff 100644
          }
        },
        "required": [
-@@ -3900,6 +4009,25 @@
+@@ -3901,6 +4010,25 @@
        ],
        "description": "Why a connection ended. `local`, `remote`: that side finished first. `finished`: both\ndid and nothing tells which first. `core`: the core closed it (`connection.close`, a\nconfig change, a full UDP table, a stop). `failed`: its dial failed, as `failure` says."
      },

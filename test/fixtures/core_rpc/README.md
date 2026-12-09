@@ -1,6 +1,6 @@
 These are protocol-conformant replay examples, not captured real-device frames.
 They follow Concord pinned by core/UPSTREAM_REF:
-17485e089856c8a83a76a967373f166381b5b526.
+21298c6d858202f06d9576e16a225b0997058a26.
 
 Sources verified from that exact upstream tarball:
 - crates/rpc/src/envelope.rs: result/error envelopes; $/event params use sub, seq, data.
