@@ -1159,7 +1159,7 @@ Map<String, dynamic> applyIosSnifferDefaults(
   }
   final sniff = <String, dynamic>{
     for (final entry in _rawSniff(sniffer).entries)
-      '${entry.key}': entry.value,
+      entry.key.toString(): entry.value,
   };
   const protocolDefaults = {
     SnifferOverrideKey.sniffTls: [443, 8443],
@@ -1176,7 +1176,7 @@ Map<String, dynamic> applyIosSnifferDefaults(
     )) {
       continue;
     }
-    sniff[key.field] = {'ports': entry.value};
+    sniff[key.field] = <String, dynamic>{'ports': entry.value};
   }
   if (sniff.isNotEmpty) {
     sniffer[SnifferOverrideKey.sniffSection] = sniff;
