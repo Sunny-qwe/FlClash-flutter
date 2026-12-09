@@ -99,13 +99,13 @@ enum MinimalConfig {
           decrypt-tls: false
           ca-fingerprint: ''
           limits:
-            max-body-size: 4194304
-            body-buffer: 33554432
-            certificate-cache: 1024
-            script-concurrency: 4
-            script-memory: 268435456
-            capture-entries: 2000
-            capture-bytes: 67108864
+            max-body-size: 524288
+            body-buffer: 1048576
+            certificate-cache: 128
+            script-concurrency: 1
+            script-memory: 6291456
+            capture-entries: 128
+            capture-bytes: 7051648
         rules: []
         external-controller: ''
         secret: ''

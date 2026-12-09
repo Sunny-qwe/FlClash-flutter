@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/system.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -91,7 +92,7 @@ class Migration {
 
   /// One-off setting changes for upgrades, apart from [currentVersion], which
   /// backups carry and an older app refuses when it is newer than its own.
-  static const upgradeVersion = 5;
+  static const upgradeVersion = 6;
 
   static const Map<int, Config Function(Config config)> _upgrades = {
     1: _resetThemeColors,
@@ -99,6 +100,7 @@ class Migration {
     3: _followSystemColors,
     4: _turnOffSidebarBlur,
     5: _fixFormerDefaultHosts,
+    6: _clampIosMitmCaptureEntries,
   };
 
   Future<Config> run() async {
@@ -261,6 +263,21 @@ Config _fixFormerDefaultHosts(Config config) {
       dns: dns.copyWith(
         fakeIpFilter: _replacing(dns.fakeIpFilter, _formerFakeIpFilterDefaults),
       ),
+    ),
+  );
+}
+
+// v0.1.42: iOS capture options top out at 500; a larger stored value
+// would keep the extension holding captured bodies up to the old 64 MiB
+// cap, because coreJson writes the stored value over the map default.
+Config _clampIosMitmCaptureEntries(Config config) {
+  if (!system.isIOS) return config;
+  final mitm = config.patchClashConfig.mitm;
+  final entries = mitm.captureEntries;
+  if (entries == null || entries <= 500) return config;
+  return config.copyWith(
+    patchClashConfig: config.patchClashConfig.copyWith(
+      mitm: mitm.copyWith(captureEntries: 500),
     ),
   );
 }

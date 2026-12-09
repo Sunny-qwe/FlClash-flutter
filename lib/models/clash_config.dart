@@ -2308,23 +2308,24 @@ const _androidMitmLimits = {
   'capture-bytes': 16 << 20,
 };
 
-/// iOS uses the desktop limits except for capture: the in-app Core shares
-/// the app process, so captured HTTP bodies count against the app's memory.
-/// v0.1.7: 2000 -> 128, matching the Swift app.
+/// iOS uses the core's iOS profile limits (patch 12, LimitsProfile::Ios).
+/// The same config is sent to the extension core, which runs under the
+/// ~50 MiB NetworkExtension cap, so the desktop caps would let one burst
+/// push it over the limit. v0.1.42: desktop values -> iOS profile values.
 const _iosMitmLimits = {
-  'max-body-size': 4 << 20,
-  'body-buffer': 32 << 20,
-  'certificate-cache': 1024,
-  'script-concurrency': 4,
-  'script-memory': 256 << 20,
+  'max-body-size': 512 << 10,
+  'body-buffer': 1 << 20,
+  'certificate-cache': 128,
+  'script-concurrency': 1,
+  'script-memory': 6 << 20,
   'capture-entries': 128,
-  'capture-bytes': 64 << 20,
+  'capture-bytes': 7051648,
 };
 
 /// Past the top option the byte limit drops records before the count does.
 const _desktopMitmCaptureOptions = [500, 1000, 2000, 5000, 10000, 20000];
 const _androidMitmCaptureOptions = [200, 500, 1000, 2000, 5000];
-const _iosMitmCaptureOptions = [128, 500, 1000, 2000, 5000, 10000, 20000];
+const _iosMitmCaptureOptions = [128, 500];
 
 List<int> mitmCaptureOptions({required bool isAndroid, bool? isIOS}) {
   if (isAndroid) return _androidMitmCaptureOptions;
