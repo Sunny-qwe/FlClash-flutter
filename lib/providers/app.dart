@@ -93,12 +93,13 @@ class ConfigWarningsState extends _$ConfigWarningsState
 
 @riverpod
 List<ConfigWarning> liveConfigWarnings(Ref ref) {
-  final openLogs = ref.watch(
-    appSettingProvider.select((settings) => settings.openLogs),
+  // Not gated on openLogs: the live-status button shows config warnings
+  // whether or not the log page auto-opens (upstream tag v0.9.6-pre.1+1,
+  // commit 18a1a75; the item-D config-warnings status reads this provider
+  // and its tests expect warnings to show with openLogs off).
+  return ref.watch(
+    configWarningsStateProvider.select((items) => items.warnings),
   );
-  return openLogs
-      ? ref.watch(configWarningsStateProvider.select((items) => items.warnings))
-      : const [];
 }
 
 @Riverpod(keepAlive: true)
@@ -127,13 +128,18 @@ class ServiceFaults extends _$ServiceFaults with AutoDisposeNotifierMixin {
   }
 }
 
-@Riverpod(keepAlive: true)
 /// First line of every log export: the app version and the export time,
 /// so a file forwarded later is immediately recognizable as current or
 /// stale (same-day exports share the `FlClash_YYYY-MM-DD.log` name).
+/// Plain formatting helper, not a provider: it is called directly with
+/// the version and time (see [Logs.exportLogs] and the app test). It used
+/// to carry a stray `@Riverpod` annotation, which made riverpod_generator
+/// emit `logsExportHeader(ref, argument)` in app.g.dart — a compile error
+/// that broke every `flutter test` run in this tree.
 String logsExportHeader(String version, DateTime exportedAt) =>
     'FlClash $version — exported ${exportedAt.showFull}';
 
+@Riverpod(keepAlive: true)
 class Logs extends _$Logs with AutoDisposeNotifierMixin {
   @override
   FixedList<Log> build() {
@@ -563,6 +569,28 @@ class CurrentPageLabel extends _$CurrentPageLabel
   }
 }
 
+typedef ProxiesRevealRequest = ({String groupName, int token});
+
+@Riverpod(keepAlive: true)
+class ProxiesReveal extends _$ProxiesReveal with AutoDisposeNotifierMixin {
+  int _lastToken = 0;
+
+  @override
+  ProxiesRevealRequest? build() {
+    return null;
+  }
+
+  void request(String groupName) {
+    value = (groupName: groupName, token: ++_lastToken);
+  }
+
+  void clear(ProxiesRevealRequest handled) {
+    if (value == handled) {
+      value = null;
+    }
+  }
+}
+
 @Riverpod(keepAlive: true)
 class SortNum extends _$SortNum with AutoDisposeNotifierMixin {
   @override
@@ -633,8 +661,6 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
 @Riverpod(keepAlive: true)
 class PendingDelayTests extends _$PendingDelayTests
     with AutoDisposeNotifierMixin {
-  final Map<String, int> _holds = {};
-  final Map<String, int> _runs = {};
   final Map<String, DelayTestPhase> _phases = {};
 
   @override
@@ -642,76 +668,33 @@ class PendingDelayTests extends _$PendingDelayTests
     return const <String, DelayTestPhase>{};
   }
 
-  /// [finished] keys had started, so they give up their run as well as their
-  /// hold; [released] keys never started.
-  void apply({
-    Iterable<String> acquired = const [],
-    Iterable<String> started = const [],
-    Iterable<String> finished = const [],
-    Iterable<String> released = const [],
-  }) {
-    final touched = <String>{};
-    for (final key in acquired) {
-      _holds[key] = (_holds[key] ?? 0) + 1;
-      touched.add(key);
+  void queue(Iterable<String> keys) {
+    if (keys.isEmpty) {
+      return;
     }
-    for (final key in started) {
-      if (_holds.containsKey(key)) {
-        _runs[key] = (_runs[key] ?? 0) + 1;
-        touched.add(key);
-      }
+    for (final key in keys) {
+      _phases[key] = DelayTestPhase.queued;
     }
-    for (final key in finished) {
-      _decrement(_runs, key);
-      _decrement(_holds, key);
-      touched.add(key);
-    }
-    for (final key in released) {
-      _decrement(_holds, key);
-      touched.add(key);
-    }
-    var changed = false;
-    for (final key in touched) {
-      final phase = !_holds.containsKey(key)
-          ? null
-          : _runs.containsKey(key)
-          ? DelayTestPhase.running
-          : DelayTestPhase.queued;
-      if (_phases[key] == phase) {
-        continue;
-      }
-      if (phase == null) {
-        _phases.remove(key);
-      } else {
-        _phases[key] = phase;
-      }
-      changed = true;
-    }
-    if (changed) {
+    _publish();
+  }
+
+  void start(String key) {
+    _phases[key] = DelayTestPhase.running;
+    _publish();
+  }
+
+  void finish(String key) {
+    if (_phases.remove(key) != null) {
       _publish();
     }
   }
 
   void clear() {
-    if (_holds.isEmpty) {
+    if (_phases.isEmpty) {
       return;
     }
-    _holds.clear();
-    _runs.clear();
     _phases.clear();
     _publish();
-  }
-
-  void _decrement(Map<String, int> counts, String key) {
-    final count = counts[key];
-    if (count == null) {
-      return;
-    }
-    if (count > 1) {
-      counts[key] = count - 1;
-    } else {
-      counts.remove(key);
-    }
   }
 
   // A copy per publish would make a run over n nodes O(n²). The view is live,

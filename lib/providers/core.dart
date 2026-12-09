@@ -13,3 +13,10 @@ ConnectionBook connectionBook(Ref ref) => ConnectionBook();
 
 @Riverpod(keepAlive: true)
 CoreStateSync coreStateSync(Ref ref) => CoreStateSync();
+
+@Riverpod(keepAlive: true)
+ProxyWorker proxyWorker(Ref ref) {
+  final worker = ProxyWorker();
+  ref.onDispose(worker.close);
+  return worker;
+}

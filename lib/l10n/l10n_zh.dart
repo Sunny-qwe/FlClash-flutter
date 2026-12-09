@@ -1059,6 +1059,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statusDesc => '关闭 DNS 后将使用系统 DNS。';
 
   @override
+  String get statusCardSettings => '状态卡设置';
+
+  @override
+  String get statusExitAddress => '出口 IP 检测';
+
+  @override
+  String get statusExitAddressDesc => '关闭后显示运行时长、配置和出站模式';
+
+  @override
+  String get statusStyleClassic => '经典';
+
+  @override
+  String get statusStyleBloom => '盛开';
+
+  @override
+  String dashboardReplaceCard(Object name) {
+    return '替换「$name」';
+  }
+
+  @override
   String get respectRules => '遵守规则';
 
   @override
@@ -2600,6 +2620,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ipSourceIpMismatch => '出站 IP 不一致';
+
+  @override
+  String get ipScore => '纯净度';
+
+  @override
+  String get ipScoreBreakdown => '评分明细';
+
+  @override
+  String get ipScoreClear => '无记录';
+
+  @override
+  String ipScoreHits(Object hits, Object total) {
+    return '$hits/$total 个来源命中';
+  }
+
+  @override
+  String get ipScoreUnavailable => '暂无评分';
+
+  @override
+  String get ipScoreNoDeductions => '无扣分';
 
   @override
   String get hideIp => '隐藏 IP';
@@ -4147,4 +4187,108 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get httpConditionTip => '同一字段的条件满足其一即可，不同字段的都要满足。';
+
+  @override
+  String get usageDay => '日';
+
+  @override
+  String get usageWeek => '周';
+
+  @override
+  String get usageMonth => '月';
+
+  @override
+  String get usageToday => '今天';
+
+  @override
+  String get usageYesterday => '昨天';
+
+  @override
+  String get usageThisWeek => '本周';
+
+  @override
+  String get usageLastWeek => '上周';
+
+  @override
+  String get usageThisMonth => '本月';
+
+  @override
+  String get usageLastMonth => '上月';
+
+  @override
+  String get usagePrevious => '上一段';
+
+  @override
+  String get usageNext => '下一段';
+
+  @override
+  String get usageProxy => '代理';
+
+  @override
+  String get usageApps => '应用';
+
+  @override
+  String get usageDomains => '域名';
+
+  @override
+  String get usageNodes => '节点';
+
+  @override
+  String usageAllDay(Object period) {
+    return '$period全天';
+  }
+
+  @override
+  String usageProxyShare(Object percent) {
+    return '代理占 $percent%';
+  }
+
+  @override
+  String usageLargestShown(Object count) {
+    return '仅显示用量最大的 $count 项';
+  }
+
+  @override
+  String get usageAllApps => '全部应用';
+
+  @override
+  String get usageAllDomains => '全部域名';
+
+  @override
+  String get usageAllNodes => '全部节点';
+
+  @override
+  String get usageAppDetail => '应用详情';
+
+  @override
+  String get usageDomainDetail => '域名详情';
+
+  @override
+  String get usageNodeDetail => '节点详情';
+
+  @override
+  String get usageHosts => '主机名';
+
+  @override
+  String usageShare(Object percent) {
+    return '占 $percent%';
+  }
+
+  @override
+  String get usageOff => '流量统计已关闭';
+
+  @override
+  String get usageOffNotice => '之后的流量不会记录';
+
+  @override
+  String get usageOffDesc => '开启后记录应用、域名和节点的用量，数据只保存在本机';
+
+  @override
+  String get usageNotRecording => '不记录新流量';
+
+  @override
+  String get usageNoTraffic => '暂无流量';
+
+  @override
+  String get usageTodayNarrow => '今';
 }

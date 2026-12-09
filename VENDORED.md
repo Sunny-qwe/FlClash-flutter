@@ -34,6 +34,22 @@ concord-net/concord @ pin (see `tools/fetch-concord-test-fixtures.sh`):
 `concord/schema/config-schema.json`, `concord/schema/api.json`,
 `concord/crates/config/tests/golden/empty.json`.
 
+### prism_ui — bumped for v0.1.44 (FlClash v0.9.6-pre.1+1 shell)
+
+`plugins/prism_ui` updated from cae9a43 to **753da5f** (7 commits:
+segmented-control press/drag + connected tabs, page-transition/drag-back
+cheap-cover fix, solid status fills, scaffold/glass/text perf, route
+held-update keying, collapsible docs/refactor). Version stays 0.1.3.
+Call-site adaptations for the new API, all following the tag:
+`lib/features/connection/detail_tabs.dart` uses `SizedSegmentedControl`
+(size/stretches live there now; bare `SegmentedControl` takes only
+segments/value/onChanged); `test/common/color_test.dart` and
+`test/widgets/liquid_glass_test.dart` copied from the tag (old
+`onSuccess`/`onWarning` contrast expects, `liquidGlassProfile` and the
+clipper pane test are gone with the old API; new solid status-fill tests
+added). No other lib/ call site changed (`ConnectedButtonBar` API
+unchanged; the other two `SegmentedControl` sites already match).
+
 ### Debug banner — already off upstream
 
 `lib/application.dart:157` and `lib/pages/error.dart:38` both set

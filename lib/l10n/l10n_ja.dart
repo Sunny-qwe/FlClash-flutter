@@ -1062,6 +1062,26 @@ class AppLocalizationsJa extends AppLocalizations {
   String get statusDesc => 'DNS を無効にすると、システム DNS を使用します。';
 
   @override
+  String get statusCardSettings => 'ステータスカードの設定';
+
+  @override
+  String get statusExitAddress => '出口 IP の確認';
+
+  @override
+  String get statusExitAddressDesc => 'オフにすると稼働時間、プロファイル、アウトバウンドモードを表示します';
+
+  @override
+  String get statusStyleClassic => 'クラシック';
+
+  @override
+  String get statusStyleBloom => '開花';
+
+  @override
+  String dashboardReplaceCard(Object name) {
+    return '「$name」を置き換え';
+  }
+
+  @override
   String get respectRules => 'ルールに従う';
 
   @override
@@ -2620,6 +2640,26 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get ipSourceIpMismatch => 'アウトバウンド IP が不一致';
+
+  @override
+  String get ipScore => 'クリーン度';
+
+  @override
+  String get ipScoreBreakdown => 'スコア内訳';
+
+  @override
+  String get ipScoreClear => '記録なし';
+
+  @override
+  String ipScoreHits(Object hits, Object total) {
+    return '$hits/$total ソースが検出';
+  }
+
+  @override
+  String get ipScoreUnavailable => 'スコアなし';
+
+  @override
+  String get ipScoreNoDeductions => '減点なし';
 
   @override
   String get hideIp => 'IP を隠す';
@@ -4192,4 +4232,108 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get httpConditionTip => '同じフィールドの条件はいずれか一つ、異なるフィールドの条件はすべてに一致します。';
+
+  @override
+  String get usageDay => '日';
+
+  @override
+  String get usageWeek => '週';
+
+  @override
+  String get usageMonth => '月';
+
+  @override
+  String get usageToday => '今日';
+
+  @override
+  String get usageYesterday => '昨日';
+
+  @override
+  String get usageThisWeek => '今週';
+
+  @override
+  String get usageLastWeek => '先週';
+
+  @override
+  String get usageThisMonth => '今月';
+
+  @override
+  String get usageLastMonth => '先月';
+
+  @override
+  String get usagePrevious => '前へ';
+
+  @override
+  String get usageNext => '次へ';
+
+  @override
+  String get usageProxy => 'プロキシ';
+
+  @override
+  String get usageApps => 'アプリ';
+
+  @override
+  String get usageDomains => 'ドメイン';
+
+  @override
+  String get usageNodes => 'ノード';
+
+  @override
+  String usageAllDay(Object period) {
+    return '$periodの終日';
+  }
+
+  @override
+  String usageProxyShare(Object percent) {
+    return 'プロキシ $percent%';
+  }
+
+  @override
+  String usageLargestShown(Object count) {
+    return '使用量の多い上位 $count 件のみ表示';
+  }
+
+  @override
+  String get usageAllApps => 'すべてのアプリ';
+
+  @override
+  String get usageAllDomains => 'すべてのドメイン';
+
+  @override
+  String get usageAllNodes => 'すべてのノード';
+
+  @override
+  String get usageAppDetail => 'アプリの詳細';
+
+  @override
+  String get usageDomainDetail => 'ドメインの詳細';
+
+  @override
+  String get usageNodeDetail => 'ノードの詳細';
+
+  @override
+  String get usageHosts => 'ホスト名';
+
+  @override
+  String usageShare(Object percent) {
+    return '全体の $percent%';
+  }
+
+  @override
+  String get usageOff => '通信量の統計はオフです';
+
+  @override
+  String get usageOffNotice => '今後の通信量は記録されません';
+
+  @override
+  String get usageOffDesc => 'オンにするとアプリ、ドメイン、ノードごとの使用量を記録します。データはこの端末にのみ保存されます';
+
+  @override
+  String get usageNotRecording => '新しい通信は記録しません';
+
+  @override
+  String get usageNoTraffic => '通信はまだありません';
+
+  @override
+  String get usageTodayNarrow => '今';
 }

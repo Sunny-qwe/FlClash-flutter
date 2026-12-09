@@ -1206,7 +1206,7 @@ void main() {
       closeTo(_listSize.height * (1 - snapSheetDetents.first), 1),
     );
     expect(
-      tester.getBottomLeft(find.byType(SegmentedControl<int>)).dy,
+      tester.getBottomLeft(find.byType(SizedSegmentedControl<int>)).dy,
       lessThan(_listSize.height),
     );
 

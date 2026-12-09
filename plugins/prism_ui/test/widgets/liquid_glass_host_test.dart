@@ -916,4 +916,244 @@ void main() {
     await tester.pumpWidget(scene(offstage: false, enabled: false));
     expect(LiquidGlassHost.debugHeldCaptures, held);
   });
+
+  testWidgets(
+    'a cache-hit frame creates no recorders, look recomputes or uniform builds',
+    (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Stack(
+            children: [
+              const Positioned.fill(child: ColoredBox(color: _red)),
+              _pane(const Rect.fromLTWH(100, 100, 200, 100)),
+            ],
+          ),
+        ),
+      );
+      expect(_capture().snapshots, 1);
+
+      LiquidGlassHost.debugCaptures = 0;
+      LiquidGlassHost.debugAtlasRecordersCreated = 0;
+      LiquidGlassHost.debugLookRecomputes = 0;
+      LiquidGlassHost.debugUniformBuilds = 0;
+      LiquidGlassHost.debugContrastBakes = 0;
+
+      tester.binding.scheduleFrame();
+      await tester.pump();
+
+      expect(LiquidGlassHost.debugCaptures, 1);
+      expect(_capture().snapshots, 0);
+      expect(LiquidGlassHost.debugAtlasRecordersCreated, 0);
+      expect(LiquidGlassHost.debugLookRecomputes, 0);
+      expect(LiquidGlassHost.debugUniformBuilds, 0);
+      expect(LiquidGlassHost.debugContrastBakes, 0);
+    },
+  );
+
+  testWidgets('a backdrop change under a fixed pane reuses its cached look', (
+    tester,
+  ) async {
+    Widget scene(Color color) => _app(
+      Stack(
+        children: [
+          Positioned.fill(child: ColoredBox(color: color)),
+          _pane(const Rect.fromLTWH(100, 100, 200, 100)),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(scene(_red));
+    LiquidGlassHost.debugCaptures = 0;
+    LiquidGlassHost.debugLookRecomputes = 0;
+
+    await tester.pumpWidget(scene(_green));
+
+    expect(_capture().snapshots, 1);
+    expect(LiquidGlassHost.debugLookRecomputes, 0);
+    expect(
+      await _behind(tester, _capture().panes.single, const Offset(200, 150)),
+      _green,
+    );
+  });
+
+  testWidgets('a partial-hit multi-band carry skips recorders for kept bands', (
+    tester,
+  ) async {
+    LiquidGlassHost.debugCarryBandsOverride = true;
+    addTearDown(() => LiquidGlassHost.debugCarryBandsOverride = null);
+
+    await tester.pumpWidget(bandsScene(_red));
+    LiquidGlassHost.debugAtlasRecordersCreated = 0;
+
+    await tester.pumpWidget(bandsScene(_green));
+
+    expect(_capture().keptBands, 1);
+    expect(LiquidGlassHost.debugAtlasRecordersCreated, 2);
+  });
+
+  testWidgets(
+    'contrast pre-bake skips static hits, skips zero-contrast panes, and separates opposite backdrops',
+    (tester) async {
+      const style = LiquidGlassStyle(
+        tint: Color(0x66000000),
+        blur: 0,
+        contrast: -0.6,
+      );
+      const noContrast = LiquidGlassStyle(tint: Color(0x66000000), blur: 0);
+      Widget splitScene({required LiquidGlassStyle paneStyle}) => _app(
+        Stack(
+          children: [
+            const Positioned(
+              left: 0,
+              top: 0,
+              width: 400,
+              height: 600,
+              child: ColoredBox(color: Color(0xFF202020)),
+            ),
+            const Positioned(
+              left: 400,
+              top: 0,
+              width: 400,
+              height: 600,
+              child: ColoredBox(color: Colors.white),
+            ),
+            _pane(const Rect.fromLTWH(60, 100, 200, 100), style: paneStyle),
+            _pane(const Rect.fromLTWH(460, 100, 200, 100), style: paneStyle),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(splitScene(paneStyle: style));
+      await _shadersLoaded(tester);
+      await tester.pump();
+
+      LiquidGlassHost.debugContrastBakes = 0;
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(LiquidGlassHost.debugContrastBakes, 0);
+
+      final withContrast = await _frame(tester);
+
+      LiquidGlassHost.debugContrastBakes = 0;
+      await tester.pumpWidget(splitScene(paneStyle: noContrast));
+      await tester.pump();
+      expect(LiquidGlassHost.debugContrastBakes, 0);
+
+      final withoutContrast = await _frame(tester);
+      final width = tester.view.physicalSize.width.toInt();
+      final dpr = tester.view.devicePixelRatio;
+      int redAt(List<int> px, int xDp, int yDp) =>
+          px[((yDp * dpr).round() * width + (xDp * dpr).round()) * 4];
+      // Left pane over dark backdrop has no clash; right pane over white reads its own texel and darkens.
+      expect(
+        (redAt(withContrast, 160, 150) - redAt(withoutContrast, 160, 150))
+            .abs(),
+        lessThanOrEqualTo(1),
+      );
+      expect(
+        redAt(withoutContrast, 560, 150) - redAt(withContrast, 560, 150),
+        greaterThan(35),
+      );
+    },
+    skip: !ui.ImageFilter.isShaderFilterSupported,
+  );
+
+  testWidgets('moving a pane within its held atlas re-bakes its contrast texel', (
+    tester,
+  ) async {
+    const style = LiquidGlassStyle(
+      tint: Color(0x66000000),
+      blur: 0,
+      contrast: -0.6,
+    );
+    const backdrop = RepaintBoundary(
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            width: 400,
+            height: 600,
+            child: ColoredBox(color: Colors.black),
+          ),
+          Positioned(
+            left: 400,
+            top: 0,
+            width: 400,
+            height: 600,
+            child: ColoredBox(color: Colors.white),
+          ),
+        ],
+      ),
+    );
+    Widget scene(double left) => _app(
+      Stack(
+        children: [
+          backdrop,
+          _HeldPane(
+            Rect.fromLTWH(left, 100, 200, 100),
+            const Rect.fromLTWH(0, 0, 800, 300),
+            style: style,
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(scene(60));
+    await _shadersLoaded(tester);
+    await tester.pump();
+
+    LiquidGlassHost.debugContrastBakes = 0;
+    await tester.pumpWidget(scene(460));
+    await tester.pump();
+
+    expect(_capture().snapshots, 0);
+    expect(LiquidGlassHost.debugContrastBakes, 1);
+
+    final pixels = await _frame(tester);
+    final width = tester.view.physicalSize.width.toInt();
+    final dpr = tester.view.devicePixelRatio;
+    final r = pixels[((150 * dpr).round() * width + (560 * dpr).round()) * 4];
+    // Over white, re-baked contrast thickens the dark tint well below base 0x66 (~153).
+    expect(r, lessThan(115));
+  }, skip: !ui.ImageFilter.isShaderFilterSupported);
+
+  testWidgets('an active touch glow still brightens a glass pane', (
+    tester,
+  ) async {
+    const style = LiquidGlassStyle(tint: Color(0x44000000), blur: 0);
+    Widget scene(LiquidGlassGlow glow) => _app(
+      Stack(
+        children: [
+          const Positioned.fill(child: ColoredBox(color: Color(0xFF404040))),
+          Positioned.fromRect(
+            rect: const Rect.fromLTWH(100, 100, 200, 100),
+            child: LiquidGlass(style: style, glow: glow),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(scene(LiquidGlassGlow.none));
+    await _shadersLoaded(tester);
+    await tester.pump();
+    final off = await _frame(tester);
+
+    await tester.pumpWidget(
+      scene(
+        const LiquidGlassGlow(
+          center: Offset(100, 50),
+          strength: 0.4,
+          reach: 60,
+        ),
+      ),
+    );
+    await tester.pump();
+    final on = await _frame(tester);
+
+    final width = tester.view.physicalSize.width.toInt();
+    final dpr = tester.view.devicePixelRatio;
+    final idx = ((150 * dpr).round() * width + (200 * dpr).round()) * 4;
+    expect(on[idx] - off[idx], greaterThan(40));
+  }, skip: !ui.ImageFilter.isShaderFilterSupported);
 }

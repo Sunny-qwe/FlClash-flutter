@@ -609,7 +609,7 @@ final class EnabledMitmModulesProvider
 }
 
 String _$enabledMitmModulesHash() =>
-    r'c31ce98df5e7062f04108bcc2e7b19d09b05d5f5';
+    r'999e5625460be73c31fe4ed24cf032643cb8fcc8';
 
 @ProviderFor(mitmModuleExits)
 final mitmModuleExitsProvider = MitmModuleExitsProvider._();

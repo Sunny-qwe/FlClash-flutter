@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -79,6 +80,36 @@ void main() {
     container.read(serviceFaultsProvider.notifier).value = faults;
   }
 
+  test('names every service, with the address it failed on', () {
+    loadAppLocalizations(const Locale('en'));
+    String label(FaultService service, [String address = '']) => ServiceFault(
+      service: service,
+      address: address,
+      reason: FaultReason.other,
+      message: '',
+    ).serviceLabel;
+
+    expect(
+      {for (final service in FaultService.values) service: label(service)},
+      {
+        FaultService.mixed: 'Mixed port',
+        FaultService.http: 'HTTP port',
+        FaultService.socks: 'SOCKS port',
+        FaultService.redir: 'Redir port',
+        FaultService.tproxy: 'TProxy port',
+        FaultService.tun: 'TUN',
+        FaultService.dns: 'DNS server',
+        // No mesh/listener: those fault services come from a newer core
+        // than the pinned 21c79090.
+        FaultService.unknown: 'Other',
+      },
+    );
+    expect(label(FaultService.dns, '0.0.0.0:53'), 'DNS server 0.0.0.0:53');
+  });
+
+  // No listener/mesh fault tests: named-inbound faults and the mesh service
+  // come from a newer core than the pinned 21c79090.
+
   testWidgets('counts the faults and explains them on a tap', (tester) async {
     await pumpBadge(tester);
 
@@ -107,7 +138,7 @@ void main() {
     await pumpDashboard(tester);
 
     expect(find.byTooltip('Services not started'), findsNothing);
-    expect(find.byTooltip('Edit dashboard'), findsOneWidget);
+    expect(find.byTooltip('Edit'), findsOneWidget);
 
     report(const [_portTaken]);
     await tester.pump();
@@ -116,7 +147,7 @@ void main() {
     report(const []);
     await tester.pump();
     expect(find.byTooltip('Services not started'), findsNothing);
-    expect(find.byTooltip('Edit dashboard'), findsOneWidget);
+    expect(find.byTooltip('Edit'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

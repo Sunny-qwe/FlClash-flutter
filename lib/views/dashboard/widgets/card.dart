@@ -58,9 +58,11 @@ class DashboardCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final density = DashboardDensityScope.of(context);
     final shape = AppShape.all(dashboardCardRadius(density));
-    final content = Padding(
-      padding: padding ?? dashboardCardPadding(density),
-      child: child,
+    final content = RepaintBoundary(
+      child: Padding(
+        padding: padding ?? dashboardCardPadding(density),
+        child: child,
+      ),
     );
     final onTap = this.onTap;
     final color = DashboardColors.of(context).card;
@@ -384,13 +386,16 @@ class DashboardChip extends StatelessWidget {
               ),
               child: const SizedBox.square(dimension: 6),
             ),
-          Text(
-            label,
-            maxLines: 1,
-            style: AppTextStyle.caption1
-                .of(context, emphasized: true)
-                .toTabular
-                .copyWith(color: foreground),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context, emphasized: true)
+                  .toTabular
+                  .copyWith(color: foreground),
+            ),
           ),
         ],
       ),

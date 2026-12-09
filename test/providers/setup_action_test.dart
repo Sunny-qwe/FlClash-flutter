@@ -2294,11 +2294,12 @@ void main() {
       );
       var rejecting = false;
       var coreProxies = profileProxies;
+      final worker = ProxyWorker();
+      addTearDown(worker.close);
       when(
         () => mocks.api.inspectProfile(any()),
       ).thenAnswer((_) async => _inspected());
       when(() => mocks.api.providers()).thenAnswer((_) async => []);
-      when(() => mocks.api.proxyGroups()).thenAnswer((_) async => coreProxies);
       when(() => _applied(mocks.api)).thenAnswer((_) async {
         if (rejecting) {
           coreProxies = fallbackProxies;
@@ -2318,6 +2319,7 @@ void main() {
             (_, profileId) =>
                 nullProfileSetupState.copyWith(profileId: profileId),
           ),
+          proxyWorkerProvider.overrideWithValue(worker),
           coreHandlerProvider.overrideWithValue(mocks.controller),
           setupActionProvider.overrideWith(SetupAction.new),
         ],
@@ -2334,19 +2336,28 @@ void main() {
             .update((state) => state.copyWith(hosts: hosts));
       }
 
+      // The Core's change reaches the app after the apply has returned.
+      Future<void> watchReports() {
+        worker.apply(ProxiesReset(coreProxies));
+        return scoped.read(proxiesActionProvider.notifier).updateGroups();
+      }
+
       final originalHosts = scoped.read(patchClashConfigProvider).hosts;
       expect(await setupAction.applyProfile(force: true), isTrue);
+      await watchReports();
       expect(shownGroups(), ['Proxy']);
 
       rejecting = true;
       setHosts({'example.com': 'not-an-address'});
       expect(await setupAction.applyProfile(), isFalse);
+      await watchReports();
       expect(shownGroups(), isEmpty);
 
       rejecting = false;
       setHosts(originalHosts);
       expect(await setupAction.applyProfile(), isTrue);
       verify(() => _applied(mocks.api)).called(3);
+      await watchReports();
       expect(shownGroups(), ['Proxy']);
     });
 

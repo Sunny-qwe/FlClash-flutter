@@ -9,7 +9,6 @@ class PressRegion extends StatefulWidget {
     super.key,
     this.onTap,
     this.onHover,
-    this.onPressedChanged,
     this.onFocusChange,
     this.shape,
     this.fill,
@@ -24,7 +23,6 @@ class PressRegion extends StatefulWidget {
 
   final VoidCallback? onTap;
   final ValueChanged<bool>? onHover;
-  final ValueChanged<bool>? onPressedChanged;
   final ValueChanged<bool>? onFocusChange;
   final ShapeBorder? shape;
   final Color? fill;
@@ -108,11 +106,6 @@ class _PressRegionState extends State<PressRegion> {
     }
   }
 
-  void _setPressed(bool pressed) {
-    _setState(WidgetState.pressed, pressed);
-    widget.onPressedChanged?.call(pressed);
-  }
-
   Color? _overlayColor(BuildContext context) {
     final hoverColor = widget.hoverColor;
     if (hoverColor != null &&
@@ -178,9 +171,13 @@ class _PressRegionState extends State<PressRegion> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        onTapDown: _enabled ? (_) => _setPressed(true) : null,
-        onTapUp: _enabled ? (_) => _setPressed(false) : null,
-        onTapCancel: _enabled ? () => _setPressed(false) : null,
+        onTapDown: _enabled
+            ? (_) => _setState(WidgetState.pressed, true)
+            : null,
+        onTapUp: _enabled ? (_) => _setState(WidgetState.pressed, false) : null,
+        onTapCancel: _enabled
+            ? () => _setState(WidgetState.pressed, false)
+            : null,
         onTap: _enabled ? _activate : null,
         child: _painted(context),
       ),

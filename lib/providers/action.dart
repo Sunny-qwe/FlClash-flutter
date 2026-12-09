@@ -13,6 +13,7 @@ import 'package:fl_clash/common/mitm_sync.dart';
 import 'package:fl_clash/common/release_asset.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/database/usage.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
@@ -31,6 +32,7 @@ import 'package:path/path.dart' show basename, basenameWithoutExtension, join;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'actions/common.dart';
+part 'actions/usage.dart';
 part 'actions/setup.dart';
 part 'actions/backup.dart';
 part 'actions/core.dart';

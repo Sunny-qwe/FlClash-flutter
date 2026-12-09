@@ -139,3 +139,44 @@ final class CoreStateSyncProvider
 }
 
 String _$coreStateSyncHash() => r'30a64c8adb4793928b90822af2fdde0bf69b631d';
+
+@ProviderFor(proxyWorker)
+final proxyWorkerProvider = ProxyWorkerProvider._();
+
+final class ProxyWorkerProvider
+    extends $FunctionalProvider<ProxyWorker, ProxyWorker, ProxyWorker>
+    with $Provider<ProxyWorker> {
+  ProxyWorkerProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'proxyWorkerProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$proxyWorkerHash();
+
+  @$internal
+  @override
+  $ProviderElement<ProxyWorker> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  ProxyWorker create(Ref ref) {
+    return proxyWorker(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ProxyWorker value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ProxyWorker>(value),
+    );
+  }
+}
+
+String _$proxyWorkerHash() => r'd791c475eb390d704b962f5f58638a5a9a412015';

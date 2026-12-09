@@ -29,12 +29,14 @@ final class RpcCoreApi implements CoreApi {
     Decoder<T> decode, {
     Object? params,
     Duration? timeout,
+    Future<void>? abort,
   }) {
     return client.call<T>(
       method,
       params: params,
       decode: decode,
       timeout: timeout,
+      abort: abort,
     );
   }
 
@@ -245,13 +247,18 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
-  Future<DelayResult> testDelay(String proxy, {String? url, int? timeout}) =>
-      _call(
-        'delay.test',
-        (r) => DelayResult.fromJson(_object(r)),
-        params: {'proxy': proxy, 'url': ?url, 'timeout': ?timeout},
-        timeout: delayTestGuardDuration,
-      );
+  Future<DelayResult> testDelay(
+    String proxy, {
+    String? url,
+    int? timeout,
+    Future<void>? abort,
+  }) => _call(
+    'delay.test',
+    (r) => DelayResult.fromJson(_object(r)),
+    params: {'proxy': proxy, 'url': ?url, 'timeout': ?timeout},
+    timeout: delayTestGuardDuration,
+    abort: abort,
+  );
 
   @override
   Stream<DelayRunEvent> runDelays(
@@ -383,6 +390,18 @@ final class RpcCoreApi implements CoreApi {
 
   @override
   Future<void> resetTraffic() => _command('traffic.reset');
+
+  @override
+  Future<UsageBatch> takeUsage() => _call(
+    'usage.take',
+    (r) => UsageBatch.fromJson(_object(r)),
+  );
+
+  @override
+  Future<void> ackUsage(int id) => _command('usage.ack', params: {'id': id});
+
+  @override
+  Future<void> stopUsage() => _command('usage.stop');
 
   @override
   Stream<ConnectionUpdate> watchConnections({

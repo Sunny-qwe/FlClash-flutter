@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/context.dart';
@@ -181,6 +182,7 @@ class _RootPageRoute<T> extends PageRoute<T> {
       explicitChildNodes: true,
       child: _StillUnderSheet(
         cover: sheetCoverOfRoute(this),
+        moves: sheetCoverMovesOfRoute(this),
         child: scopePageRoute(this, (settings as RootPage<T>).child),
       ),
     );
@@ -189,9 +191,14 @@ class _RootPageRoute<T> extends PageRoute<T> {
 
 /// A card route's snapshot under a moving sheet, for a page that has none.
 class _StillUnderSheet extends StatefulWidget {
-  const _StillUnderSheet({required this.cover, required this.child});
+  const _StillUnderSheet({
+    required this.cover,
+    required this.moves,
+    required this.child,
+  });
 
   final Animation<double> cover;
+  final ValueListenable<bool> moves;
   final Widget child;
 
   @override
@@ -201,19 +208,25 @@ class _StillUnderSheet extends StatefulWidget {
 class _StillUnderSheetState extends State<_StillUnderSheet> {
   final _snapshot = SnapshotController();
   var _glass = false;
+  var _touched = false;
 
   @override
   void initState() {
     super.initState();
-    widget.cover.addStatusListener(_update);
+    widget.cover.addStatusListener(_handleCoverStatus);
+    widget.moves.addListener(_update);
   }
 
   @override
   void didUpdateWidget(_StillUnderSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cover != widget.cover) {
-      oldWidget.cover.removeStatusListener(_update);
-      widget.cover.addStatusListener(_update);
+      oldWidget.cover.removeStatusListener(_handleCoverStatus);
+      widget.cover.addStatusListener(_handleCoverStatus);
+    }
+    if (oldWidget.moves != widget.moves) {
+      oldWidget.moves.removeListener(_update);
+      widget.moves.addListener(_update);
     }
   }
 
@@ -223,25 +236,47 @@ class _StillUnderSheetState extends State<_StillUnderSheet> {
     _glass = LiquidGlassScope.of(context);
   }
 
-  void _update(AnimationStatus status) {
-    _snapshot.allowSnapshotting = !_glass && status.isAnimating;
+  void _update() {
+    _snapshot.allowSnapshotting = snapshotsUnderSheet(
+      widget.cover,
+      moving: widget.moves.value,
+      glass: _glass,
+      touched: _touched,
+    );
+  }
+
+  void _handleCoverStatus(AnimationStatus _) {
+    _touched = false;
+    _update();
+  }
+
+  void _handleTouch(PointerEvent _) {
+    _touched = true;
+    _update();
   }
 
   @override
   void dispose() {
-    widget.cover.removeStatusListener(_update);
+    widget.cover.removeStatusListener(_handleCoverStatus);
+    widget.moves.removeListener(_update);
     _snapshot.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    _update(widget.cover.status);
-    return SnapshotWidget(
-      controller: _snapshot,
-      mode: SnapshotMode.permissive,
-      autoresize: true,
-      child: widget.child,
+    _update();
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _handleTouch,
+      onPointerSignal: _handleTouch,
+      onPointerPanZoomStart: _handleTouch,
+      child: SnapshotWidget(
+        controller: _snapshot,
+        mode: SnapshotMode.permissive,
+        autoresize: true,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -308,11 +343,7 @@ class CardPageRoute<T> extends PageRoute<T>
   set offstage(bool value) {}
 
   @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
+  Widget buildCardPage(BuildContext context) {
     return Semantics(
       scopesRoute: true,
       explicitChildNodes: true,

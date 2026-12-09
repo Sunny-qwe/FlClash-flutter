@@ -98,7 +98,7 @@ void main() {
       log = log.open([_connection(2, second: 1)]);
       rows.update(log);
 
-      rows.following = false;
+      rows.stopFollowing();
 
       expect(_ids(rows), [1, 2]);
       expect(rows.following, isFalse);
@@ -113,7 +113,7 @@ void main() {
     var log = ConnectionLog(10).open([_connection(1)]);
     rows
       ..follow(log)
-      ..following = false
+      ..stopFollowing()
       ..hovered = true;
 
     log = log.open([_connection(2, second: 1)]);
@@ -131,7 +131,7 @@ void main() {
     ).open([_connection(1), _connection(2, second: 1)]);
     rows
       ..follow(log)
-      ..following = false;
+      ..stopFollowing();
 
     log = log
         .updateTraffic({2: (upload: 0, download: 10)})
@@ -156,7 +156,7 @@ void main() {
     ConnectionRows offEnd() {
       final rows = ConnectionRows(rowLimit: 6)
         ..follow(start)
-        ..following = false;
+        ..stopFollowing();
       addTearDown(rows.dispose);
       return rows;
     }
@@ -192,7 +192,7 @@ void main() {
       ]);
       rows
         ..follow(log)
-        ..following = false;
+        ..stopFollowing();
 
       for (final (second, id) in [1, 2, 3].indexed) {
         log = log.close([id], _t0.add(Duration(seconds: 10 + second)));
@@ -230,7 +230,7 @@ void main() {
     ]);
     rows
       ..update(log)
-      ..following = false;
+      ..stopFollowing();
 
     expect(_ids(rows), [1, 2, 100, 101, 102, 103]);
     expect(rows.countOf(ConnectionStatus.active), 4);
@@ -247,7 +247,7 @@ void main() {
     var log = ConnectionLog(10).open(range(0, 2));
     rows
       ..follow(log)
-      ..following = false;
+      ..stopFollowing();
 
     log = log.open(range(2, 7));
     rows.update(log);
@@ -413,21 +413,32 @@ void main() {
       for (var index = 0; index < 5000; index++)
         _connection(index, second: index),
     ];
-    var update = 1 << 62;
-    var replace = 1 << 62;
-    for (var round = 0; round < 3; round++) {
-      var log = ConnectionLog(connections.length).open(connections);
-      final rows = ConnectionRows()..follow(log);
-      log = log.closeAll(_t0);
-      final watch = Stopwatch()..start();
-      rows.update(log);
-      update = min(update, watch.elapsedMicroseconds);
-      watch.reset();
-      rows.showWhere(null);
-      replace = min(replace, watch.elapsedMicroseconds);
-      expect(rows.countOf(ConnectionStatus.active), 0);
-      rows.dispose();
-    }
-    expect(update, lessThan(4 * replace));
+
+    var allLog = ConnectionLog(connections.length).open(connections);
+    final allRows = ConnectionRows()..follow(allLog);
+    addTearDown(allRows.dispose);
+    allLog = allLog.closeAll(_t0);
+    allRows.resetShownCounters();
+    allRows.update(allLog);
+    final updateEdits = allRows.shownEdits;
+    final updateShifts = allRows.shownShifts;
+    expect(allRows.countOf(ConnectionStatus.active), 0);
+
+    allRows.resetShownCounters();
+    allRows.showWhere(null);
+    expect(updateEdits, lessThanOrEqualTo(allRows.shownEdits));
+    expect(updateShifts, 0);
+
+    var activeLog = ConnectionLog(connections.length).open(connections);
+    final activeRows = ConnectionRows()
+      ..follow(activeLog)
+      ..showWhere((info) => info.isActive);
+    addTearDown(activeRows.dispose);
+    activeLog = activeLog.closeAll(_t0);
+    activeRows.resetShownCounters();
+    activeRows.update(activeLog);
+    expect(activeRows.shownCount, 0);
+    expect(activeRows.shownEdits, 0);
+    expect(activeRows.shownShifts, 0);
   });
 }

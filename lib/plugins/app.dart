@@ -95,6 +95,9 @@ class App extends AppIconSource {
     return Isolate.run(() => _parsePackages(packagesString));
   }
 
+  Future<String?> getPackageLabel(String packageName) => methodChannel
+      .invokeMethod<String>('getPackageLabel', {'packageName': packageName});
+
   Future<bool> isInstalledAppsPermissionGranted() async {
     return await methodChannel.invokeMethod<bool>(
           'isInstalledAppsPermissionGranted',
@@ -351,9 +354,9 @@ Future<bool?> Function() openAppSettings = () async {
     return false;
   }
   try {
-    return await const MethodChannel(_appChannelName).invokeMethod<bool>(
-      'openAppSettings',
-    );
+    return await const MethodChannel(
+      _appChannelName,
+    ).invokeMethod<bool>('openAppSettings');
   } on MissingPluginException {
     return false;
   } on PlatformException {
@@ -392,9 +395,9 @@ Future<bool> verifyMitmLeafCertificate(List<int> der) async {
   }
   try {
     return await const MethodChannel(_appChannelName).invokeMethod<bool>(
-      'verifyMitmLeaf',
-      {'der': Uint8List.fromList(der)},
-    ) ??
+          'verifyMitmLeaf',
+          {'der': Uint8List.fromList(der)},
+        ) ??
         false;
   } on MissingPluginException {
     return false;

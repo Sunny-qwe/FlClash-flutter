@@ -4,8 +4,6 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-/// The fill of a status button in the dashboard bar: tinted glass when the
-/// bar is glass, the plain [background] otherwise.
 ButtonStyle statusBadgeStyle(
   BuildContext context, {
   Color? background,

@@ -637,7 +637,7 @@ final class LogsProvider extends $NotifierProvider<Logs, FixedList<Log>> {
   }
 }
 
-String _$logsHash() => r'aefb14ef2c0a3c7a4e27f2ac4188a5b2943e60b5';
+String _$logsHash() => r'278d6d43e6256b0dfc44e0bf0161dac72c50eeb6';
 
 abstract class _$Logs extends $Notifier<FixedList<Log>> {
   FixedList<Log> build();
@@ -1890,6 +1890,58 @@ abstract class _$CurrentPageLabel extends $Notifier<PageLabel> {
   }
 }
 
+@ProviderFor(ProxiesReveal)
+final proxiesRevealProvider = ProxiesRevealProvider._();
+
+final class ProxiesRevealProvider
+    extends $NotifierProvider<ProxiesReveal, ProxiesRevealRequest?> {
+  ProxiesRevealProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'proxiesRevealProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$proxiesRevealHash();
+
+  @$internal
+  @override
+  ProxiesReveal create() => ProxiesReveal();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ProxiesRevealRequest? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ProxiesRevealRequest?>(value),
+    );
+  }
+}
+
+String _$proxiesRevealHash() => r'b2de9294f6b9200ad266c3b549acfc27f8569e8a';
+
+abstract class _$ProxiesReveal extends $Notifier<ProxiesRevealRequest?> {
+  ProxiesRevealRequest? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<ProxiesRevealRequest?, ProxiesRevealRequest?>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<ProxiesRevealRequest?, ProxiesRevealRequest?>,
+              ProxiesRevealRequest?,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SortNum)
 final sortNumProvider = SortNumProvider._();
 
@@ -2127,7 +2179,7 @@ final class PendingDelayTestsProvider
   }
 }
 
-String _$pendingDelayTestsHash() => r'e1e306c07e3ee017fe87ffd2f93884418b6caa03';
+String _$pendingDelayTestsHash() => r'9ff9f7f77eef1a9c0700a63f9d27839097b7441c';
 
 abstract class _$PendingDelayTests
     extends $Notifier<Map<String, DelayTestPhase>> {

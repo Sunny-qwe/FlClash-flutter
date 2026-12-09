@@ -223,6 +223,34 @@ List<DashboardWidget> dashboardWidgetsFromJson(
   return {DashboardWidget.currentOutbound, ...kept}.toList();
 }
 
+const List<DashboardWidget> dashboardSlotWidgets = [
+  DashboardWidget.intranetIp,
+  DashboardWidget.profiles,
+  DashboardWidget.serviceStatus,
+  DashboardWidget.memoryInfo,
+  DashboardWidget.usageToday,
+];
+
+const dashboardSlotCount = 4;
+
+const List<DashboardWidget> defaultDashboardSlots = [
+  DashboardWidget.intranetIp,
+  DashboardWidget.profiles,
+  DashboardWidget.serviceStatus,
+  DashboardWidget.memoryInfo,
+];
+
+/// The four column grid has no hole to leave, so [dashboardSlotWidgets] fill it.
+List<DashboardWidget> dashboardSlotsFromJson(List<dynamic>? dashboardSlots) {
+  final byName = DashboardWidget.values.asNameMap();
+  final slots = <DashboardWidget>{
+    for (final name in dashboardSlots ?? const [])
+      if (dashboardSlotWidgets.contains(byName[name])) byName[name]!,
+    ...dashboardSlotWidgets,
+  };
+  return slots.take(dashboardSlotCount).toList();
+}
+
 Object? _readSidebarExpanded(Map<dynamic, dynamic> json, String key) {
   return json.containsKey(key) ? json[key] : json['showLabel'];
 }
@@ -268,7 +296,13 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(defaultDashboardWidgets)
     @JsonKey(fromJson: dashboardWidgetsFromJson)
     List<DashboardWidget> dashboardWidgets,
+    @Default(defaultDashboardSlots)
+    @JsonKey(fromJson: dashboardSlotsFromJson)
+    List<DashboardWidget> dashboardSlots,
+    @Default(StatusCardStyle.classic) StatusCardStyle statusCardStyle,
+    @Default(true) bool statusCardExitAddress,
     @Default(false) bool onlyStatisticsProxy,
+    @Default(true) bool trafficStatistics,
     @Default(true) bool showNotificationStopAction,
     @Default(false) bool autoLaunch,
     @Default(false) bool silentLaunch,

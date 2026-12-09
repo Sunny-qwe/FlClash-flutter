@@ -4,6 +4,7 @@ import 'package:fl_clash/common/service_probe.dart'
     show directOutbound, routedOutbound;
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/ip_quality.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
@@ -13,12 +14,12 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
-import 'package:fl_clash/views/dashboard/widgets/current_outbound.dart';
+import 'package:fl_clash/views/dashboard/widgets/status_card.dart';
+import 'package:fl_clash/views/dashboard/widgets/su_access_glow.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,10 +35,18 @@ const _ip = '203.0.113.9';
 
 const _profile = Profile(id: 1, autoUpdateDuration: Duration.zero);
 
+const _clean = IpSourceReport(
+  source: IpQualitySource.ipLocate,
+  vpn: false,
+  proxy: false,
+  tor: false,
+  abuser: false,
+);
+
 const _residential = IpQuality(
   ip: _ip,
-  source: IpQualitySource.ipLocate,
   type: IpType.residential,
+  reports: [_clean],
   organization: 'Example Broadband',
   asn: 64500,
 );
@@ -118,7 +127,7 @@ Widget _card({DashboardDensity density = DashboardDensity.standard}) =>
           child: DashboardDensityScope(
             density: density,
             scale: 1,
-            child: const CurrentOutboundCard(),
+            child: const StatusCard(),
           ),
         ),
       ),
@@ -265,20 +274,40 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('Status Root')), findsNothing);
       semantics.dispose();
     });
+
+    testWidgets('stays plain without su', (tester) async {
+      await tester.pumpWidget(glow(granted: false));
+      await tester.pump(commonDuration);
+
+      expect(_rootGlow(tester), 0);
+    });
+
+    testWidgets('is off on the status card even with su granted', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_app((_, _) async => _residential, root: true));
+      await tester.pump(commonDuration);
+
+      expect(suAccessGlowShown, isFalse);
+      expect(find.byType(SuAccessGlow), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Status Root')), findsNothing);
+      semantics.dispose();
+    });
   });
 
   group('the exit address', () {
-    testWidgets('shows with its country, type, quality and organization', (
-      tester,
-    ) async {
+    testWidgets('shows with its country, type and score', (tester) async {
       await tester.pumpWidget(_app((_, _) async => _residential));
       await tester.pump();
 
       expect(find.text(_ip), findsOneWidget);
       expect(find.text('GB'), findsOneWidget);
       expect(find.text('Residential'), findsOneWidget);
-      expect(_chip(tester, 'Quality Good').tone, DashboardChipTone.ok);
-      expect(find.text('Example Broadband'), findsOneWidget);
+      expect(find.text('Purity'), findsOneWidget);
+      expect(find.text('100'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('100 Good')), findsOneWidget);
+      expect(find.text('Example Broadband'), findsNothing);
       expect(find.text('Status'), findsOneWidget);
       expect(find.byGlyph(AppGlyphs.refresh), findsNothing);
     });
@@ -294,15 +323,16 @@ void main() {
       );
     });
 
-    testWidgets('a risky one shows its quality in the warning tone', (
-      tester,
-    ) async {
+    testWidgets('a flagged one shows its lower score', (tester) async {
       await tester.pumpWidget(
-        _app((_, _) async => _residential.copyWith(isTor: true)),
+        _app(
+          (_, _) async =>
+              _residential.copyWith(reports: [_clean.copyWith(tor: true)]),
+        ),
       );
       await tester.pump();
 
-      expect(_chip(tester, 'Quality Risky').tone, DashboardChipTone.warn);
+      expect(find.bySemanticsLabel(RegExp('30 Risky')), findsOneWidget);
     });
 
     testWidgets('says its type is unknown when no type was found', (
@@ -317,7 +347,7 @@ void main() {
       expect(find.text('Not running'), findsOneWidget);
       expect(_chip(tester, 'Unknown type').tone, DashboardChipTone.idle);
       expect(find.byType(DashboardChip), findsNWidgets(2));
-      expect(find.text('Example Broadband'), findsNothing);
+      expect(find.text('—'), findsNWidgets(2));
     });
 
     testWidgets('holds the place of its quality while it loads', (
@@ -338,7 +368,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(SkeletonPill), findsNWidgets(3));
+      expect(find.byType(SkeletonPill), findsNWidgets(2));
       expect(find.byType(SkeletonText), findsOneWidget);
       expect(tester.widget<PressRegion>(_clover()).onTap, isNull);
       final turn = _cloverTurn(tester);
@@ -380,17 +410,6 @@ void main() {
       _verifyProbed(mocks.api, times: 2);
     });
 
-    testWidgets('names its network by ASN when the organization is unknown', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _app((_, _) async => _residential.copyWith(organization: null)),
-      );
-      await tester.pump();
-
-      expect(find.text('AS64500'), findsOneWidget);
-    });
-
     testWidgets('fits a phone', (tester) async {
       await tester.pumpWidget(
         _app((_, _) async => _residential, density: DashboardDensity.mobile),
@@ -409,18 +428,20 @@ void main() {
       await tester.pumpWidget(_app((_, _) async => _residential));
       await tester.pump();
 
-      await tester.tap(find.text('Example Broadband'));
+      await tester.tap(find.text('Purity'));
       await tester.pumpAndSettle();
       expect(find.text('iplocate.io'), findsNothing);
 
       await tester.tap(find.text(_ip));
       await tester.pumpAndSettle();
 
-      expect(find.text('Good'), findsOneWidget);
+      expect(find.text('Purity · Good'), findsOneWidget);
+      expect(find.text('Nothing deducted'), findsOneWidget);
+      expect(find.text('None'), findsNWidgets(4));
       expect(find.text('Residential'), findsNWidgets(2));
       final organization = tester.widget<RichText>(
         find.descendant(
-          of: find.text('Example Broadband').last,
+          of: find.text('Example Broadband'),
           matching: find.byType(RichText),
         ),
       );
@@ -481,17 +502,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(_ip), findsNothing);
-      expect(find.text('*****'), findsNWidgets(2));
+      expect(find.text(IpQualityText.mask), findsNWidgets(2));
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(CurrentOutboundCard)),
+        tester.element(find.byType(StatusCard)),
       );
       expect(container.read(appSettingProvider).hideIp, isTrue);
     });
 
     ProviderContainer containerOf(WidgetTester tester) =>
-        ProviderScope.containerOf(
-          tester.element(find.byType(CurrentOutboundCard)),
-        );
+        ProviderScope.containerOf(tester.element(find.byType(StatusCard)));
 
     void start(WidgetTester tester) {
       containerOf(tester).read(runTimeProvider.notifier).value = 1;
@@ -622,7 +641,10 @@ void main() {
           child: TestApp(
             child: LiquidGlassScope(
               enabled: glass,
-              child: _card(density: density),
+              child: LiquidGlassHost(
+                enabled: glass,
+                child: _card(density: density),
+              ),
             ),
           ),
         ),
@@ -664,7 +686,7 @@ void main() {
       await pumpCard(tester);
       await tester.pumpAndSettle();
 
-      final context = tester.element(find.byType(CurrentOutboundCard));
+      final context = tester.element(find.byType(StatusCard));
       expect(
         find.byTooltip(context.appLocalizations.suspended),
         findsOneWidget,
@@ -673,17 +695,39 @@ void main() {
       expect(find.byGlyph(AppGlyphs.wifiOff), findsOneWidget);
     });
 
-    testWidgets('swells under a press and on glass bends within its shape', (
+    testWidgets('on glass stays a solid fill that adds no pane to capture', (
       tester,
     ) async {
       container = containerWith();
       container.read(runTimeProvider.notifier).value = 1;
+      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
       await pumpCard(tester, glass: true);
       await tester.pumpAndSettle();
-      final glass = tester.widget<LiquidGlass>(
-        find.descendant(of: startButton(), matching: find.byType(LiquidGlass)),
-      );
-      expect(glass.clipper, isNotNull);
+      expect(find.byType(LiquidGlass), findsNothing);
+
+      var frames = 0;
+      var snapshots = 0;
+      var panes = 0;
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(startButton());
+        while (tester.binding.hasScheduledFrame) {
+          LiquidGlassHost.debugLastCapture = null;
+          await tester.pump(const Duration(milliseconds: 16));
+          frames++;
+          final capture = LiquidGlassHost.debugLastCapture;
+          snapshots += capture?.snapshots ?? 0;
+          panes = math.max(panes, capture?.panes.length ?? 0);
+        }
+      }
+      expect(frames, greaterThan(20));
+      expect((snapshots: snapshots, panes: panes), (snapshots: 0, panes: 0));
+    });
+
+    testWidgets('swells under a press', (tester) async {
+      container = containerWith();
+      container.read(runTimeProvider.notifier).value = 1;
+      await pumpCard(tester);
+      await tester.pumpAndSettle();
 
       final press = find.descendant(
         of: startButton(),
@@ -694,7 +738,10 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.renderObject(press).debugLayer, isA<TransformLayer>());
+      final shape = tester.renderObject<RenderBox>(
+        find.descendant(of: press, matching: find.byType(CustomPaint)).first,
+      );
+      expect(ElasticPress.liftOf(shape), greaterThan(0.5));
       await gesture.cancel();
       await tester.pumpAndSettle();
     });

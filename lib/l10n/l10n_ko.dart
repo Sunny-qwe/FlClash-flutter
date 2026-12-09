@@ -1062,6 +1062,26 @@ class AppLocalizationsKo extends AppLocalizations {
   String get statusDesc => 'DNS를 끄면 시스템 DNS를 사용합니다.';
 
   @override
+  String get statusCardSettings => '상태 카드 설정';
+
+  @override
+  String get statusExitAddress => '출구 IP 확인';
+
+  @override
+  String get statusExitAddressDesc => '끄면 카드에 실행 시간, 프로필, 아웃바운드 모드가 표시됩니다';
+
+  @override
+  String get statusStyleClassic => '클래식';
+
+  @override
+  String get statusStyleBloom => '개화';
+
+  @override
+  String dashboardReplaceCard(Object name) {
+    return '$name 교체';
+  }
+
+  @override
   String get respectRules => '규칙 준수';
 
   @override
@@ -2671,6 +2691,26 @@ class AppLocalizationsKo extends AppLocalizations {
   String get ipSourceIpMismatch => '아웃바운드 IP가 다름';
 
   @override
+  String get ipScore => '청결도';
+
+  @override
+  String get ipScoreBreakdown => '점수 내역';
+
+  @override
+  String get ipScoreClear => '기록 없음';
+
+  @override
+  String ipScoreHits(Object hits, Object total) {
+    return '소스 $hits/$total 감지';
+  }
+
+  @override
+  String get ipScoreUnavailable => '점수 없음';
+
+  @override
+  String get ipScoreNoDeductions => '감점 없음';
+
+  @override
   String get hideIp => 'IP 숨기기';
 
   @override
@@ -4270,4 +4310,108 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get httpConditionTip =>
       '같은 필드의 조건은 하나만 맞으면 되고, 다른 필드의 조건은 모두 맞아야 합니다.';
+
+  @override
+  String get usageDay => '일';
+
+  @override
+  String get usageWeek => '주';
+
+  @override
+  String get usageMonth => '월';
+
+  @override
+  String get usageToday => '오늘';
+
+  @override
+  String get usageYesterday => '어제';
+
+  @override
+  String get usageThisWeek => '이번 주';
+
+  @override
+  String get usageLastWeek => '지난주';
+
+  @override
+  String get usageThisMonth => '이번 달';
+
+  @override
+  String get usageLastMonth => '지난달';
+
+  @override
+  String get usagePrevious => '이전';
+
+  @override
+  String get usageNext => '다음';
+
+  @override
+  String get usageProxy => '프록시';
+
+  @override
+  String get usageApps => '앱';
+
+  @override
+  String get usageDomains => '도메인';
+
+  @override
+  String get usageNodes => '노드';
+
+  @override
+  String usageAllDay(Object period) {
+    return '$period 하루 전체';
+  }
+
+  @override
+  String usageProxyShare(Object percent) {
+    return '프록시 $percent%';
+  }
+
+  @override
+  String usageLargestShown(Object count) {
+    return '사용량이 많은 상위 $count개만 표시';
+  }
+
+  @override
+  String get usageAllApps => '모든 앱';
+
+  @override
+  String get usageAllDomains => '모든 도메인';
+
+  @override
+  String get usageAllNodes => '모든 노드';
+
+  @override
+  String get usageAppDetail => '앱 상세';
+
+  @override
+  String get usageDomainDetail => '도메인 상세';
+
+  @override
+  String get usageNodeDetail => '노드 상세';
+
+  @override
+  String get usageHosts => '호스트 이름';
+
+  @override
+  String usageShare(Object percent) {
+    return '전체의 $percent%';
+  }
+
+  @override
+  String get usageOff => '트래픽 통계가 꺼져 있습니다';
+
+  @override
+  String get usageOffNotice => '이후의 트래픽은 기록되지 않습니다';
+
+  @override
+  String get usageOffDesc => '켜면 앱, 도메인, 노드별 사용량을 기록합니다. 데이터는 이 기기에만 저장됩니다';
+
+  @override
+  String get usageNotRecording => '새 트래픽 기록 안 함';
+
+  @override
+  String get usageNoTraffic => '아직 트래픽 없음';
+
+  @override
+  String get usageTodayNarrow => '오늘';
 }

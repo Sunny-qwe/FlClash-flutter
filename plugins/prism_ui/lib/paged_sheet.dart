@@ -76,11 +76,7 @@ class PagedSheetRoute<T> extends PageRoute<T>
       (lifted: false, moving: false, shown: true, tracking: null);
 
   @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
+  Widget buildCardPage(BuildContext context) {
     final createSheetScroll = SheetScrollScope.of(context);
     if (createSheetScroll != null) {
       _sheetScroll ??= createSheetScroll();

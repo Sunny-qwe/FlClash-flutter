@@ -243,7 +243,12 @@ abstract interface class CoreApi {
 
   Future<JsonMap?> proxyDefinition(String name);
 
-  Future<DelayResult> testDelay(String proxy, {String? url, int? timeout});
+  Future<DelayResult> testDelay(
+    String proxy, {
+    String? url,
+    int? timeout,
+    Future<void>? abort,
+  });
 
   Stream<DelayRunEvent> runDelays(
     List<String> proxies, {
@@ -285,6 +290,18 @@ abstract interface class CoreApi {
   });
 
   Future<void> resetTraffic();
+
+  /// The traffic counted and not yet acked, the empty batch when there is none.
+  /// A batch comes again until acked, and the first call starts the recording.
+  /// NOTE (iOS fork): upstream asks the ready session via `callReady`; our
+  /// client has no generation routing, so this goes through the currently
+  /// active core session — callers must only collect while the tunnel is up
+  /// (extension core), never against the in-app core.
+  Future<UsageBatch> takeUsage();
+
+  Future<void> ackUsage(int id);
+
+  Future<void> stopUsage();
 
   Stream<ConnectionUpdate> watchConnections({
     int? maxBatchMs,

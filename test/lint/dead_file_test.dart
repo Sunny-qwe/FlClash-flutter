@@ -4,13 +4,17 @@ import 'package:test/test.dart';
 
 const _entryPoints = ['lib/main.dart'];
 
-/// Types, and the top level names a file publishes alongside them — the
-/// `final appPath = AppPath()` singleton pattern is how most of `lib/common`
-/// is actually consumed.
+/// Types, top level functions, and the top level names a file publishes
+/// alongside them — the `final appPath = AppPath()` singleton pattern is how
+/// most of `lib/common` is actually consumed. A top level function counts
+/// as a declaration too: a file like `lib/views/usage/usage_detail.dart`
+/// publishes `showUsageDetail`, which the usage pages call, even though the
+/// `UsageDetailSheet` it builds is only named inside its own file.
 final _declaration = RegExp(
   r'^(?:abstract |sealed |final |base |mixin )*'
   r'(?:(?:class|enum|mixin)\s+([A-Za-z]\w*)'
-  r'|(?:final|const)\s+(?:[\w<>,\s\[\]?]+\s+)?([a-z]\w*)\s*=)',
+  r'|(?:final|const)\s+(?:[\w<>,\s\[\]?]+\s+)?([a-z]\w*)\s*='
+  r'|(?:(?:void|[\w<>?\[\],.]+(?:[ \t]+[\w<>?\[\],.]+)*)\s+)?([a-z]\w*)\s*\()',
   multiLine: true,
 );
 
@@ -74,7 +78,7 @@ void main() {
       // this way.
       final names = _declaration
           .allMatches(source)
-          .map((match) => match.group(1) ?? match.group(2)!)
+          .map((match) => match.group(1) ?? match.group(2) ?? match.group(3)!)
           .toSet();
       if (names.isEmpty) continue;
 

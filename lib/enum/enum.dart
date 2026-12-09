@@ -470,12 +470,15 @@ enum DashboardWidget {
   proxyGroups,
   connectionStats,
   intranetIp,
-  memoryInfo;
+  memoryInfo,
+  usageToday;
 
   final List<SupportPlatform> platforms;
 
   const DashboardWidget({this.platforms = SupportPlatform.values});
 }
+
+enum StatusCardStyle { classic, bloom }
 
 enum DnsQueryInitiator { app, rule, direct, proxy, other }
 
@@ -493,6 +496,8 @@ enum ConnectionEndReason {
 enum IpType { residential, mobile, business, hosting }
 
 enum IpQualityLevel { good, normal, risky }
+
+enum IpFlag { vpn, proxy, tor, abuser }
 
 enum IpQualitySource {
   identMe('ident.me'),

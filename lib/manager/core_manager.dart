@@ -36,8 +36,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   StreamSubscription<String>? _crashes;
   bool _away = false;
   var _shownSince = 0;
+  Timer? _usageTimer;
 
   static const _pausedAway = ['connections', 'counters', 'dns', 'logs'];
+  static const _usageInterval = Duration(minutes: 1);
 
   @override
   void initState() {
@@ -96,20 +98,34 @@ class _CoreContainerState extends ConsumerState<CoreManager>
         _syncLogFeed();
       }
     });
+    ref.listenManual(appVisibleProvider, (_, visible) {
+      _setAway(!visible);
+      if (visible && _usageTimer != null) {
+        _collectUsage();
+      }
+    }, fireImmediately: true);
     ref.listenManual(
-      appVisibleProvider,
-      (_, visible) => _setAway(!visible),
-      fireImmediately: true,
+      appSettingProvider.select((state) => state.trafficStatistics),
+      (_, enabled) {
+        _syncUsage();
+        if (!enabled) {
+          unawaited(ref.read(usageActionProvider.notifier).end());
+        }
+      },
     );
     ref.listenManual(coreStatusProvider, (prev, next) {
       if (next == CoreStatus.connected && prev != CoreStatus.connected) {
         _openFeeds();
+        if (!ref.read(appSettingProvider).trafficStatistics) {
+          unawaited(ref.read(usageActionProvider.notifier).stop());
+        }
       } else if (next != CoreStatus.connected) {
         _closeFeeds();
       }
       if (prev == CoreStatus.connected && next != CoreStatus.connected) {
         ref.read(requestsProvider.notifier).closeAll();
       }
+      _syncUsage();
     }, fireImmediately: true);
   }
 
@@ -133,6 +149,24 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     if (ref.read(coreStatusProvider) == CoreStatus.connected) {
       _openFeeds();
     }
+  }
+
+  void _syncUsage() {
+    if (ref.read(coreStatusProvider) != CoreStatus.connected ||
+        !ref.read(appSettingProvider).trafficStatistics) {
+      _usageTimer?.cancel();
+      _usageTimer = null;
+      return;
+    }
+    if (_usageTimer != null) {
+      return;
+    }
+    _usageTimer = Timer.periodic(_usageInterval, (_) => _collectUsage());
+    _collectUsage();
+  }
+
+  void _collectUsage() {
+    unawaited(ref.read(usageActionProvider.notifier).collect());
   }
 
   void _feed<T>(String name, Stream<T> stream, void Function(T value) onData) {
@@ -177,9 +211,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     unawaited(_resyncState());
     _feed('engine', api.watchEngineStatus(), _onEngineStatus);
     _openConnections();
-    _feed('proxies', api.watchProxies(), (_) {
-      ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
-    });
+    _openProxies();
     _syncLogFeed();
     // v0.1.17: the traffic watch lives in CommonAction, which only
     // hears coreStatus and the statistics-proxy setting — a tunnel
@@ -188,6 +220,39 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     // with the other feeds so the subscription and its $/credit
     // bind to the Core that serves RPCs now.
     ref.read(commonActionProvider.notifier).resyncTrafficFeed();
+  }
+
+  void _openProxies() {
+    final worker = ref.read(proxyWorkerProvider);
+    worker.onFailed = _recoverProxies;
+    _watchProxies(worker);
+  }
+
+  void _watchProxies(ProxyWorker worker) {
+    _feed('proxies', _core.api.watchProxies(), (update) {
+      worker.apply(update);
+      unawaited(ref.read(proxiesActionProvider.notifier).updateGroups());
+    });
+  }
+
+  void _recoverProxies(Object error) {
+    if (!mounted || !_feeds.containsKey('proxies')) {
+      return;
+    }
+    commonPrint.log(
+      'proxy worker failed, reopening proxies feed: ${compactError(error)}',
+      logLevel: coreFailureLogLevel(error),
+    );
+    final worker = ref.read(proxyWorkerProvider);
+    worker.onFailed = null;
+    try {
+      _watchProxies(worker);
+    } catch (reopenError) {
+      commonPrint.log(
+        'proxies feed reopen failed: ${compactError(reopenError)}',
+        logLevel: coreFailureLogLevel(reopenError),
+      );
+    }
   }
 
   /// Kept for the session: a new watch's snapshot misses what closed meanwhile.
@@ -260,6 +325,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     service?.removeListener(this);
     _demand.removeListener(_syncConnectionCounters);
     unawaited(_crashes?.cancel());
+    _usageTimer?.cancel();
     _closeFeeds();
     super.dispose();
   }
@@ -311,7 +377,6 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   Future<void> _onResynced() async {
     ref.read(geoResourceActionProvider.notifier).forgetUpdates();
-    ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
     await ref.read(providersProvider.notifier).syncProviders();
   }
 

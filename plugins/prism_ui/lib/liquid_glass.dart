@@ -16,7 +16,6 @@ const _shaderAsset = 'packages/prism_ui/shaders/liquid_glass.frag';
 const _glowIn = Duration(milliseconds: 120);
 const _glowOut = Duration(milliseconds: 360);
 const double _glowSpread = 3;
-const _profileTurns = 64;
 // kLine in shaders/liquid_glass.frag.
 const double _hairlineWidth = 0.67;
 // kPartReach, past kLine + kRimTail, and kCornerGap in liquid_glass.frag.
@@ -46,9 +45,6 @@ const _shineBands = [
 const _shineSlots = 12;
 final _noShine = List<double>.unmodifiable(
   List<double>.filled(2 * (_shineAround.length + 2) + 2 * _shineSlots, 0),
-);
-final _flatProfile = List<double>.unmodifiable(
-  List<double>.filled(_profileTurns, 0),
 );
 // The size of uPills in shaders/liquid_glass.frag.
 const _gooPills = 6;
@@ -719,7 +715,7 @@ class LiquidGlassGlow {
 }
 
 /// A pane of glass behind [child], after iOS's Liquid Glass, a pill unless
-/// [clipper] shapes it. It casts [shadows] only outside itself, as one
+/// [borderRadius] rounds it. It casts [shadows] only outside itself, as one
 /// under it would show through. Without Impeller's shader filters it frosts
 /// but does not bend.
 class LiquidGlass extends StatelessWidget {
@@ -727,7 +723,6 @@ class LiquidGlass extends StatelessWidget {
     super.key,
     required this.style,
     this.borderRadius,
-    this.clipper,
     this.shadows = const [],
     this.pressed = false,
     this.glow,
@@ -744,11 +739,6 @@ class LiquidGlass extends StatelessWidget {
 
   /// Rounds each corner on its own in place of the pill.
   final BorderRadius? borderRadius;
-
-  /// Shapes the pane to its path in place of the pill. The glass bends
-  /// to the path by how far it reaches from the pane's center in each
-  /// direction, so it must meet every ray from the center once.
-  final CustomClipper<Path>? clipper;
 
   final List<BoxShadow> shadows;
 
@@ -789,7 +779,6 @@ class LiquidGlass extends StatelessWidget {
         group: group,
         style: style,
         borderRadius: borderRadius,
-        clipper: clipper,
         shadows: shadows,
         press: 0,
         fading: false,
@@ -807,7 +796,6 @@ class LiquidGlass extends StatelessWidget {
         group: group,
         style: style,
         borderRadius: borderRadius,
-        clipper: clipper,
         shadows: shadows,
         press: press,
         fading: !pressed,
@@ -826,7 +814,6 @@ class _LiquidGlassPane extends SingleChildRenderObjectWidget {
     required this.group,
     required this.style,
     required this.borderRadius,
-    required this.clipper,
     required this.shadows,
     required this.press,
     required this.fading,
@@ -839,7 +826,6 @@ class _LiquidGlassPane extends SingleChildRenderObjectWidget {
   final Object? group;
   final LiquidGlassStyle style;
   final BorderRadius? borderRadius;
-  final CustomClipper<Path>? clipper;
   final List<BoxShadow> shadows;
   final double press;
   final bool fading;
@@ -853,7 +839,6 @@ class _LiquidGlassPane extends SingleChildRenderObjectWidget {
       group: group,
       style: style,
       borderRadius: borderRadius,
-      clipper: clipper,
       shadows: shadows,
       press: press,
       fading: fading,
@@ -872,7 +857,6 @@ class _LiquidGlassPane extends SingleChildRenderObjectWidget {
       ..group = group
       ..style = style
       ..borderRadius = borderRadius
-      ..clipper = clipper
       ..shadows = shadows
       ..press = press
       ..fading = fading
@@ -887,7 +871,6 @@ class _RenderLiquidGlass extends RenderProxyBox {
     required Object? group,
     required LiquidGlassStyle style,
     required BorderRadius? borderRadius,
-    required CustomClipper<Path>? clipper,
     required List<BoxShadow> shadows,
     required double press,
     required bool fading,
@@ -899,7 +882,6 @@ class _RenderLiquidGlass extends RenderProxyBox {
        _group = group,
        _style = style,
        _borderRadius = borderRadius,
-       _clipper = clipper,
        _shadows = shadows,
        _press = press,
        _fading = fading,
@@ -949,33 +931,6 @@ class _RenderLiquidGlass extends RenderProxyBox {
       return;
     }
     _borderRadius = value;
-    markNeedsPaint();
-  }
-
-  CustomClipper<Path>? _clipper;
-  set clipper(CustomClipper<Path>? value) {
-    final old = _clipper;
-    if (value == old) {
-      return;
-    }
-    if (attached) {
-      old?.removeListener(_reclip);
-      value?.addListener(_reclip);
-    }
-    _clipper = value;
-    if (value == null ||
-        old == null ||
-        value.runtimeType != old.runtimeType ||
-        value.shouldReclip(old)) {
-      _reclip();
-    }
-  }
-
-  Path? _outline;
-  Size? _outlineSize;
-
-  void _reclip() {
-    _outline = null;
     markNeedsPaint();
   }
 
@@ -1038,33 +993,9 @@ class _RenderLiquidGlass extends RenderProxyBox {
   bool get alwaysNeedsCompositing => true;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _clipper?.addListener(_reclip);
-  }
-
-  @override
-  void detach() {
-    _clipper?.removeListener(_reclip);
-    super.detach();
-  }
-
-  @override
   void dispose() {
     _pane.dispose();
     super.dispose();
-  }
-
-  Path? get _currentOutline {
-    final clipper = _clipper;
-    if (clipper == null) {
-      return null;
-    }
-    if (_outline == null || _outlineSize != size) {
-      _outline = clipper.getClip(size);
-      _outlineSize = size;
-    }
-    return _outline;
   }
 
   @override
@@ -1072,15 +1003,12 @@ class _RenderLiquidGlass extends RenderProxyBox {
     if (size.isEmpty) {
       _pane.clear();
     } else {
-      final outline = _currentOutline;
       _pane.paint(
         context,
         offset & size,
-        shape: outline != null
-            ? LiquidGlassOutline(outline)
-            : LiquidGlassCorners(
-                _borderRadius ?? BorderRadius.circular(size.shortestSide / 2),
-              ),
+        shape: LiquidGlassCorners(
+          _borderRadius ?? BorderRadius.circular(size.shortestSide / 2),
+        ),
         style: _style,
         shadows: _shadows,
         group: _group,
@@ -1114,13 +1042,6 @@ final class LiquidGlassCorners extends LiquidGlassShape {
     : radius = BorderRadius.circular(radius);
 
   final BorderRadius radius;
-}
-
-/// A path laid out from the pane's top left, as [LiquidGlass.clipper] gives.
-final class LiquidGlassOutline extends LiquidGlassShape {
-  const LiquidGlassOutline(this.path);
-
-  final Path path;
 }
 
 /// `GooSurface`'s pills, outlined by [path], each blending into the one before.
@@ -1186,8 +1107,6 @@ class LiquidGlassPane {
   final VoidCallback onReady;
 
   final _layer = LayerHandle<_LiquidGlassLayer>();
-  Path? _profiled;
-  List<double> _profile = _flatProfile;
 
   /// A pane moving within [hold] keeps one capture (.agents/architecture.md),
   /// taken at [holdFrost] where the shader frosts past it. A [steadyFrost]
@@ -1217,14 +1136,12 @@ class LiquidGlassPane {
           bottomLeft: radius.bottomLeft.clamp(maximum: limit),
           bottomRight: radius.bottomRight.clamp(maximum: limit),
         );
-        _profiled = null;
         if (hold == null && shadows.isNotEmpty) {
           _paintShadows(context.canvas, rect, corners, shadows);
         }
         pane
           ..corners = corners
           ..outline = null
-          ..profile = _flatProfile
           ..goo = _noGoo
           ..inscribed = (
             Offset.zero & rect.size,
@@ -1235,25 +1152,11 @@ class LiquidGlassPane {
               corners.bottomLeft.x,
             ].reduce(math.max),
           );
-      case LiquidGlassOutline(:final path):
-        assert(shadows.isEmpty, 'An outlined pane casts none');
-        if (!identical(path, _profiled)) {
-          _profiled = path;
-          _profile = liquidGlassProfile(path, rect.size.center(Offset.zero));
-        }
-        pane
-          ..corners = BorderRadius.zero
-          ..outline = path.shift(rect.topLeft)
-          ..profile = _profile
-          ..goo = _noGoo
-          ..inscribed = null;
       case final LiquidGlassGoo goo:
         assert(shadows.isEmpty, 'A pane of goo casts none');
-        _profiled = null;
         pane
           ..corners = BorderRadius.zero
           ..outline = goo.path.shift(rect.topLeft)
-          ..profile = _flatProfile
           ..goo = goo._uniforms
           ..inscribed = goo._inscribed;
     }
@@ -1368,7 +1271,6 @@ class _LiquidGlassLayer extends Layer {
   Rect rect = Rect.zero;
   BorderRadius corners = BorderRadius.zero;
   Path? outline;
-  List<double> profile = _flatProfile;
   List<double> goo = _noGoo;
   (Rect, double)? inscribed;
   LiquidGlassStyle style = const LiquidGlassStyle(tint: Colors.transparent);
@@ -1387,7 +1289,12 @@ class _LiquidGlassLayer extends Layer {
   int _capturedPass = -1;
   ui.Picture? _captured;
   ui.FragmentShader? _captureShader;
-  (ui.Image, Path?, BlendMode, ui.FragmentProgram?, List<double>)? _captureKey;
+  Object? _lookKey;
+  List<double>? _lookCache;
+  List<double>? _lastLookGoo;
+  Object? _captureInputKey;
+  List<double>? _lastInputGoo;
+  List<double>? _lastMapping;
 
   @override
   bool get alwaysNeedsAddToScene => true;
@@ -1449,12 +1356,7 @@ class _LiquidGlassLayer extends Layer {
     style.rimFocus,
     style.rimAdded,
     style._hairlineSide,
-    outline == null
-        ? 0.0
-        : identical(goo, _noGoo)
-        ? 1.0
-        : 2.0,
-    ...profile,
+    outline == null ? 0.0 : 1.0,
     ...rim?._uniforms(rect.size, corners.topLeft.x) ?? _noShine,
     ...goo,
     ..._inner(style),
@@ -1492,6 +1394,33 @@ class _LiquidGlassLayer extends Layer {
     builder.pop();
   }
 
+  Object _lookInput(LiquidGlassStyle style) => (
+    rect.size,
+    corners,
+    outline != null,
+    style,
+    glow,
+    rim,
+    inscribed,
+    LiquidGlassHost.debugSkipRimOverride,
+  );
+
+  List<double> _cachedLook(LiquidGlassStyle style, Object lookKey) {
+    if (_lookCache != null &&
+        _lookKey == lookKey &&
+        _lastLookGoo != null &&
+        (identical(_lastLookGoo, goo) || listEquals(_lastLookGoo, goo))) {
+      return _lookCache!;
+    }
+    assert(() {
+      LiquidGlassHost.debugLookRecomputes++;
+      return true;
+    }());
+    _lookKey = lookKey;
+    _lastLookGoo = goo;
+    return _lookCache = _look(style);
+  }
+
   /// Draws the pane from [atlas], where a host laid out what lies behind it,
   /// until the next pass of the host; [mapping] places the pane's slot.
   void _captureFrom(
@@ -1499,10 +1428,34 @@ class _LiquidGlassLayer extends Layer {
     ui.Image atlas,
     List<double> mapping,
     BlendMode blendMode,
-    LiquidGlassStyle style,
-  ) {
+    LiquidGlassStyle style, {
+    ui.Image? contrastImage,
+    Offset? contrastUv,
+  }) {
     _capturedPass = pass;
     final program = this.program;
+    final lookKey = _lookInput(style);
+    final inputKey = (
+      atlas,
+      rect.topLeft,
+      outline,
+      blendMode,
+      program,
+      lookKey,
+      contrastImage,
+      contrastUv,
+    );
+    if (_captured != null &&
+        _captureInputKey == inputKey &&
+        _lastInputGoo != null &&
+        (identical(_lastInputGoo, goo) || listEquals(_lastInputGoo, goo)) &&
+        listEquals(_lastMapping, mapping)) {
+      return;
+    }
+    assert(() {
+      LiquidGlassHost.debugUniformBuilds++;
+      return true;
+    }());
     final uniforms = <double>[
       atlas.width.toDouble(),
       atlas.height.toDouble(),
@@ -1511,25 +1464,23 @@ class _LiquidGlassLayer extends Layer {
       1,
       1,
       ...mapping,
-      ..._look(style),
+      ..._cachedLook(style, lookKey),
+      contrastUv?.dx ?? 0,
+      contrastUv?.dy ?? 0,
     ];
-    if (_captureKey
-        case (final image, final path, final mode, final shaded, final values)?
-        when _captured != null &&
-            identical(image, atlas) &&
-            identical(path, outline) &&
-            mode == blendMode &&
-            identical(shaded, program) &&
-            listEquals(values, uniforms)) {
-      return;
-    }
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     if (program == null) {
       _frostFrom(canvas, atlas, mapping, blendMode, style);
     } else {
       final shader = _captureShader ??= program.fragmentShader();
-      shader.setImageSampler(0, atlas, filterQuality: FilterQuality.low);
+      shader
+        ..setImageSampler(0, atlas, filterQuality: FilterQuality.low)
+        ..setImageSampler(
+          1,
+          contrastImage ?? atlas,
+          filterQuality: FilterQuality.none,
+        );
       for (final (index, value) in uniforms.indexed) {
         shader.setFloat(index, value);
       }
@@ -1543,7 +1494,9 @@ class _LiquidGlassLayer extends Layer {
       }
     }
     _hold(recorder.endRecording());
-    _captureKey = (atlas, outline, blendMode, program, uniforms);
+    _captureInputKey = inputKey;
+    _lastInputGoo = goo;
+    _lastMapping = mapping;
   }
 
   /// Frosts the pane, without bending it, from the part of [atlas] behind it,
@@ -1605,7 +1558,9 @@ class _LiquidGlassLayer extends Layer {
   // The shader samples the last atlas set on it until it is disposed.
   void _dropCaptured() {
     _hold(null);
-    _captureKey = null;
+    _captureInputKey = null;
+    _lastInputGoo = null;
+    _lastMapping = null;
     _captureShader?.dispose();
     _captureShader = null;
   }
@@ -1668,47 +1623,6 @@ class _LiquidGlassLayer extends Layer {
       this.rim?._paintShine(canvas, rect, corners.topLeft.x);
     }
   }
-}
-
-/// How far [outline] reaches from [center] along [_profileTurns] even turns,
-/// the first toward +x and the rest toward +y, as the shader reads it.
-@visibleForTesting
-List<double> liquidGlassProfile(Path outline, Offset center) {
-  const step = 2 * math.pi / _profileTurns;
-  final profile = List<double>.filled(_profileTurns, 0);
-  void cross(Offset from, Offset to) {
-    final start = from.direction;
-    var span = to.direction - start;
-    if (span > math.pi) {
-      span -= 2 * math.pi;
-    } else if (span <= -math.pi) {
-      span += 2 * math.pi;
-    }
-    final edge = to - from;
-    final first = (math.min(start, start + span) / step).ceil();
-    final last = (math.max(start, start + span) / step).floor();
-    for (var turn = first; turn <= last; turn++) {
-      final ray = Offset.fromDirection(turn * step);
-      final facing = ray.dx * edge.dy - ray.dy * edge.dx;
-      profile[turn % _profileTurns] = facing.abs() < 1e-9
-          ? math.max(from.distance, to.distance)
-          : (from.dx * edge.dy - from.dy * edge.dx) / facing;
-    }
-  }
-
-  for (final metric in outline.computeMetrics()) {
-    final samples = math.max(_profileTurns * 4, metric.length.ceil());
-    Offset pointAt(int index) =>
-        metric.getTangentForOffset(metric.length * index / samples)!.position -
-        center;
-    var previous = pointAt(0);
-    for (var index = 1; index <= samples; index++) {
-      final next = pointAt(index);
-      cross(previous, next);
-      previous = next;
-    }
-  }
-  return profile;
 }
 
 /// Where the shader skips the rim of a pane; nowhere in a lens or a shaded end.

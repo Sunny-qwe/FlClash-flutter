@@ -173,15 +173,45 @@ final class CoreClient {
     }
   }
 
+  /// Once [abort] completes, the call fails and the Core drops its work.
   Future<T> call<T>(
     String method, {
     Object? params,
     required Decoder<T> decode,
     Duration? timeout,
+    Future<void>? abort,
   }) async {
+    var aborted = false;
+    int? sent;
+    unawaited(
+      abort?.then((_) {
+        aborted = true;
+        if (sent case final id?) {
+          _abandon(id, _cancelled(method));
+        }
+      }),
+    );
     final wait = timeout ?? _defaultTimeout;
     await ready(wait < connectTimeout ? wait : connectTimeout);
-    return _begin<T>(method, params, decode, wait).result;
+    if (aborted) {
+      throw _cancelled(method);
+    }
+    final call = _begin<T>(method, params, decode, wait);
+    sent = call.id;
+    return call.result;
+  }
+
+  static CoreMethodException _cancelled(String method) =>
+      CoreMethodException(code: 'cancelled', message: '$method was cancelled');
+
+  void _abandon(int id, Object error) {
+    final pending = _pending.remove(id);
+    if (pending == null) {
+      return;
+    }
+    pending.timer?.cancel();
+    _notify('\$/cancel', {'id': id});
+    pending.completer.completeError(error);
   }
 
   /// Reads a stream's snapshot and unsubscribes at once.

@@ -74,7 +74,15 @@ class _RecordingProxiesAction extends ProxiesAction {
   void setDelay(Delay delay) => delays.add(delay);
 
   @override
-  void updateGroupsDebounce([Duration? duration]) => groupUpdates++;
+  Future<void> updateGroups() async => groupUpdates++;
+}
+
+/// A groups DTO that throws when read, so the proxy worker fails.
+class _ThrowingProxyGroupsDto extends ProxyGroupsDto {
+  const _ThrowingProxyGroupsDto();
+
+  @override
+  List<GroupInfo> get groups => throw const FormatException('bad groups dto');
 }
 
 class _LostRecordingSetupAction extends SetupAction {
@@ -1146,7 +1154,7 @@ void main() {
   ) async {
     final harness = _harness();
     final proxies = _RecordingProxiesAction();
-    await _pumpConnected(
+    final container = await _pumpConnected(
       tester,
       harness,
       overrides: [proxiesActionProvider.overrideWith(() => proxies)],
@@ -1157,17 +1165,258 @@ void main() {
         DelayResult(name: 'node', url: 'https://probe.test', value: 42),
       ),
     ]);
-    harness.feeds.proxies.add(const ProxiesChanged(ProxyDelta()));
+    harness.feeds.proxies
+      ..add(
+        const ProxiesReset(
+          ProxyGroupsDto(
+            order: ['Old'],
+            groups: [
+              GroupInfo(
+                name: 'Old',
+                type: 'Selector',
+                testUrl: '',
+                hidden: false,
+                icon: '',
+                emptyFallback: '',
+              ),
+            ],
+          ),
+        ),
+      )
+      ..add(
+        const ProxiesChanged(
+          ProxyDelta(
+            order: ['New'],
+            groups: [
+              GroupInfo(
+                name: 'New',
+                type: 'Selector',
+                testUrl: '',
+                hidden: false,
+                icon: '',
+                emptyFallback: '',
+              ),
+            ],
+          ),
+        ),
+      );
     await tester.pump();
 
+    final groups = await tester.runAsync(
+      () => container
+          .read(proxyWorkerProvider)
+          .build(
+            sortType: ProxiesSortType.none,
+            delayMap: const {},
+            selectedMap: const {},
+            defaultTestUrl: '',
+          ),
+    );
+    expect(groups?.map((group) => group.name), ['New']);
     expect(proxies.delays, hasLength(1));
     expect(proxies.delays.single.name, 'node');
     expect(proxies.delays.single.url, 'https://probe.test');
     expect(proxies.delays.single.value, 42);
-    expect(proxies.groupUpdates, 1);
+    expect(proxies.groupUpdates, 2);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'reopens proxy.watch to recover groups when the proxy worker fails',
+    (tester) async {
+      final harness = _harness();
+      var watchCalls = 0;
+      final firstFeed = StreamController<ProxyUpdate>.broadcast();
+      final secondFeed = StreamController<ProxyUpdate>.broadcast();
+      addTearDown(firstFeed.close);
+      addTearDown(secondFeed.close);
+      when(() => harness.mocks.api.watchProxies()).thenAnswer((_) {
+        watchCalls++;
+        return watchCalls == 1 ? firstFeed.stream : secondFeed.stream;
+      });
+      ProxyGroupsDto listing(String name) => ProxyGroupsDto(
+        order: [name],
+        groups: [
+          GroupInfo(
+            name: name,
+            type: 'Selector',
+            now: 'node',
+            all: const ['node'],
+            testUrl: '',
+            hidden: false,
+            icon: '',
+            emptyFallback: '',
+          ),
+        ],
+        nodes: const [NodeInfo(name: 'node', type: 'ss')],
+      );
+
+      final container = await _pumpConnected(
+        tester,
+        harness,
+        overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+      );
+      Future<void> waitUntil(bool Function() condition) async {
+        await tester.runAsync(() async {
+          final deadline = DateTime.now().add(const Duration(seconds: 3));
+          while (!condition() && DateTime.now().isBefore(deadline)) {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+        });
+        await tester.pump();
+      }
+
+      List<String> groupNames() => [
+        for (final group in container.read(groupsProvider)) group.name,
+      ];
+
+      firstFeed.add(ProxiesReset(listing('Initial')));
+      await waitUntil(() => groupNames().length == 1);
+      expect(groupNames(), ['Initial']);
+
+      firstFeed.add(const ProxiesReset(_ThrowingProxyGroupsDto()));
+      await waitUntil(() => watchCalls == 2);
+      expect(watchCalls, 2);
+      expect(firstFeed.hasListener, isFalse);
+      expect(container.read(coreStatusProvider), CoreStatus.connected);
+
+      secondFeed.add(ProxiesReset(listing('Recovered')));
+      await waitUntil(() => groupNames().firstOrNull == 'Recovered');
+      expect(groupNames(), ['Recovered']);
+
+      secondFeed.add(
+        const ProxiesChanged(
+          ProxyDelta(
+            order: ['Updated'],
+            groups: [
+              GroupInfo(
+                name: 'Updated',
+                type: 'Selector',
+                now: 'node',
+                all: ['node'],
+                testUrl: '',
+                hidden: false,
+                icon: '',
+                emptyFallback: '',
+              ),
+            ],
+          ),
+        ),
+      );
+      await waitUntil(() => groupNames().firstOrNull == 'Updated');
+      expect(groupNames(), ['Updated']);
+      expect(watchCalls, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a second proxy worker failure after reopen does not reopen again',
+    (tester) async {
+      final harness = _harness();
+      var watchCalls = 0;
+      final feeds = <StreamController<ProxyUpdate>>[];
+      when(() => harness.mocks.api.watchProxies()).thenAnswer((_) {
+        watchCalls++;
+        final controller = StreamController<ProxyUpdate>.broadcast();
+        feeds.add(controller);
+        addTearDown(controller.close);
+        return controller.stream;
+      });
+
+      final container = await _pumpConnected(
+        tester,
+        harness,
+        overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+      );
+      Future<void> waitUntil(bool Function() condition) async {
+        await tester.runAsync(() async {
+          final deadline = DateTime.now().add(const Duration(seconds: 3));
+          while (!condition() && DateTime.now().isBefore(deadline)) {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+        });
+        await tester.pump();
+      }
+
+      feeds[0].add(const ProxiesReset(_ThrowingProxyGroupsDto()));
+      await waitUntil(() => watchCalls == 2);
+      expect(watchCalls, 2);
+
+      feeds[1].add(const ProxiesReset(_ThrowingProxyGroupsDto()));
+      var settled = false;
+      unawaited(
+        container
+            .read(proxiesActionProvider.notifier)
+            .updateGroups()
+            .whenComplete(() => settled = true),
+      );
+      await waitUntil(() => settled);
+      await tester.runAsync(() async {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(settled, isTrue);
+      expect(watchCalls, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a synchronous error when reopening proxy.watch is logged without retrying',
+    (tester) async {
+      final harness = _harness();
+      var watchCalls = 0;
+      final firstFeed = StreamController<ProxyUpdate>.broadcast();
+      addTearDown(firstFeed.close);
+      when(() => harness.mocks.api.watchProxies()).thenAnswer((_) {
+        watchCalls++;
+        if (watchCalls == 1) {
+          return firstFeed.stream;
+        }
+        throw StateError('reopen threw');
+      });
+
+      await _pumpConnected(
+        tester,
+        harness,
+        overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+      );
+
+      final logs = <String>[];
+      final previousPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      addTearDown(() => debugPrint = previousPrint);
+
+      firstFeed.add(const ProxiesReset(_ThrowingProxyGroupsDto()));
+      await tester.runAsync(() async {
+        final deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (watchCalls < 2 && DateTime.now().isBefore(deadline)) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(watchCalls, 2);
+      expect(tester.takeException(), isNull);
+      expect(
+        logs,
+        contains(
+          contains('proxies feed reopen failed: Bad state: reopen threw'),
+        ),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('a loaded provider event refreshes that provider', (
     tester,
@@ -1263,16 +1512,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a resynced event reads the groups and providers again', (
-    tester,
-  ) async {
+  testWidgets('a resynced event reads the providers again', (tester) async {
     final harness = _harness();
-    final proxies = _RecordingProxiesAction();
-    final container = await _pumpConnected(
-      tester,
-      harness,
-      overrides: [proxiesActionProvider.overrideWith(() => proxies)],
-    );
+    final container = await _pumpConnected(tester, harness);
     when(() => harness.mocks.api.providers()).thenAnswer(
       (_) async => const [
         ProviderInfo(
@@ -1289,7 +1531,6 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(proxies.groupUpdates, 1);
     expect(container.read(providersProvider).map((item) => item.name), [
       'rules',
     ]);

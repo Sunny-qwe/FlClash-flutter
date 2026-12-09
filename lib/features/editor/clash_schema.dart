@@ -367,7 +367,6 @@ const _ech = YamlSchema.map({
 });
 
 const _ipStack = YamlSchema.map({
-  'mode': _str,
   'congestion-controller': YamlSchema.scalar(
     concordProxyIpStackCongestionController,
   ),
@@ -416,7 +415,6 @@ const _proxyTypes = [
   'masque',
   'trusttunnel',
   'openvpn',
-  'tailscale',
   'zerotier',
   'direct',
   'dns',
@@ -926,7 +924,6 @@ const _proxyVariants = <String, Map<String, YamlSchema>>{
     'pre-shared-key': _str,
     'reserved': _strList,
     'mtu': _str,
-    'workers': _str,
     'refresh-server-ip-interval': _str,
     'ip-stack': _ipStack,
     'allowed-ips': _strList,
@@ -1230,18 +1227,6 @@ const _proxyVariants = <String, Map<String, YamlSchema>>{
     'ip-stack': _ipStack,
     'remote-dns-resolve': _bool,
     'dns': _strList,
-  },
-  'tailscale': {
-    'udp': _bool,
-    ..._dial,
-    'hostname': _str,
-    'auth-key': _str,
-    'control-url': _str,
-    'state-dir': _str,
-    'ephemeral': _bool,
-    'accept-routes': _bool,
-    'exit-node': _str,
-    'exit-node-allow-lan-access': _bool,
   },
   'zerotier': {
     'udp': _bool,
