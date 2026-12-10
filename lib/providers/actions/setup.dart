@@ -98,6 +98,41 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }
   }
 
+  /// Log the Core's own MITM module verdict after an apply / tunnel start:
+  /// which modules are in force and why the rest are not. The YAML and the
+  /// file sync can both look right while the Core still refuses a module
+  /// (unreadable file, duplicate name, unmet requirement), and only the
+  /// Core's own status tells which. Best-effort: a failed query only logs.
+  Future<void> _logMitmModuleStatus() async {
+    try {
+      final modules = await _core.api
+          .getMitmModuleStatus()
+          .timeout(const Duration(seconds: 10));
+      if (modules.isEmpty) {
+        commonPrint.log('MITM module status: Core reports no modules');
+        return;
+      }
+      commonPrint.log(
+        'MITM module status: ${modules.map((module) {
+          final parts = <String>['${module.name}:inForce=${module.inForce}'];
+          if (module.problem != null) {
+            parts.add('problem=${module.problem}(${module.problemDetail ?? ''})');
+          }
+          if (module.off != null) parts.add('off=${module.off}');
+          if (module.refusedRules.isNotEmpty) {
+            parts.add('refused=${module.refusedRules.length}');
+          }
+          return parts.join(',');
+        }).join('; ')}',
+      );
+    } catch (error) {
+      commonPrint.log(
+        'MITM module status: query failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+
   @override
   void build() {
     ref.onDispose(_stopRuntimeTicker);
@@ -501,6 +536,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
       await _ensureForwardableBase();
       await _syncSharedState();
       await _startCoreRunning(request);
+      // The tunnel is up, so the RPC now answers from the extension Core:
+      // its module verdict is the one that decides VPN traffic.
+      await _logMitmModuleStatus();
     } catch (_) {
       _rollbackRunning(request);
       rethrow;
@@ -1426,6 +1464,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
     if (setupFailed || profileFailed) {
       return _SetupTaskResult.failed;
     }
+    // The Core's own verdict on the modules it just loaded: the YAML and
+    // the file sync can both look right while the Core still refuses one.
+    await _logMitmModuleStatus();
     return _SetupTaskResult.completed;
   }
 }
