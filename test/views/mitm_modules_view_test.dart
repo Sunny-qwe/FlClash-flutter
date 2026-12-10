@@ -835,7 +835,86 @@ void main() {
     expect(find.text(r'^https://example\.com/a'), findsOneWidget);
     expect(find.text('a.json'), findsOneWidget);
     expect(find.text('Content-Type: application/json'), findsOneWidget);
-    expect(find.text('X-A: 1  +1'), findsOneWidget);
+    expect(find.text('X-A: 1 +1'), findsOneWidget);
+  });
+
+  testWidgets('a map local line whose headers already set Content-Type shows it once', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      remoteContent: moduleDetails(
+        '[Map Local]\n',
+        moduleRead(
+          views: {
+            'map-local': [
+              lineEntry(
+                2,
+                const MitmLineView.mapLocal(
+                  pattern: r'^https://example\.com/a',
+                  dataType: 'file',
+                  data: 'a.json',
+                  status: 200,
+                  headers: [
+                    MitmHeader(
+                      name: 'content-type',
+                      value: 'application/json',
+                    ),
+                    MitmHeader(name: 'X-B', value: '2'),
+                  ],
+                  contentType: 'application/json',
+                ),
+              ),
+            ],
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text(MitmList.mapLocal.label));
+    await tester.pumpAndSettle();
+    expect(find.text('Content-Type: application/json'), findsNothing);
+    expect(find.text('content-type: application/json +1'), findsOneWidget);
+  });
+
+  testWidgets('a map local line promotes a later Content-Type header first', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      remoteContent: moduleDetails(
+        '[Map Local]\n',
+        moduleRead(
+          views: {
+            'map-local': [
+              lineEntry(
+                2,
+                const MitmLineView.mapLocal(
+                  pattern: r'^https://example\.com/a',
+                  dataType: 'file',
+                  data: 'a.json',
+                  status: 200,
+                  headers: [
+                    MitmHeader(name: 'X-B', value: '2'),
+                    MitmHeader(
+                      name: 'Content-Type',
+                      value: 'application/json',
+                    ),
+                  ],
+                  contentType: 'application/json',
+                ),
+              ),
+            ],
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text(MitmList.mapLocal.label));
+    await tester.pumpAndSettle();
+    expect(find.text('Content-Type: application/json +1'), findsOneWidget);
   });
 
   testWidgets('a hostname line with no host to show leaves no hostname row', (

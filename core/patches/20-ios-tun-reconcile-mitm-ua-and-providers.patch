@@ -98,10 +98,9 @@ index 8c2b6f99..26a0d0ec 100644
              self.reconcile_tun(applied).await;
          }
      }
-@@ -261,7 +261,7 @@ impl Engine {
-             stopped.stop().await;
-         }
-         self.faults.set_dns(None);
+@@ -241,6 +241,6 @@ impl Engine {
+         self.listeners.stop_all(&self.own).await;
+         self.faults.set_listeners(Vec::new());
 -        if !self.shared.android {
 +        if !self.shared.android && !cfg!(target_os = "ios") {
              self.tun.lock().await.close().await;

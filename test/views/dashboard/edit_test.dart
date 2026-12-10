@@ -49,6 +49,7 @@ void main() {
     WidgetTester tester, {
     SupportPlatform platform = SupportPlatform.Android,
     Size size = const Size(412, 1400),
+    bool disableAnimations = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -59,7 +60,19 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: TestApp(child: DashboardView(platform: platform)),
+        child: TestApp(
+          homeBuilder: disableAnimations
+              ? (child) => Builder(
+                    builder: (context) => MediaQuery(
+                      data: MediaQuery.of(
+                        context,
+                      ).copyWith(disableAnimations: true),
+                      child: child,
+                    ),
+                  )
+              : (child) => child,
+          child: DashboardView(platform: platform),
+        ),
       ),
     );
     await tester.pump();
@@ -74,8 +87,14 @@ void main() {
     WidgetTester tester, {
     SupportPlatform platform = SupportPlatform.Android,
     Size size = const Size(412, 1400),
+    bool disableAnimations = false,
   }) async {
-    await pumpDashboard(tester, platform: platform, size: size);
+    await pumpDashboard(
+      tester,
+      platform: platform,
+      size: size,
+      disableAnimations: disableAnimations,
+    );
     await edit(tester);
   }
 
@@ -87,6 +106,26 @@ void main() {
   Finder addRow(String label) => find.byWidgetPredicate(
     (widget) => widget is Semantics && widget.properties.label == 'Add $label',
   );
+
+  Finder rowOf(DashboardWidget item) => find.byWidgetPredicate(
+    (widget) => widget is DashboardEditRow && widget.item == item,
+  );
+
+  /// Taps the first row, then — while it is still closing — taps the same
+  /// spot and the second row. Both later taps must be ignored.
+  Future<void> addTwiceQuickly(
+    WidgetTester tester,
+    DashboardWidget first,
+    DashboardWidget second,
+  ) async {
+    await tester.tap(rowOf(first));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(rowOf(first), findsOneWidget);
+    await tester.tap(rowOf(first), warnIfMissed: false);
+    await tester.tap(rowOf(second), warnIfMissed: false);
+    await tester.pump();
+  }
 
   double top(WidgetTester tester, Finder finder) =>
       tester.getTopLeft(finder).dy;
@@ -790,6 +829,116 @@ void main() {
     await settle(tester);
 
     expect(find.byTooltip('Replace Traffic usage'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets('a row just added closes before the row below can be tapped', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester);
+
+    await addTwiceQuickly(
+      tester,
+      DashboardWidget.memoryInfo,
+      DashboardWidget.proxyGroups,
+    );
+    expect(saved(), contains(DashboardWidget.memoryInfo));
+    expect(saved(), isNot(contains(DashboardWidget.proxyGroups)));
+
+    await settle(tester);
+    expect(rowOf(DashboardWidget.memoryInfo), findsNothing);
+
+    await tester.tap(rowOf(DashboardWidget.proxyGroups));
+    await tester.pump();
+    expect(saved(), contains(DashboardWidget.proxyGroups));
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets('a wide window closes an added cell before another is tapped', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(
+      tester,
+      platform: SupportPlatform.MacOS,
+      size: midWidth,
+    );
+
+    await addTwiceQuickly(
+      tester,
+      DashboardWidget.memoryInfo,
+      DashboardWidget.proxyGroups,
+    );
+    expect(saved(), contains(DashboardWidget.memoryInfo));
+    expect(saved(), isNot(contains(DashboardWidget.proxyGroups)));
+
+    await settle(tester);
+    expect(rowOf(DashboardWidget.memoryInfo), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets('the row that is closing takes no second activation', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester);
+
+    final row = tester.widget<DashboardEditRow>(
+      rowOf(DashboardWidget.memoryInfo),
+    );
+    row.onAdd();
+    await tester.pump(const Duration(milliseconds: 16));
+    row.onAdd();
+    await tester.pump();
+
+    expect(
+      saved().where((it) => it == DashboardWidget.memoryInfo).length,
+      1,
+    );
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets('leaving the edit while a row closes leaves the next edit tappable', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester);
+
+    await tester.tap(rowOf(DashboardWidget.memoryInfo));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.tap(find.byTooltip('Done'));
+    await settle(tester);
+    expect(rowOf(DashboardWidget.memoryInfo), findsNothing);
+
+    await edit(tester);
+    await tester.tap(rowOf(DashboardWidget.proxyGroups));
+    await tester.pump();
+    expect(saved(), contains(DashboardWidget.proxyGroups));
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets('a row just added is gone at once when animations are off', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester, disableAnimations: true);
+
+    await tester.tap(rowOf(DashboardWidget.memoryInfo));
+    await tester.pump();
+    await tester.pump();
+    expect(rowOf(DashboardWidget.memoryInfo), findsNothing);
+    expect(saved(), contains(DashboardWidget.memoryInfo));
     expect(tester.takeException(), isNull);
 
     await teardown(tester);

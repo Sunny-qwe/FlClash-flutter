@@ -178,6 +178,16 @@ void main() {
       expect(restored.restoreStrategy, RestoreStrategy.compatible);
       expect(restored.userAgents, defaultUserAgents);
       expect(restored.filters, defaultFilters);
+      expect(restored.usagePeriod, UsagePeriod.day);
+    });
+
+    test('usagePeriod survives round-trip and defaults to day', () {
+      final restored = roundTrip(
+        () => const AppSettingProps(usagePeriod: UsagePeriod.month).toJson(),
+        AppSettingProps.fromJson,
+      );
+      expect(restored.usagePeriod, UsagePeriod.month);
+      expect(AppSettingProps.fromJson({}).usagePeriod, UsagePeriod.day);
     });
 
     test('a saved outboundModeV2 card folds into outboundMode', () {

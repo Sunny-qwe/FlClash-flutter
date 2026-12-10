@@ -1,20 +1,49 @@
-From 7044c7f66ef457cfce6f91de67790254659c3d94 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:15 +0000
-Subject: [PATCH] ios: tun wrap fix
+Date: Thu, 10 Dec 2026 05:00:00 +0000
+Subject: [PATCH] [PROPOSAL] ios: tun wrap fix (refreshed for 999a740b)
+
+PROPOSAL ONLY - DO NOT APPLY WITHOUT A REAL `git apply --check` FIRST.
+Refreshed against Concord 999a740b86935482b8622dadd722342caf58b8f7.
+See ~/workspace/scratch/flutter-0.1.48/patch-trial-999a740b.md.
+
+What changed vs the original 03-tun-wrap-ios-fix.patch (base 21c79090):
+- NOTHING about intent: same cfg-gating, same comment, same two cfg lines.
+- Only the hunk context grew: upstream e4a35ac1
+  (e4a35ac1419409b63e4085e9d164d06a0997c799, "fix(tun): raise the utun
+  receive buffer and cap its pending packets") inserted 11 lines of
+  macOS-only utun-tuning code between `fn wrap(...)` (file line 362) and
+  the patched `#[cfg(not(target_os = "android"))]` line (now line 374).
+  Those 11 lines are carried here as UNCHANGED CONTEXT (space prefix),
+  not as added lines.
+- Hunk header is now @@ -360,20 +360,27 @@ (was @@ -351,9 +351,16 @@).
+  The 9/16 line counts of the original header were verified correct by
+  hand-count (an earlier count of 15 new lines was a miscount).
+- The `index <old>..<new>` line is omitted: blob hashes cannot be
+  computed without git. `git apply` does not need it.
 
 ---
  crates/tun/src/device/mod.rs | 11 +++++++++--
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index f8c58efc..1d9484ab 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
-@@ -351,9 +351,16 @@ impl TunDevice {
+@@ -360,20 +360,27 @@ impl TunDevice {
      }
  
      fn wrap(inner: tun_rs::AsyncDevice) -> Self {
+         #[cfg(target_os = "macos")]
+         {
+             use std::os::fd::AsRawFd;
+ 
+             let tuned = inner
+                 .mtu()
+                 .and_then(|mtu| concord_platform::utun_tune(inner.as_raw_fd(), usize::from(mtu)));
+             if let Err(err) = tuned {
+                 tracing::warn!("utun pending-packet limit not set: {err}");
+             }
+         }
 -        #[cfg(not(target_os = "android"))]
 +        // `name()` / `if_index()` exist only on the linux/macos/windows/
 +        // freebsd/openbsd/netbsd device impls. The generic unix impl (used on
@@ -32,4 +61,3 @@ index f8c58efc..1d9484ab 100644
              inner: DeviceIo::Tokio(inner),
 -- 
 2.43.0
-

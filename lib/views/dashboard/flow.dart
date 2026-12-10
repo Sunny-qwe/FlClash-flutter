@@ -33,6 +33,7 @@ const _makeWaySpring = SpringDescription(
 const _roomWait = Duration(milliseconds: 260);
 const _presenceDuration = Duration(milliseconds: 200);
 const _liftDuration = Duration(milliseconds: 200);
+const _collapseDuration = Duration(milliseconds: 250);
 const _appearScale = 0.92;
 const _addableTop = 14.0;
 // A card a row wide sways less, so its ends travel no further than a phone
@@ -97,6 +98,7 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
   late var _cards = widget.widgets;
   final _leaving = <DashboardWidget>{};
   final _entering = <DashboardWidget>{};
+  final _collapsing = <DashboardWidget>{};
 
   /// Counts the changes of order the cards travel for, where any other
   /// change of place, a resize among them, is taken at once.
@@ -144,6 +146,7 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
   void didUpdateWidget(DashboardFlow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.editing) {
+      _collapsing.clear();
       _release(keep: false);
     }
     if (!listEquals(widget.widgets, _shown)) {
@@ -216,6 +219,10 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
   }
 
   void _add(DashboardWidget card) {
+    if (_collapsing.contains(card)) {
+      return;
+    }
+    _collapsing.add(card);
     if (_leaving.remove(card)) {
       setState(() {});
     } else {
@@ -228,6 +235,17 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
       );
     }
     _save();
+  }
+
+  void _collapsed(DashboardWidget card) {
+    // With animations off the collapse ends during the build that ended it,
+    // so the removal waits for the frame to finish.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _collapsed(card));
+      return;
+    }
+    setState(() => _collapsing.remove(card));
   }
 
   void _settle(DashboardWidget card) {
@@ -493,8 +511,12 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
   }
 
   List<Widget> _addable(List<DashboardWidget> cards) {
-    Widget row(DashboardWidget card) =>
-        DashboardEditRow(item: card, onAdd: () => _add(card));
+    Widget row(DashboardWidget card) => _Collapse(
+      collapsing: _collapsing.contains(card),
+      vertical: !widget.twoColumns,
+      onCollapsed: () => _collapsed(card),
+      child: DashboardEditRow(item: card, onAdd: () => _add(card)),
+    );
     const below = EdgeInsets.only(bottom: DashboardEditRow.gap);
     return [
       const SizedBox(height: _addableTop),
@@ -530,7 +552,8 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
     final shown = _shown;
     final addable = [
       for (final card in DashboardWidget.values)
-        if (card.platforms.contains(widget.platform) && !shown.contains(card))
+        if (card.platforms.contains(widget.platform) &&
+            (!shown.contains(card) || _collapsing.contains(card)))
           card,
     ];
     final phoneShape = AppShape.all(DashboardCorner.mobileCard);
@@ -576,8 +599,56 @@ class _DashboardFlowState extends ConsumerState<DashboardFlow>
               ),
           ],
         ),
-        if (editing && addable.isNotEmpty) ..._addable(addable),
+        if (editing && addable.isNotEmpty)
+          IgnorePointer(
+            ignoring: _collapsing.isNotEmpty,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _addable(addable),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// A row just added closes in place over [_collapseDuration], so the row
+/// below cannot slide under the finger and take a second tap. In a
+/// two-column layout the cell scales away instead, since a pair's height does
+/// not follow one cell.
+class _Collapse extends StatelessWidget {
+  const _Collapse({
+    required this.collapsing,
+    required this.vertical,
+    required this.onCollapsed,
+    required this.child,
+  });
+
+  final bool collapsing;
+  final bool vertical;
+  final VoidCallback onCollapsed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      excluding: collapsing,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: collapsing ? 0 : 1),
+        duration: context.motionDuration(_collapseDuration),
+        curve: Curves.easeOutCubic,
+        onEnd: collapsing ? onCollapsed : null,
+        builder: (_, open, child) => vertical
+            ? ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: open,
+                  child: child,
+                ),
+              )
+            : Transform.scale(scale: open, child: child),
+        child: child,
+      ),
     );
   }
 }

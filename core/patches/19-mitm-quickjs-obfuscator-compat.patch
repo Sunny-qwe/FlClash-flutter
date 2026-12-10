@@ -54,7 +54,7 @@ index 5f764955..406133f3 100644
 +            Vec::new()
 +        } else {
              let _one = lock(&COMPILING);
-             bytecode::compile(text, memory_limit).map_err(|err| CompileError(err.into()))?
+             bytecode::compile_script(text, memory_limit).map_err(|err| CompileError(err.into()))?
          };
 @@ -78,6 +83,7 @@ impl ScriptRuntime for QuickJs {
              compiled: Arc::new(run::Compiled {

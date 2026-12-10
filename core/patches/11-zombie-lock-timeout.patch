@@ -1,7 +1,72 @@
-From e0214a2cb9512ca2087ea1c0775cec3433ae511c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:29:27 +0000
-Subject: [PATCH] patch 11
+Date: Thu, 10 Dec 2026 05:00:00 +0000
+Subject: [PATCH] [PROPOSAL] patch 11 (refreshed for 999a740b)
+
+PROPOSAL ONLY - DO NOT APPLY WITHOUT A REAL `git apply --check` FIRST.
+Refreshed against Concord 999a740b86935482b8622dadd722342caf58b8f7.
+See ~/workspace/scratch/flutter-0.1.48/patch-trial-999a740b.md.
+
+Intent (unchanged from the original patch 11): bound every place that
+holds `engine.state` across an unbounded await, so a stuck holder cannot
+turn the control plane into a zombie (core keeps proxying while every
+`config.*` call hangs). 30 s bounds on the listener/DNS reconciles,
+5 s warns on the lock holds, `config.general` gets a bounded wait and a
+`Result` return, and `core.stats` gains the lock-free TUN rx counter.
+
+What changed vs the original patch 11 (base 21c79090):
+
+1. CORRECTION TO THE BRIEF: upstream 0697983f did NOT add its own
+   30-second timeout to sync_dns_server (a full read of the commit
+   found no timeout anywhere). What it did:
+   - changed sync_dns_server's signature to take
+     `runtime: &Arc<concord_tunnel::Runtime>`,
+   - REMOVED the `self.sync_dns_server(applied).await;` call from
+     `start_admitted` in crates/engine/src/engine/reconcile.rs,
+   - moved the call to `start_applied_services` in
+     crates/engine/src/engine/update.rs, where it runs UNWRAPPED:
+     `self.sync_dns_server(applied, runtime).await;`.
+   So there is no upstream timeout to collide with. The rework below
+   keeps exactly ONE 30 s timeout guarding sync_dns_server, relocated
+   to its new home.
+2. reconcile.rs, hunk 3 (start_admitted): the sync_dns_server timeout
+   block is DROPPED (the call no longer exists there). The
+   reconcile_listeners 30 s timeout is KEPT. New header
+   @@ -179,7 +179,14 @@ (was @@ -173,8 +185,22 @@).
+3. update.rs, NEW hunk (start_applied_services): patch 11's single
+   30 s timeout on sync_dns_server is RELOCATED here, wrapping
+   `self.sync_dns_server(applied, runtime).await;`. The error message
+   names the new site (`start_applied_services:`). Header
+   @@ -564,7 +564,14 @@. The call runs while `commit_prepared_setup`
+   still holds the `state` guard, so the zombie hazard is the same one
+   patch 11 guards elsewhere.
+4. reconcile.rs hunk 2 (start_listeners_with) header recomputed to
+   @@ -155,12 +155,24 @@ and hunk 4 (stop_listeners_with) to
+   @@ -202,13 +202,22 @@, from the 0697983f diff arithmetic
+   (start_admitted's signature sits at 999a740b line 166; the
+   `self.set_running(false);` first line of stop_admitted sits at 216).
+   These two headers are best-effort (+/-2 lines); git apply locates
+   hunks by context, and `git apply --check` is the authority.
+5. All other hunks are reproduced VERBATIM from the original patch 11
+   (content verified clean against the 999a740b files). Their hunk
+   headers are carried from the 21c79090 original; line numbers may be
+   off by an upstream offset, which git apply tolerates when the
+   context is unique.
+6. `index <old>..<new>` lines are omitted throughout: blob hashes
+   cannot be computed without git. `git apply` does not need them.
+7. Overall diffstat is unchanged by arithmetic: the 8 added / 1
+   removed lines of the dropped DNS block in reconcile.rs are exactly
+   balanced by the 8 added / 1 removed lines of the relocated block
+   in update.rs (187 insertions, 35 deletions).
+
+OPEN ITEM (not decided here, flagged for the rebase author):
+- start_applied_services ALSO calls `self.reconcile_listeners(applied)`
+  unwrapped (999a740b update.rs line 568), while the state guard is
+  held. Patch 11 as refreshed does NOT bound that call: the original
+  patch never guarded that call site (it did not exist as a separate
+  site at 21c79090 - the reconcile ran inside start_admitted /
+  commit_update, both of which patch 11 does bound). Bounding it too
+  would be a scope extension, not a refresh. Decide at rebase time.
 
 ---
  crates/api/src/control/config.rs      |  1 +
@@ -11,9 +76,9 @@ Subject: [PATCH] patch 11
  crates/api/tests/lifetime.rs          |  2 +-
  crates/engine/src/engine.rs           | 12 ++++-
  crates/engine/src/engine/lifecycle.rs |  8 ++++
- crates/engine/src/engine/reconcile.rs | 63 +++++++++++++++++++++------
+ crates/engine/src/engine/reconcile.rs | 54 ++++++++++++++++++++++-------------
  crates/engine/src/engine/tun.rs       |  9 +++-
- crates/engine/src/engine/update.rs    | 23 +++++++++-
+ crates/engine/src/engine/update.rs    | 33 ++++++++++++++++++++++-------
  crates/engine/src/engine/views.rs     | 57 +++++++++++++++++++++---
  crates/engine/tests/e2e.rs            |  6 +--
  crates/engine/tests/state_changes.rs  | 14 ++++--
@@ -23,7 +88,6 @@ Subject: [PATCH] patch 11
  16 files changed, 187 insertions(+), 35 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
-index 01829849..17e4a422 100644
 --- a/crates/api/src/control/config.rs
 +++ b/crates/api/src/control/config.rs
 @@ -317,6 +317,7 @@ impl Control {
@@ -35,7 +99,6 @@ index 01829849..17e4a422 100644
              .ok_or_else(|| ApiError::conflict("initialized", "config.apply has not run"))
      }
 diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
-index 428ec920..d31ea618 100644
 --- a/crates/api/src/control/lifecycle.rs
 +++ b/crates/api/src/control/lifecycle.rs
 @@ -67,6 +67,11 @@ impl Control {
@@ -51,7 +114,6 @@ index 428ec920..d31ea618 100644
      }
  
 diff --git a/crates/api/src/control/tests.rs b/crates/api/src/control/tests.rs
-index 68d23fa0..c60c7218 100644
 --- a/crates/api/src/control/tests.rs
 +++ b/crates/api/src/control/tests.rs
 @@ -139,7 +139,7 @@ async fn a_patch_the_engine_refuses_leaves_the_log_level() {
@@ -64,7 +126,6 @@ index 68d23fa0..c60c7218 100644
      );
  
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index c8a3ec93..e783d263 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
 @@ -213,7 +213,7 @@ async fn config_general_is_not_fell_back_before_first_apply_or_after_valid_apply
@@ -77,7 +138,6 @@ index c8a3ec93..e783d263 100644
      rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
      rig.apply().await.unwrap();
 diff --git a/crates/api/tests/lifetime.rs b/crates/api/tests/lifetime.rs
-index 3fbbbc8d..bd4aaeaa 100644
 --- a/crates/api/tests/lifetime.rs
 +++ b/crates/api/tests/lifetime.rs
 @@ -103,7 +103,7 @@ async fn a_reload_that_read_its_profile_before_a_restart_is_refused_in_the_next_
@@ -90,7 +150,6 @@ index 3fbbbc8d..bd4aaeaa 100644
      );
      control.shutdown().await;
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 65281760..2ca1e9d7 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
 @@ -3,7 +3,7 @@ use std::net::SocketAddr;
@@ -127,7 +186,6 @@ index 65281760..2ca1e9d7 100644
      }
  
 diff --git a/crates/engine/src/engine/lifecycle.rs b/crates/engine/src/engine/lifecycle.rs
-index fa8584c8..64217b45 100644
 --- a/crates/engine/src/engine/lifecycle.rs
 +++ b/crates/engine/src/engine/lifecycle.rs
 @@ -1,5 +1,6 @@
@@ -159,7 +217,6 @@ index fa8584c8..64217b45 100644
              applied.stop.cancel();
          }
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index 5d341ecd..d126383f 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
 @@ -1,6 +1,6 @@
@@ -170,7 +227,7 @@ index 5d341ecd..d126383f 100644
  
  use concord_common::BoxStream;
  use concord_common::sync::lock;
-@@ -149,12 +149,24 @@ impl Engine {
+@@ -155,12 +155,24 @@ impl Engine {
  
      pub async fn start_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
          let state = self.admitted(ticket).await?;
@@ -200,12 +257,11 @@ index 5d341ecd..d126383f 100644
      }
  
      pub(super) async fn start_admitted(&self, state: &Option<Applied>) {
-@@ -173,8 +185,22 @@ impl Engine {
+@@ -179,7 +179,14 @@ impl Engine {
                      .reconcile(concord_mesh::ReconcileGoal::Clear)
                      .await;
              }
 -            self.reconcile_listeners(applied).await;
--            self.sync_dns_server(applied).await;
 +            if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
 +                .await
 +                .is_err()
@@ -214,18 +270,10 @@ index 5d341ecd..d126383f 100644
 +                    "start_listeners: reconcile_listeners timed out after 30s while holding engine.state; releasing the lock — listeners will be reconciled on the next apply/patch"
 +                );
 +            }
-+            if tokio::time::timeout(Duration::from_secs(30), self.sync_dns_server(applied))
-+                .await
-+                .is_err()
-+            {
-+                tracing::error!(
-+                    "start_listeners: sync_dns_server timed out after 30s while holding engine.state; releasing the lock"
-+                );
-+            }
              self.sync_watchdog(applied);
          }
          self.reset_resolver_connections();
-@@ -195,13 +221,22 @@ impl Engine {
+@@ -202,13 +202,22 @@ impl Engine {
  
      pub async fn stop_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
          let state = self.admitted(ticket).await?;
@@ -255,7 +303,6 @@ index 5d341ecd..d126383f 100644
  
      /// The caller holds `state`.
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index 2122b2cb..a99135b9 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
@@ -282,7 +329,6 @@ index 2122b2cb..a99135b9 100644
          if let Some(runner) = self.runner.take() {
              runner.stop().await;
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
-index 721a34b4..b0f2e4e9 100644
 --- a/crates/engine/src/engine/update.rs
 +++ b/crates/engine/src/engine/update.rs
 @@ -2,6 +2,7 @@ use std::collections::BTreeMap;
@@ -336,8 +382,23 @@ index 721a34b4..b0f2e4e9 100644
          let mut seq = self.intent.lock().await;
          if !change.is_empty() {
              self.publish_change(&mut seq, origin, Change::General(change));
+@@ -564,7 +564,14 @@ impl Engine {
+         // The old config's DNS and listeners are handed over before the MITM index is written and
+         // before its saver is told to stop: its credentials must not admit anyone during a disk wait,
+         // and a query its resolver took after the last snapshot would hand out an address no file holds.
+-        self.sync_dns_server(applied, runtime).await;
++        if tokio::time::timeout(Duration::from_secs(30), self.sync_dns_server(applied, runtime))
++            .await
++            .is_err()
++        {
++            tracing::error!(
++                "start_applied_services: sync_dns_server timed out after 30s while holding engine.state; releasing the lock — DNS will be reconciled on the next apply/patch"
++            );
++        }
+         self.reconcile_listeners(applied).await;
+         self.mitm.finish_post_commit(post_commit).await;
+         if let Some(old) = retiring {
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 8e74d71e..2e7ff840 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
 @@ -1,9 +1,12 @@
@@ -421,10 +482,9 @@ index 8e74d71e..2e7ff840 100644
  
      pub(super) fn general_view(&self, applied: &Applied, seq: u64) -> GeneralView {
 diff --git a/crates/engine/tests/e2e.rs b/crates/engine/tests/e2e.rs
-index 4f9f75fb..bae5472d 100644
 --- a/crates/engine/tests/e2e.rs
 +++ b/crates/engine/tests/e2e.rs
-@@ -579,7 +579,7 @@ async fn the_selected_map_is_honoured_when_a_config_applies() {
+@@ -579,7 +579,7 @@ async fn a_rejected_config_falls_back_to_direct_and_says_so() {
  async fn a_rejected_config_falls_back_to_direct_and_says_so() {
      let echo = tcp_echo().await;
      let rig = Rig::new();
@@ -452,7 +512,6 @@ index 4f9f75fb..bae5472d 100644
      assert_eq!(general.bind_address, "192.0.2.1");
      rig.engine.shutdown().await;
 diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
-index 1edeeacf..9f8df1e1 100644
 --- a/crates/engine/tests/state_changes.rs
 +++ b/crates/engine/tests/state_changes.rs
 @@ -163,7 +163,7 @@ async fn changes_carry_their_origin_and_are_numbered_in_the_order_they_took_effe
@@ -498,7 +557,6 @@ index 1edeeacf..9f8df1e1 100644
      );
      rig.engine.shutdown().await;
 diff --git a/crates/proto/src/types/config.rs b/crates/proto/src/types/config.rs
-index 0c49a6f9..f7d714be 100644
 --- a/crates/proto/src/types/config.rs
 +++ b/crates/proto/src/types/config.rs
 @@ -64,6 +64,10 @@ dto! {
@@ -513,7 +571,6 @@ index 0c49a6f9..f7d714be 100644
  
      pub struct SetPressureParams {
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index 732b21d5..d85b22be 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
 @@ -119,7 +119,10 @@ impl ControlService for Mock {
@@ -529,7 +586,6 @@ index 732b21d5..d85b22be 100644
  
      async fn core_init(&self, params: CoreInitParams) -> Result<Empty, ApiError> {
 diff --git a/schema/api.json b/schema/api.json
-index 492591c7..f4832dbe 100644
 --- a/schema/api.json
 +++ b/schema/api.json
 @@ -1302,10 +1302,17 @@
@@ -553,4 +609,3 @@ index 492591c7..f4832dbe 100644
      "Capabilities": {
 -- 
 2.43.0
-

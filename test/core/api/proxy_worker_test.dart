@@ -203,6 +203,39 @@ void main() {
   });
 
   test(
+    'reports a build that answered with groups, not one that had none',
+    () async {
+      var built = 0;
+      worker.onBuilt = () {
+        built++;
+      };
+
+      expect(await _build(worker), isNull);
+      expect(built, 0);
+
+      worker.apply(const ProxiesReset(ProxyGroupsDto()));
+      expect(await _build(worker), isNull);
+      expect(built, 0);
+
+      worker.apply(
+        ProxiesReset(
+          ProxyGroupsDto(
+            order: const ['G'],
+            groups: [_group('G', all: const ['a'])],
+            nodes: [_node('a')],
+          ),
+        ),
+      );
+      expect((await _build(worker))!.map((g) => g.name), ['G']);
+      expect(built, 1);
+
+      worker.apply(const ProxiesReset(ProxyGroupsDto()));
+      expect(await _build(worker), isNull);
+      expect(built, 1);
+    },
+  );
+
+  test(
     'incremental delta keeps untouched group and unchanged member list identical',
     () async {
       worker.apply(

@@ -354,6 +354,29 @@ void main() {
       );
     });
 
+    test('ignores a filename* with a stray percent escape', () {
+      expect(
+        getFileNameForDisposition("attachment; filename*=UTF-8''100%.yaml"),
+        isNull,
+      );
+    });
+
+    test('ignores a filename* with non-UTF-8 escapes', () {
+      expect(
+        getFileNameForDisposition("attachment; filename*=UTF-8''a%FF.yaml"),
+        isNull,
+      );
+    });
+
+    test('falls back to filename when filename* does not decode', () {
+      expect(
+        getFileNameForDisposition(
+          "attachment; filename=\"fallback.yaml\"; filename*=UTF-8''a%FF.yaml",
+        ),
+        'fallback.yaml',
+      );
+    });
+
     test('returns null when no filename parameter is present', () {
       expect(getFileNameForDisposition('attachment'), isNull);
     });

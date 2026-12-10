@@ -30,6 +30,9 @@ _AppSettingProps _$AppSettingPropsFromJson(
   statusCardExitAddress: json['statusCardExitAddress'] as bool? ?? true,
   onlyStatisticsProxy: json['onlyStatisticsProxy'] as bool? ?? false,
   trafficStatistics: json['trafficStatistics'] as bool? ?? true,
+  usagePeriod:
+      $enumDecodeNullable(_$UsagePeriodEnumMap, json['usagePeriod']) ??
+      UsagePeriod.day,
   showNotificationStopAction:
       json['showNotificationStopAction'] as bool? ?? true,
   autoLaunch: json['autoLaunch'] as bool? ?? false,
@@ -113,6 +116,7 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
       'statusCardExitAddress': instance.statusCardExitAddress,
       'onlyStatisticsProxy': instance.onlyStatisticsProxy,
       'trafficStatistics': instance.trafficStatistics,
+      'usagePeriod': _$UsagePeriodEnumMap[instance.usagePeriod]!,
       'showNotificationStopAction': instance.showNotificationStopAction,
       'autoLaunch': instance.autoLaunch,
       'silentLaunch': instance.silentLaunch,
@@ -146,6 +150,12 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
 const _$StatusCardStyleEnumMap = {
   StatusCardStyle.classic: 'classic',
   StatusCardStyle.bloom: 'bloom',
+};
+
+const _$UsagePeriodEnumMap = {
+  UsagePeriod.day: 'day',
+  UsagePeriod.week: 'week',
+  UsagePeriod.month: 'month',
 };
 
 const _$TabAnimationEnumMap = {

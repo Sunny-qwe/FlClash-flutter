@@ -276,6 +276,30 @@ const _requiresBodyKey = 'requires-body';
 const _timeoutKey = 'timeout';
 const _contentTypeHeader = 'Content-Type';
 
+/// The Map Local header lines: Content-Type is promoted first and counted
+/// once — if the headers already set it, the separate contentType line is
+/// dropped and the header itself carries the `+n` count.
+List<String> _mapLocalHeaderLines(MitmMapLocalView view) {
+  final at = view.headers.indexWhere(
+    (header) => header.name.toLowerCase() == _contentTypeHeader.toLowerCase(),
+  );
+  if (view.headers.isEmpty) {
+    return [
+      if (view.contentType.isNotEmpty)
+        '$_contentTypeHeader: ${view.contentType}',
+    ];
+  }
+  final shown = view.headers[at < 0 ? 0 : at];
+  return [
+    if (at < 0 && view.contentType.isNotEmpty)
+      '$_contentTypeHeader: ${view.contentType}',
+    [
+      '${shown.name}: ${shown.value}',
+      if (view.headers.length > 1) '+${view.headers.length - 1}',
+    ].join(' '),
+  ];
+}
+
 String _seconds(int ms) => ms % 1000 == 0 ? '${ms ~/ 1000}s' : '${ms / 1000}s';
 
 /// A line the Core reads, laid out as a rule row is: what it matches on top,
@@ -358,13 +382,7 @@ class _MitmLineParts {
             'text' || 'file' when view.data.isNotEmpty => view.data,
             final dataType => dataType,
           },
-          if (view.contentType.isNotEmpty)
-            '$_contentTypeHeader: ${view.contentType}',
-          if (view.headers case [final first, ...final rest])
-            [
-              '${first.name}: ${first.value}',
-              if (rest.isNotEmpty) '+${rest.length}',
-            ].join('  '),
+          ..._mapLocalHeaderLines(view),
           ...heads(view.requestHead, null),
         ],
         tag: view.status?.toString() ?? view.dataType,

@@ -6,10 +6,17 @@ NavigationItemsState navigationItemsState(Ref ref) {
   final hasProfiles = ref.watch(
     profilesProvider.select((state) => state.isNotEmpty),
   );
-  final hasProxies = ref.watch(
-    currentGroupsStateProvider.select((state) => state.value.isNotEmpty),
+  final mode = ref.watch(
+    patchClashConfigProvider.select((state) => state.mode),
   );
-  final isInit = ref.watch(initProvider);
+  final groups = ref.watch(
+    groupsProvider.select(
+      (groups) => (
+        reported: groups.isNotEmpty,
+        shown: _shownGroups(mode, groups).isNotEmpty,
+      ),
+    ),
+  );
   final capturing = ref.watch(
     patchClashConfigProvider.select((state) => state.mitm.capturesHttp),
   );
@@ -17,7 +24,11 @@ NavigationItemsState navigationItemsState(Ref ref) {
     value:
         navigationPort?.getItems(
           openLogs: openLogs,
-          hasProxies: !isInit ? hasProfiles : hasProxies,
+          // The dock waits for the Core to report groups, so it cannot flash
+          // in and out while the app starts; direct mode hides it anyway.
+          hasProxies: groups.reported
+              ? groups.shown
+              : mode != Mode.direct && hasProfiles,
           capturing: capturing,
         ) ??
         const [],

@@ -10,7 +10,7 @@ index aaa066bd..acb726d1 100644
 +/// that made it: the pinned upstream commit and the patch set applied on top.
 +/// Update both on every core rebase or patch-set change; the pin must match
 +/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
-+const CORE_PIN: &str = "21c79090";
++const CORE_PIN: &str = "999a740b";
 +const PATCHES: &str = "01-22";
 +
  /// What the process that embeds the core knows and the core cannot find out.

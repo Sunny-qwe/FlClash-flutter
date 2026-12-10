@@ -500,7 +500,7 @@ final class LiveConfigWarningsProvider
 }
 
 String _$liveConfigWarningsHash() =>
-    r'8e3b1b36554096e55241117e05da8460e30ead08';
+    r'52d85dcf6ac9acfb85a7c0b6df2e1259ced88a65';
 
 @ProviderFor(CoreStopReason)
 final coreStopReasonProvider = CoreStopReasonProvider._();

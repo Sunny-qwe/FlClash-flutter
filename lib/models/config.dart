@@ -303,6 +303,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(true) bool statusCardExitAddress,
     @Default(false) bool onlyStatisticsProxy,
     @Default(true) bool trafficStatistics,
+    @Default(UsagePeriod.day) UsagePeriod usagePeriod,
     @Default(true) bool showNotificationStopAction,
     @Default(false) bool autoLaunch,
     @Default(false) bool silentLaunch,

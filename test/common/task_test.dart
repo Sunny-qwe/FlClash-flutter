@@ -568,7 +568,11 @@ void main() {
           profilesPath: '/profiles',
           profileId: 14,
           rawConfig: {
-            'dns': {'enable': true, 'listen': '0.0.0.0:53'},
+            'dns': {
+              'enable': true,
+              'listen': '127.0.0.1:7874',
+              'proxy-server-nameserver': ['udp://127.0.0.1:7874'],
+            },
             'ntp': {'enable': true, 'write-to-system': true},
           },
           realPatchConfig: const PatchClashConfig(),
@@ -584,7 +588,11 @@ void main() {
     }
 
     final normal = await build(safeMode: false);
-    expect(normal['dns']['listen'], '0.0.0.0:53');
+    expect(normal['dns']['listen'], '127.0.0.1:7874');
+    expect(
+      normal['dns']['proxy-server-nameserver'],
+      ['udp://127.0.0.1:7874'],
+    );
     expect(normal['ntp']['write-to-system'], true);
 
     final safe = await build(safeMode: true);

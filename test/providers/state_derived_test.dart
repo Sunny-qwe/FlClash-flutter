@@ -71,6 +71,64 @@ void main() {
     expect(container.read(currentGroupsStateProvider).value, isEmpty);
   });
 
+  group('the dock while the app starts', () {
+    bool showsProxies() => container
+        .read(navigationItemsStateProvider)
+        .value
+        .any(
+          (item) => item.label == PageLabel.proxies && item.modes.isNotEmpty,
+        );
+
+    void setMode(Mode mode) {
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith(mode: mode));
+    }
+
+    test('shows Proxies before the Core reports groups when a profile exists', () {
+      setMode(Mode.rule);
+      container.read(profilesProvider.notifier).put(Profile.custom());
+
+      expect(showsProxies(), isTrue);
+    });
+
+    test('hides Proxies before the Core reports groups without a profile', () {
+      setMode(Mode.rule);
+
+      expect(showsProxies(), isFalse);
+    });
+
+    test('shows Proxies once the Core reports a visible group', () {
+      setMode(Mode.rule);
+      container.read(groupsProvider.notifier).update(
+        (_) => [
+          const Group(
+            name: 'Visible',
+            type: GroupType.Selector,
+            hidden: false,
+          ),
+        ],
+      );
+
+      expect(showsProxies(), isTrue);
+    });
+
+    test('hides Proxies when the Core reports only hidden groups', () {
+      setMode(Mode.rule);
+      container.read(groupsProvider.notifier).update(
+        (_) => [
+          const Group(
+            name: 'Hidden',
+            type: GroupType.Selector,
+            hidden: true,
+          ),
+        ],
+      );
+
+      expect(showsProxies(), isFalse);
+    });
+  });
+
   test('a GLOBAL group of the profile\'s own shows in rule mode', () {
     container
         .read(groupsProvider.notifier)
