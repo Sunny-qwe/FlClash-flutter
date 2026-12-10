@@ -538,7 +538,8 @@ class SetupAction extends _$SetupAction with ServiceListener {
       await _startCoreRunning(request);
       // The tunnel is up, so the RPC now answers from the extension Core:
       // its module verdict is the one that decides VPN traffic.
-      await _logMitmModuleStatus();
+      // Fire-and-forget: never hold up the start on this query.
+      unawaited(_logMitmModuleStatus());
     } catch (_) {
       _rollbackRunning(request);
       rethrow;
@@ -1466,7 +1467,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
     }
     // The Core's own verdict on the modules it just loaded: the YAML and
     // the file sync can both look right while the Core still refuses one.
-    await _logMitmModuleStatus();
+    // Fire-and-forget: the query must never hold up the apply (in tests
+    // the Core RPC has no peer, so awaiting it here stalled the suite).
+    unawaited(_logMitmModuleStatus());
     return _SetupTaskResult.completed;
   }
 }
