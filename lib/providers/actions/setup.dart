@@ -104,10 +104,15 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// (unreadable file, duplicate name, unmet requirement), and only the
   /// Core's own status tells which. Best-effort: a failed query only logs.
   Future<void> _logMitmModuleStatus() async {
+    // Only ask when the Core is actually connected. CoreClient.call waits
+    // for the transport (a 10s timer) before it answers, and in tests that
+    // timer never fires under fakeAsync, so an unguarded query fails the
+    // suite with a pending Timer. In production the apply / tunnel start
+    // that just succeeded means the Core is connected, so the guard costs
+    // nothing there.
+    if (ref.read(coreStatusProvider) != CoreStatus.connected) return;
     try {
-      final modules = await _core.api
-          .getMitmModuleStatus()
-          .timeout(const Duration(seconds: 10));
+      final modules = await _core.api.getMitmModuleStatus();
       if (modules.isEmpty) {
         commonPrint.log('MITM module status: Core reports no modules');
         return;
