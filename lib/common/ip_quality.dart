@@ -12,9 +12,15 @@ typedef IpQualityFailure = ({
 });
 
 class IpQualityLookupException implements Exception {
-  const IpQualityLookupException(this.failures);
+  const IpQualityLookupException(this.failures, [this.details = const []]);
 
   final List<IpQualityFailure> failures;
+
+  /// The underlying error behind each entry of [failures], in the same
+  /// order, for diagnostics only. Null where the status alone explains the
+  /// failure (a [_SourceFailure] such as a rate limit or a missing type).
+  /// Not part of the lookup result.
+  final List<Object?> details;
 }
 
 class _SourceFailure implements Exception {
@@ -53,14 +59,23 @@ Future<IpQuality> lookupIpQuality(
   Duration timeout = const Duration(seconds: 8),
 }) async {
   final answers = <_Answer>[];
-  final failures = <IpQualityFailure>[];
+  final failed = <({
+    IpQualitySource source,
+    IpQualitySourceStatus status,
+    Object? error,
+  })>[];
   for (final wave in const [_scoring, _fallbacks]) {
     final replies = await Future.wait([
       for (final source in wave)
         _query(dio, source, ip, cancelToken, timeout).then<_Answer?>(
           (answer) => answer,
           onError: (Object error) {
-            failures.add((source: source, status: _statusOf(error)));
+            failed.add((
+              source: source,
+              status: _statusOf(error),
+              // A _SourceFailure is already fully described by its status.
+              error: error is _SourceFailure ? null : error,
+            ));
             return null;
           },
         ),
@@ -71,8 +86,11 @@ Future<IpQuality> lookupIpQuality(
       return quality;
     }
   }
-  failures.sort((a, b) => a.source.index.compareTo(b.source.index));
-  throw IpQualityLookupException(failures);
+  failed.sort((a, b) => a.source.index.compareTo(b.source.index));
+  throw IpQualityLookupException(
+    [for (final f in failed) (source: f.source, status: f.status)],
+    [for (final f in failed) f.error],
+  );
 }
 
 IpQuality? _merge(String ip, List<_Answer> answers) {

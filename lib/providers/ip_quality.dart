@@ -35,13 +35,7 @@ Future<IpQuality> ipQuality(Ref ref, String ip) async {
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   try {
-    // IPv4-only: the plain Dio's IPv6 connections bypass the IPv4-only
-    // tunnel and fail (see Request.dioV4).
-    final quality = await lookupIpQuality(
-      request.dioV4,
-      ip,
-      cancelToken: cancelToken,
-    );
+    final quality = await _lookupWithFallback(ip, cancelToken);
     final checkedAt = DateTime.now();
     await _orNull(
       'write',
@@ -54,8 +48,7 @@ Future<IpQuality> ipQuality(Ref ref, String ip) async {
       rethrow;
     }
     commonPrint.log(
-      'ip quality lookup failed for $ip: '
-      '${error.failures.map((f) => '${f.source.label} ${f.status.name}').join(', ')}',
+      'ip quality lookup failed for $ip: ${_describeFailures(error)}',
       logLevel: LogLevel.warning,
     );
     final link = ref.keepAlive();
@@ -63,6 +56,42 @@ Future<IpQuality> ipQuality(Ref ref, String ip) async {
     ref.onDispose(timer.cancel);
     rethrow;
   }
+}
+
+/// The mixed proxy is the path subscriptions, rule files, modules and
+/// scripts already use; the plain Dio's IPv4-only sockets fail on this
+/// phone for every source (Safari through the same VPN reaches the same
+/// services, and the core-side probe works). The direct Dio stays as a
+/// fallback so a proxy outage alone cannot hide the type.
+Future<IpQuality> _lookupWithFallback(
+  String ip,
+  CancelToken cancelToken,
+) async {
+  try {
+    return await lookupIpQuality(
+      request.clashDio,
+      ip,
+      cancelToken: cancelToken,
+    );
+  } on IpQualityLookupException catch (error) {
+    commonPrint.log(
+      'ip quality lookup via mixed proxy failed for $ip: '
+      '${_describeFailures(error)}',
+      logLevel: LogLevel.warning,
+    );
+    return lookupIpQuality(request.dioV4, ip, cancelToken: cancelToken);
+  }
+}
+
+String _describeFailures(IpQualityLookupException error) {
+  final details = error.details;
+  return error.failures.indexed.map((entry) {
+    final index = entry.$1;
+    final failure = entry.$2;
+    final detail = index < details.length ? details[index] : null;
+    final base = '${failure.source.label} ${failure.status.name}';
+    return detail == null ? base : '$base (${compactError(detail)})';
+  }).join(', ');
 }
 
 Future<T?> _orNull<T>(String action, Future<T> future) async {

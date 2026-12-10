@@ -52,16 +52,19 @@ const _saved = IpQuality(
 
 void main() {
   late HttpClientAdapter originalAdapter;
+  late HttpClientAdapter originalClashAdapter;
   late db.Database testDatabase;
 
   setUp(() {
     originalAdapter = request.dioV4.httpClientAdapter;
+    originalClashAdapter = request.clashDio.httpClientAdapter;
     testDatabase = db.Database(NativeDatabase.memory());
     db.database = testDatabase;
   });
 
   tearDown(() async {
     request.dioV4.httpClientAdapter = originalAdapter;
+    request.clashDio.httpClientAdapter = originalClashAdapter;
     await testDatabase.close();
   });
 
@@ -73,8 +76,13 @@ void main() {
     ),
   );
 
-  ProviderContainer build(_Adapter adapter, {Duration? maxAge}) {
+  ProviderContainer build(
+    _Adapter adapter, {
+    Duration? maxAge,
+    _Adapter? clashAdapter,
+  }) {
     request.dioV4.httpClientAdapter = adapter;
+    request.clashDio.httpClientAdapter = clashAdapter ?? adapter;
     final container = ProviderContainer(
       overrides: [
         ipQualityFailureCooldownProvider.overrideWithValue(_cooldown),
@@ -101,6 +109,23 @@ void main() {
 
     expect(container.read(provider).value, quality);
     expect(adapter.requests, sent);
+  });
+
+  test('falls back to the direct Dio when the mixed proxy fails', () async {
+    final proxyAdapter = _Adapter(succeed: false);
+    final directAdapter = _Adapter(succeed: true);
+    final container = build(
+      directAdapter,
+      clashAdapter: proxyAdapter,
+    );
+    container.listen(provider, (_, _) {});
+
+    expect(
+      (await container.read(provider.future)).type,
+      IpType.residential,
+    );
+    expect(proxyAdapter.requests, greaterThan(0));
+    expect(directAdapter.requests, greaterThan(0));
   });
 
   test('keeps a failed lookup through the cooldown', () async {

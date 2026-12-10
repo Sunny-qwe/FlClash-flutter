@@ -19,13 +19,21 @@ const _hosts = {
   IpQualitySource.ipApiIs: 'api.ipapi.is',
 };
 
-typedef _Reply = ({int status, Object? body, Duration delay});
+typedef _Reply = ({
+  int status,
+  Object? body,
+  Duration delay,
+  Object? error,
+});
 
 _Reply _ok(Object body, [Duration delay = Duration.zero]) =>
-    (status: 200, body: body, delay: delay);
+    (status: 200, body: body, delay: delay, error: null);
 
 _Reply _status(int status) =>
-    (status: status, body: null, delay: Duration.zero);
+    (status: status, body: null, delay: Duration.zero, error: null);
+
+_Reply _throws(Object error) =>
+    (status: 0, body: null, delay: Duration.zero, error: error);
 
 class _Adapter implements HttpClientAdapter {
   _Adapter(this.replies);
@@ -44,6 +52,10 @@ class _Adapter implements HttpClientAdapter {
     final reply = replies[options.uri.host] ?? _status(503);
     final completer = Completer<ResponseBody>();
     final timer = Timer(reply.delay, () {
+      if (reply.error != null) {
+        completer.completeError(reply.error!);
+        return;
+      }
       completer.complete(
         ResponseBody.fromString(
           reply.body == null ? '' : jsonEncode(reply.body),
@@ -326,6 +338,51 @@ void main() {
     });
 
     expect((await lookup.result).type, IpType.residential);
+  });
+
+  test('carries the underlying error behind each failed source', () async {
+    final refused = DioException.connectionError(
+      requestOptions: RequestOptions(path: 'https://iplocate.io/api/lookup/$_ip'),
+      reason: 'Connection refused',
+    );
+    final badCert = DioException.badCertificate(
+      requestOptions: RequestOptions(path: 'https://api.ipquery.io/$_ip'),
+    );
+    final lookup = _lookup({
+      'iplocate.io': _throws(refused),
+      'api.ipquery.io': _throws(badCert),
+    });
+
+    await expectLater(
+      lookup.result,
+      throwsA(
+        isA<IpQualityLookupException>()
+            .having(
+              (error) => error.failures.map((f) => f.source).toList(),
+              'sources',
+              [
+                IpQualitySource.identMe,
+                IpQualitySource.ipApiCom,
+                IpQualitySource.ipQuery,
+                IpQualitySource.ipLocate,
+                IpQualitySource.proxyCheck,
+                IpQualitySource.ipApiIs,
+              ],
+            )
+            .having(
+              (error) => error.failures.map((f) => f.status).toList(),
+              'statuses',
+              List.filled(6, IpQualitySourceStatus.failed),
+            )
+            // The other four sources answer 503, so their status alone
+            // explains them and their detail is null.
+            .having(
+              (error) => error.details,
+              'details',
+              [null, null, badCert, refused, null, null],
+            ),
+      ),
+    );
   });
 
   test('lists why each source failed when none determines a type', () async {

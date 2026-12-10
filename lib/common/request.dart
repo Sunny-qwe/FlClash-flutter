@@ -37,6 +37,13 @@ class Request {
 
   late final Dio _clashDio;
 
+  /// Requests go through the core's mixed HTTP proxy while the VPN runs
+  /// (DIRECT while it is off), the same path subscriptions, rule files,
+  /// modules and scripts already use. The IP-quality lookup prefers this
+  /// over [dioV4]: the plain Dio's IPv4-only sockets fail on some phones
+  /// for every source, while the proxy path terminates TLS in the core.
+  Dio get clashDio => _clashDio;
+
   /// Refuses an untrusted certificate even with the certificate check turned
   /// off, because what it fetches is installed, on Windows as administrator.
   @visibleForTesting
