@@ -147,7 +147,7 @@ void main() {
     expect(state.proxyDialers, {30: 'Relay'});
   });
 
-  test('every installed module goes, as off unless it was read', () {
+  test('every installed module goes, on if the user has it on', () {
     final at = DateTime(2026);
     final on = MitmModule(id: 1, name: 'On', lastUpdateTime: at);
     final unread = MitmModule(id: 2, name: 'Unread', lastUpdateTime: at);
@@ -161,9 +161,13 @@ void main() {
       [on, unread, off],
       [(module: on, details: moduleDetails('', moduleRead()))],
     );
+    // `enabled` is the user's toggle, not whether the setup-time Core
+    // parse happened to succeed: an on module whose read failed still
+    // goes as on, and the extension Core parses its file itself at
+    // apply time. Only a module the user turned off goes as off.
     expect(
       [for (final source in sources) (source.name, source.enabled)],
-      [('1', true), ('2', false), ('3', false)],
+      [('1', true), ('2', true), ('3', false)],
     );
   });
 }

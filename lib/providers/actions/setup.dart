@@ -273,6 +273,18 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // TunnelManager.start:603; MuYu syncIOSSharedFiles at
     // setupConfig). Best-effort: a mirror failure only logs.
     await mirrorMitmCAFiles();
+    // A sync that could not be built must not run with empty file lists:
+    // the Runner sweeps what no module names, so an empty list would
+    // delete every module text from the App Group and the extension Core
+    // would read them all as unreadable. Keep the files that are there
+    // instead; the next successful setup re-syncs them.
+    if (mitmSync == null) {
+      commonPrint.log(
+        'sync extension config: no module sync built, keeping App Group files',
+        logLevel: LogLevel.warning,
+      );
+      return;
+    }
     String error = '';
     try {
       error =
@@ -1293,6 +1305,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
           logLevel: LogLevel.warning,
         );
       }
+      // The built config's `mitm.modules` and the files the extension
+      // Core will read: visible in the exported log, so a module that
+      // stays off can be traced to the YAML or to the sync, not guessed.
+      commonPrint.log(
+        'MITM modules: ${setupModules.map((module) => '${module.name}:${module.enabled ? 'on' : 'off'}').join(', ')}; '
+        'sync module files: ${mitmSync?.moduleFiles.length ?? 0}',
+      );
     }
     // Before the apply (and its concurrent tunnel start): the extension
     // Core reads the module files out of the App Group, so they must

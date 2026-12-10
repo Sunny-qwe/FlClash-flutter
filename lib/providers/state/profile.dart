@@ -186,7 +186,17 @@ MitmModuleSource mitmModuleSourceOf(MitmModule module, MitmModuleRead? read) =>
         for (final MapEntry(:key, :value) in module.resources.entries)
           if (isMitmResourceUrl(key)) key: value,
       },
-      enabled: read != null,
+      // `enabled` is the user's toggle, not whether the setup-time Core
+      // parse happened to succeed. The extension Core parses the module
+      // file itself at apply time and is the authority on readability:
+      // a file it cannot read only turns that module off. Basing
+      // `enabled` on `read != null` silently disabled a module the user
+      // had on whenever the setup-time read failed or was skipped, and
+      // re-applying re-ran the same dropped state, so the module never
+      // came back. `policies`/`network` still come from the read when
+      // one is available; without it they are empty and the Core's own
+      // parse supplies the rules.
+      enabled: module.enabled,
       policies: read?.namedPolicies ?? const {},
       network: read?.network ?? const {},
     );
