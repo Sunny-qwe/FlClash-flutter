@@ -5501,7 +5501,7 @@ $ProfileOverridesCopyWith<$Res> get overrides {
 /// @nodoc
 mixin _$MitmModuleSource {
 
- String get name; String get path; Map<String, String> get arguments; Map<String, String> get attachments; Map<String, String> get adoptResources; bool get enabled; Set<String> get policies; Map<String, Object?> get network;
+ String get name; String get path; Map<String, String> get arguments; Map<String, String> get attachments; Map<String, String> get adoptResources; bool get enabled; Set<String> get policies; Map<String, Object?> get network; List<String> get hostname;
 /// Create a copy of MitmModuleSource
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -5513,20 +5513,20 @@ $MitmModuleSourceCopyWith<MitmModuleSource> get copyWith => _$MitmModuleSourceCo
 @override
 bool operator ==(Object other) {
   final _this = this as MitmModuleSource;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is MitmModuleSource&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.path, _this.path) || other.path == _this.path)&&const DeepCollectionEquality().equals(other.arguments, _this.arguments)&&const DeepCollectionEquality().equals(other.attachments, _this.attachments)&&const DeepCollectionEquality().equals(other.adoptResources, _this.adoptResources)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&const DeepCollectionEquality().equals(other.policies, _this.policies)&&const DeepCollectionEquality().equals(other.network, _this.network));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MitmModuleSource&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.path, _this.path) || other.path == _this.path)&&const DeepCollectionEquality().equals(other.arguments, _this.arguments)&&const DeepCollectionEquality().equals(other.attachments, _this.attachments)&&const DeepCollectionEquality().equals(other.adoptResources, _this.adoptResources)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&const DeepCollectionEquality().equals(other.policies, _this.policies)&&const DeepCollectionEquality().equals(other.network, _this.network)&&const DeepCollectionEquality().equals(other.hostname, _this.hostname));
 }
 
 
 @override
 int get hashCode {
   final _this = this as MitmModuleSource;
-  return Object.hash(runtimeType,_this.name,_this.path,const DeepCollectionEquality().hash(_this.arguments),const DeepCollectionEquality().hash(_this.attachments),const DeepCollectionEquality().hash(_this.adoptResources),_this.enabled,const DeepCollectionEquality().hash(_this.policies),const DeepCollectionEquality().hash(_this.network));
+  return Object.hash(runtimeType,_this.name,_this.path,const DeepCollectionEquality().hash(_this.arguments),const DeepCollectionEquality().hash(_this.attachments),const DeepCollectionEquality().hash(_this.adoptResources),_this.enabled,const DeepCollectionEquality().hash(_this.policies),const DeepCollectionEquality().hash(_this.network),const DeepCollectionEquality().hash(_this.hostname));
 }
 
 @override
 String toString() {
   final _this = this as MitmModuleSource;
-  return 'MitmModuleSource(name: ${_this.name}, path: ${_this.path}, arguments: ${_this.arguments}, attachments: ${_this.attachments}, adoptResources: ${_this.adoptResources}, enabled: ${_this.enabled}, policies: ${_this.policies}, network: ${_this.network})';
+  return 'MitmModuleSource(name: ${_this.name}, path: ${_this.path}, arguments: ${_this.arguments}, attachments: ${_this.attachments}, adoptResources: ${_this.adoptResources}, enabled: ${_this.enabled}, policies: ${_this.policies}, network: ${_this.network}, hostname: ${_this.hostname})';
 }
 
 
@@ -5537,7 +5537,7 @@ abstract mixin class $MitmModuleSourceCopyWith<$Res>  {
   factory $MitmModuleSourceCopyWith(MitmModuleSource value, $Res Function(MitmModuleSource) _then) = _$MitmModuleSourceCopyWithImpl;
 @useResult
 $Res call({
- String name, String path, Map<String, String> arguments, Map<String, String> attachments, Map<String, String> adoptResources, bool enabled, Set<String> policies, Map<String, Object?> network
+ String name, String path, Map<String, String> arguments, Map<String, String> attachments, Map<String, String> adoptResources, bool enabled, Set<String> policies, Map<String, Object?> network, List<String> hostname
 });
 
 
@@ -5554,7 +5554,7 @@ class _$MitmModuleSourceCopyWithImpl<$Res>
 
 /// Create a copy of MitmModuleSource
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? path = null,Object? arguments = null,Object? attachments = null,Object? adoptResources = null,Object? enabled = null,Object? policies = null,Object? network = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? path = null,Object? arguments = null,Object? attachments = null,Object? adoptResources = null,Object? enabled = null,Object? policies = null,Object? network = null,Object? hostname = null,}) {
   return _then(MitmModuleSource(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
@@ -5564,7 +5564,8 @@ as Map<String, String>,adoptResources: null == adoptResources ? _self.adoptResou
 as Map<String, String>,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,policies: null == policies ? _self.policies : policies // ignore: cast_nullable_to_non_nullable
 as Set<String>,network: null == network ? _self.network : network // ignore: cast_nullable_to_non_nullable
-as Map<String, Object?>,
+as Map<String, Object?>,hostname: null == hostname ? _self.hostname : hostname // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
@@ -5649,10 +5650,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network,  List<String> hostname)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _MitmModuleSource() when $default != null:
-return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network);case _:
+return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network,_that.hostname);case _:
   return orElse();
 
 }
@@ -5670,10 +5671,10 @@ return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.ad
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network,  List<String> hostname)  $default,) {final _that = this;
 switch (_that) {
 case _MitmModuleSource():
-return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network);case _:
+return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network,_that.hostname);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -5690,10 +5691,10 @@ return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.ad
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String path,  Map<String, String> arguments,  Map<String, String> attachments,  Map<String, String> adoptResources,  bool enabled,  Set<String> policies,  Map<String, Object?> network,  List<String> hostname)?  $default,) {final _that = this;
 switch (_that) {
 case _MitmModuleSource() when $default != null:
-return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network);case _:
+return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.adoptResources,_that.enabled,_that.policies,_that.network,_that.hostname);case _:
   return null;
 
 }
@@ -5705,7 +5706,7 @@ return $default(_that.name,_that.path,_that.arguments,_that.attachments,_that.ad
 
 
 class _MitmModuleSource implements MitmModuleSource {
-  const _MitmModuleSource({required this.name, required this.path,  Map<String, String> arguments = const {},  Map<String, String> attachments = const {},  Map<String, String> adoptResources = const {}, this.enabled = true,  Set<String> policies = const {},  Map<String, Object?> network = const {}}): _arguments = arguments,_attachments = attachments,_adoptResources = adoptResources,_policies = policies,_network = network;
+  const _MitmModuleSource({required this.name, required this.path,  Map<String, String> arguments = const {},  Map<String, String> attachments = const {},  Map<String, String> adoptResources = const {}, this.enabled = true,  Set<String> policies = const {},  Map<String, Object?> network = const {},  List<String> hostname = const []}): _arguments = arguments,_attachments = attachments,_adoptResources = adoptResources,_policies = policies,_network = network,_hostname = hostname;
   
 
 @override final  String name;
@@ -5746,6 +5747,13 @@ class _MitmModuleSource implements MitmModuleSource {
   return EqualUnmodifiableMapView(_network);
 }
 
+ final  List<String> _hostname;
+@override@JsonKey() List<String> get hostname {
+  if (_hostname is EqualUnmodifiableListView) return _hostname;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_hostname);
+}
+
 
 /// Create a copy of MitmModuleSource
 /// with the given fields replaced by the non-null parameter values.
@@ -5757,18 +5765,18 @@ _$MitmModuleSourceCopyWith<_MitmModuleSource> get copyWith => __$MitmModuleSourc
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _MitmModuleSource&&(identical(other.name, name) || other.name == name)&&(identical(other.path, path) || other.path == path)&&const DeepCollectionEquality().equals(other.arguments, _arguments)&&const DeepCollectionEquality().equals(other.attachments, _attachments)&&const DeepCollectionEquality().equals(other.adoptResources, _adoptResources)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&const DeepCollectionEquality().equals(other.policies, _policies)&&const DeepCollectionEquality().equals(other.network, _network));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _MitmModuleSource&&(identical(other.name, name) || other.name == name)&&(identical(other.path, path) || other.path == path)&&const DeepCollectionEquality().equals(other.arguments, _arguments)&&const DeepCollectionEquality().equals(other.attachments, _attachments)&&const DeepCollectionEquality().equals(other.adoptResources, _adoptResources)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&const DeepCollectionEquality().equals(other.policies, _policies)&&const DeepCollectionEquality().equals(other.network, _network)&&const DeepCollectionEquality().equals(other.hostname, _hostname));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,path,const DeepCollectionEquality().hash(_arguments),const DeepCollectionEquality().hash(_attachments),const DeepCollectionEquality().hash(_adoptResources),enabled,const DeepCollectionEquality().hash(_policies),const DeepCollectionEquality().hash(_network));
+    return Object.hash(runtimeType,name,path,const DeepCollectionEquality().hash(_arguments),const DeepCollectionEquality().hash(_attachments),const DeepCollectionEquality().hash(_adoptResources),enabled,const DeepCollectionEquality().hash(_policies),const DeepCollectionEquality().hash(_network),const DeepCollectionEquality().hash(_hostname));
 }
 
 @override
 String toString() {
-    return 'MitmModuleSource(name: $name, path: $path, arguments: $arguments, attachments: $attachments, adoptResources: $adoptResources, enabled: $enabled, policies: $policies, network: $network)';
+    return 'MitmModuleSource(name: $name, path: $path, arguments: $arguments, attachments: $attachments, adoptResources: $adoptResources, enabled: $enabled, policies: $policies, network: $network, hostname: $hostname)';
 }
 
 
@@ -5779,7 +5787,7 @@ abstract mixin class _$MitmModuleSourceCopyWith<$Res> implements $MitmModuleSour
   factory _$MitmModuleSourceCopyWith(_MitmModuleSource value, $Res Function(_MitmModuleSource) _then) = __$MitmModuleSourceCopyWithImpl;
 @override @useResult
 $Res call({
- String name, String path, Map<String, String> arguments, Map<String, String> attachments, Map<String, String> adoptResources, bool enabled, Set<String> policies, Map<String, Object?> network
+ String name, String path, Map<String, String> arguments, Map<String, String> attachments, Map<String, String> adoptResources, bool enabled, Set<String> policies, Map<String, Object?> network, List<String> hostname
 });
 
 
@@ -5796,7 +5804,7 @@ class __$MitmModuleSourceCopyWithImpl<$Res>
 
 /// Create a copy of MitmModuleSource
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? path = null,Object? arguments = null,Object? attachments = null,Object? adoptResources = null,Object? enabled = null,Object? policies = null,Object? network = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? path = null,Object? arguments = null,Object? attachments = null,Object? adoptResources = null,Object? enabled = null,Object? policies = null,Object? network = null,Object? hostname = null,}) {
   return _then(_MitmModuleSource(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
@@ -5806,7 +5814,8 @@ as Map<String, String>,adoptResources: null == adoptResources ? _self._adoptReso
 as Map<String, String>,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,policies: null == policies ? _self._policies : policies // ignore: cast_nullable_to_non_nullable
 as Set<String>,network: null == network ? _self._network : network // ignore: cast_nullable_to_non_nullable
-as Map<String, Object?>,
+as Map<String, Object?>,hostname: null == hostname ? _self._hostname : hostname // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

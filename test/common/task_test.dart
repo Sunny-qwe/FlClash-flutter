@@ -964,6 +964,45 @@ void main() {
       expect(mitm, isNot(contains('trusted-fingerprint')));
     });
 
+    test('enabled module hostnames join the mitm hostname list', () async {
+      // The Core's compose is supposed to add these, but on-device testing
+      // proved it does not, so the app merges them at config build time.
+      final config = await runWith(
+        const PatchClashConfig(
+          mitm: Mitm(enable: true, hostname: ['a.com']),
+        ),
+        {
+          'mitm': {'enable': true, 'hostname': ['*']},
+        },
+        mitmModules: const [
+          MitmModuleSource(
+            name: '1',
+            path: 'modules/1.txt',
+            hostname: ['bd-api.kuwo.cn', 'buy.itunes.apple.com'],
+          ),
+          MitmModuleSource(
+            name: '2',
+            path: 'modules/2.txt',
+            enabled: false,
+            hostname: ['off.example.com'],
+          ),
+          MitmModuleSource(
+            name: '3',
+            path: 'modules/3.txt',
+            hostname: ['a.com', 'b.com'],
+          ),
+        ],
+      );
+      final mitm = config['mitm'] as YamlMap;
+
+      expect(mitm['hostname'], [
+        'a.com',
+        'bd-api.kuwo.cn',
+        'buy.itunes.apple.com',
+        'b.com',
+      ]);
+    });
+
     test('HTTPS is decrypted with the CA the device trusts', () async {
       final config = await runWith(
         const PatchClashConfig(

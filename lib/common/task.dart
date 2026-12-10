@@ -285,9 +285,22 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     }
   }
   final modules = data.mitmModules;
+  // The Core's compose is supposed to add each enabled module's [MITM]
+  // hostname to the decrypt list, but on-device testing proved it does not:
+  // BodianMusic and iTunes stayed `mitm=false` while in force, and only a
+  // manual "decrypt this host" add decrypted them. Merge the module
+  // hostnames into the profile's list here so they apply on every build
+  // and survive restarts; the user's own list stays first, so a profile
+  // entry still wins over a module entry for the same host. Duplicates are
+  // dropped, keeping the first occurrence.
+  final mitmHostname = <String>{
+    ...realPatchConfig.mitm.hostname,
+    for (final module in modules)
+      if (module.enabled) ...module.hostname,
+  }.toList();
   rawConfig['mitm'] = {
     ...realPatchConfig.mitm.coreJson(
-      MitmRules(hostname: realPatchConfig.mitm.hostname),
+      MitmRules(hostname: mitmHostname),
       isAndroid: os == 'android',
     ),
     if (realPatchConfig.mitm.enable) ...{
