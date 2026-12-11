@@ -128,6 +128,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// a merged [22] with a synced overlay[0] means the merge never left
   /// the app, and a synced overlay[22] with `mitm=false` on-device means
   /// the break is past the sync, in the extension or the Core.
+  ///
+  /// And the MITM authority the built config carries (`; auth:
+  /// decrypt-tls=true, fp=XXXXXXXX, mitm=on`): the trust gate is the one
+  /// thing that blocks ALL 443 decryption regardless of the hostname list
+  /// (the Core's `match_tcp` returns false without authority), so a
+  /// `fp=none` here with `mitm=false` on-device means the break is the
+  /// trust gate, not the merge or the sync.
   Future<void> _logMitmModuleStatus() async {
     // Only ask when the Core is actually connected. CoreClient.call waits
     // for the transport (a 10s timer) before it answers, and in tests that
@@ -144,6 +151,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
       }
       final merged = await _mergedMitmHostnames();
       final synced = await _syncedMitmHostnames();
+      final auth = mitmAuthSummary(ref.read(patchClashConfigProvider).mitm);
       final status = modules.map((module) {
         final parts = <String>['${module.name}:inForce=${module.inForce}'];
         if (module.problem != null) {
@@ -156,7 +164,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         return parts.join(',');
       }).join('; ');
       commonPrint.log(
-        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}',
+        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}; auth: $auth',
       );
     } catch (error) {
       commonPrint.log(

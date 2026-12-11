@@ -52,6 +52,23 @@ class MitmCa extends _$MitmCa {
 @Riverpod(keepAlive: true)
 MitmTrustStore? mitmTrustStore(Ref ref) => mitmTrustStoreForPlatform();
 
+/// The MITM authority the built config carries, for the `MITM module
+/// status:` log line: whether the Core may decrypt TLS at all, which CA
+/// fingerprint it must match, and whether MITM is on. `decrypt-tls` is
+/// false whenever the trusted fingerprint is missing (and
+/// decrypt-untrusted is off), so a `fp=none` here with `mitm=false`
+/// on-device means the break is the trust gate, not the hostname list.
+/// The fingerprint is shown as its first 8 hex digits, the same prefix
+/// the certificate card shows.
+String mitmAuthSummary(Mitm mitm) {
+  final decryptTls = mitm.decryptUntrusted || mitm.trustedFingerprint != null;
+  final hex = mitm.trustedFingerprint?.replaceAll(':', '') ?? '';
+  final fp = hex.isEmpty
+      ? 'none'
+      : hex.substring(0, hex.length < 8 ? hex.length : 8);
+  return 'decrypt-tls=$decryptTls, fp=$fp, mitm=${mitm.enable ? 'on' : 'off'}';
+}
+
 /// Whether this device trusts the CA. A check records the CA it found
 /// trusted, which is the one the Core decrypts HTTPS with.
 @Riverpod(keepAlive: true)
@@ -82,7 +99,15 @@ class MitmTrustState extends _$MitmTrustState {
   }
 
   void _record(MitmCertificate? ca, MitmTrustCheck check) {
-    final trusted = check.trust == MitmTrust.ready ? ca?.fingerprint : null;
+    // A check that never saw a CA says nothing about the trust of the CA
+    // the device already trusts: the Core may simply not have reported it
+    // yet (the missing-CA-card case). Clearing the stored fingerprint on
+    // that basis permanently disables decryption — `decrypt-tls` is false
+    // without a fingerprint — until a later check happens to see the CA
+    // again. Keep the last known fingerprint instead; only a CA that was
+    // presented and found untrusted clears it.
+    if (ca == null) return;
+    final trusted = check.trust == MitmTrust.ready ? ca.fingerprint : null;
     if (ref.read(patchClashConfigProvider).mitm.trustedFingerprint == trusted) {
       return;
     }
