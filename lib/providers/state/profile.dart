@@ -143,10 +143,21 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
       script = normal.script;
     }
   }
+  // The `[MITM] hostname` entries of each enabled module, parsed from the
+  // module files on disk. The Core read is the validated source, but when
+  // it fails the merge would silently add nothing (v0.1.51); the local
+  // parse is the fallback that keeps the decrypt list populated.
+  final installedModules = await installedMitmModules ?? const [];
+  final readModules = await mitmModules;
+  final localHostnames = <int, List<String>>{};
+  for (final module in installedModules.where((module) => module.enabled)) {
+    localHostnames[module.id] = await mitmModuleHostnamesLocal(module);
+  }
   return SetupState(
     mitmModules: mitmModuleSourcesOf(
-      await installedMitmModules ?? const [],
-      await mitmModules,
+      installedModules,
+      readModules,
+      localHostnames: localHostnames,
     ),
     clashProviders: clashProviders,
     profileProviders: profileProviders,
@@ -167,20 +178,37 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
 /// Every installed module, so that the Core keeps the files of those off.
 List<MitmModuleSource> mitmModuleSourcesOf(
   List<MitmModule> installed,
-  List<({MitmModule module, MitmModuleDetails details})> read,
-) {
+  List<({MitmModule module, MitmModuleDetails details})> read, {
+  Map<int, List<String>> localHostnames = const {},
+}) {
   final reads = {for (final (:module, :details) in read) module.id: details};
   return [
     for (final module in installed)
-      mitmModuleSourceOf(module, reads[module.id]),
+      mitmModuleSourceOf(
+        module,
+        reads[module.id],
+        localHostnames: localHostnames[module.id] ?? const [],
+      ),
   ];
 }
 
 MitmModuleSource mitmModuleSourceOf(
   MitmModule module,
-  MitmModuleDetails? details,
-) {
+  MitmModuleDetails? details, {
+  List<String> localHostnames = const [],
+}) {
   final read = details?.read;
+  // The module's [MITM] hostname entries: the setup-time Core read when it
+  // is available, else the entries parsed from the module file itself.
+  // Rows with an issue are skipped; excluded rows keep their `-` prefix.
+  // When the setup-time Core read failed there are no rows at all, so the
+  // file parse is the fallback: without it the merge silently adds nothing
+  // and the module never decrypts, even though it is on and in force.
+  final coreHostname = [
+    for (final row in details?.hostRows ?? const <MitmHostRow>[])
+      if (row.issue == null)
+        row.exclude ? '-${row.host}' : row.host,
+  ];
   return MitmModuleSource(
     name: '${module.id}',
     path: '$mitmModulesDirectoryName/${module.fileName}',
@@ -203,14 +231,9 @@ MitmModuleSource mitmModuleSourceOf(
     enabled: module.enabled,
     policies: read?.namedPolicies ?? const {},
     network: read?.network ?? const {},
-    // The module's [MITM] hostname entries, merged into the profile's
-    // mitm.hostname at config build time (see MitmModuleSource.hostname).
-    // Rows with an issue are skipped; excluded rows keep their `-` prefix.
-    hostname: [
-      for (final row in details?.hostRows ?? const <MitmHostRow>[])
-        if (row.issue == null)
-          row.exclude ? '-${row.host}' : row.host,
-    ],
+    // Merged into the profile's mitm.hostname at config build time (see
+    // MitmModuleSource.hostname).
+    hostname: coreHostname.isNotEmpty ? coreHostname : localHostnames,
   );
 }
 

@@ -170,4 +170,44 @@ void main() {
       [('1', true), ('2', true), ('3', false)],
     );
   });
+
+  test('a module whose Core read failed still gets its file hostnames', () {
+    final at = DateTime(2026);
+    final on = MitmModule(id: 1, name: 'On', lastUpdateTime: at);
+    final unread = MitmModule(id: 2, name: 'Unread', lastUpdateTime: at);
+    // `on` read fine, so its Core rows win over the file parse; `unread`
+    // has no Core read at all, so it falls back to the file entries. A
+    // failed read must not silently drop the decrypt list: that is what
+    // left BodianMusic undecrypted on v0.1.51 in one run while it worked
+    // in the next.
+    final onDetails = moduleDetails(
+      '[MITM]\nhostname = a.test, -skip.test, bad x',
+      moduleRead(
+        views: {
+          'hostname': [
+            lineEntry(
+              1,
+              const MitmLineView.hosts(
+                entries: [
+                  MitmHostEntry(host: 'a.test'),
+                  MitmHostEntry(host: 'skip.test', exclude: true),
+                  MitmHostEntry(host: 'bad x', reason: 'Unsupported'),
+                ],
+              ),
+            ),
+          ],
+        },
+      ),
+    );
+    final sources = mitmModuleSourcesOf(
+      [on, unread],
+      [(module: on, details: onDetails)],
+      localHostnames: {
+        1: ['file.test'],
+        2: ['bd-api.kuwo.cn', '*.kuwo.*'],
+      },
+    );
+    expect(sources[0].hostname, ['a.test', '-skip.test']);
+    expect(sources[1].hostname, ['bd-api.kuwo.cn', '*.kuwo.*']);
+  });
 }

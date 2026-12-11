@@ -482,6 +482,58 @@ MitmModuleDetails mitmModuleDetailsOf(
   );
 }
 
+/// The `[MITM] hostname` entries of a module file, read straight from its
+/// text. The setup-time Core read is the validated source, but it is racy:
+/// when it fails the module is skipped from the read list and
+/// `mitmModuleSourceOf` sees no hostnames, so the config-build merge adds
+/// nothing and the module never decrypts even though it is on and in force
+/// (on-device: v0.1.51 merged BodianMusic's hostnames in one run and
+/// silently added nothing in the next, so the splash ad came back). The
+/// file text is already on disk, so parsing it here gives a fallback that
+/// never depends on the Core answering at setup time. `%APPEND%` /
+/// `%INSERT%` are directives, not hosts, so they are stripped; a `-`
+/// prefix (an excluded host) is kept, as are ports and wildcards.
+List<String> mitmHostnamesFromText(String source) {
+  final lines = source.split(RegExp(r'\r\n|\r|\n'));
+  var inMitm = false;
+  final hostnames = <String>[];
+  for (final raw in lines) {
+    final line = raw.trim();
+    if (line.startsWith('[')) {
+      inMitm = line.toLowerCase() == '[mitm]';
+      continue;
+    }
+    if (!inMitm) continue;
+    final match = RegExp(
+      r'^hostname\s*=\s*(.*)$',
+      caseSensitive: false,
+    ).firstMatch(line);
+    if (match == null) continue;
+    final value = match
+        .group(1)!
+        .replaceAll(RegExp(r'%append%|%insert%', caseSensitive: false), '');
+    for (final entry in value.split(',')) {
+      final host = entry.trim();
+      if (host.isNotEmpty) hostnames.add(host);
+    }
+  }
+  return hostnames;
+}
+
+/// A module's `[MITM] hostname` entries from its file on disk. Never
+/// throws: a missing or unreadable file just means no fallback hostnames.
+Future<List<String>> mitmModuleHostnamesLocal(MitmModule module) async {
+  try {
+    final text = await compute<String, String>(
+      _readModuleText,
+      join(await appPath.mitmModulesDirPath, module.fileName),
+    );
+    return mitmHostnamesFromText(text);
+  } catch (_) {
+    return const [];
+  }
+}
+
 /// A module that fails to read adds nothing, so the VPN can still start.
 @riverpod
 Future<List<({MitmModule module, MitmModuleDetails details})>>

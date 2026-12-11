@@ -1353,7 +1353,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
       // Core will read: visible in the exported log, so a module that
       // stays off can be traced to the YAML or to the sync, not guessed.
       commonPrint.log(
-        'MITM modules: ${setupModules.map((module) => '${module.name}:${module.enabled ? 'on' : 'off'}').join(', ')}; '
+        'MITM modules: ${setupModules.map((module) => '${module.name}:${module.enabled ? 'on' : 'off'}[${module.hostname.length}]').join(', ')}; '
         'sync module files: ${mitmSync?.moduleFiles.length ?? 0}',
       );
     }

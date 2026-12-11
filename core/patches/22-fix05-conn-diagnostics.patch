@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index aaa066bd..acb726d1 100644
+index aaa066b..5ab34a9 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -32,6 +32,13 @@ mod tun;
@@ -10,7 +10,7 @@ index aaa066bd..acb726d1 100644
 +/// that made it: the pinned upstream commit and the patch set applied on top.
 +/// Update both on every core rebase or patch-set change; the pin must match
 +/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
-+const CORE_PIN: &str = "999a740b";
++const CORE_PIN: &str = "17a674fd";
 +const PATCHES: &str = "01-22";
 +
  /// What the process that embeds the core knows and the core cannot find out.
@@ -35,7 +35,7 @@ index aaa066bd..acb726d1 100644
      }
  
 diff --git a/crates/api/src/convert.rs b/crates/api/src/convert.rs
-index 4499ef1c..d2f54de2 100644
+index c35288c..bca989b 100644
 --- a/crates/api/src/convert.rs
 +++ b/crates/api/src/convert.rs
 @@ -3,8 +3,9 @@ use std::sync::atomic::Ordering;
@@ -59,18 +59,18 @@ index 4499ef1c..d2f54de2 100644
 -    DnsQueryResult, DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features,
 -    GeneralChange, GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo,
 -    ProviderKind, ProxyState, ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth,
--    UsageBatch, UsageEntry, Warning,
+-    UsageBatch, UsageEntry, Warning, WarningSubject,
 +    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndDirection, ConnectionEndReason,
 +    ConnectionEndStage, ConnectionFailure, ConnectionFailureKind, ConnectionInfo,
 +    ConnectionStageBytes, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry, DnsQueryResult,
 +    DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features, GeneralChange,
 +    GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo, ProviderKind, ProxyState,
 +    ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth, UsageBatch, UsageEntry,
-+    Warning,
++    Warning, WarningSubject,
  };
  use serde_json::Value;
  use time::OffsetDateTime;
-@@ -222,12 +224,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
+@@ -229,12 +231,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
          rule_index: record.rule_index,
          upload: record.upload.load(Ordering::Relaxed),
          download: record.download.load(Ordering::Relaxed),
@@ -126,7 +126,7 @@ index 4499ef1c..d2f54de2 100644
  fn connection_timing(timing: &ConnTiming) -> Option<ConnectionTiming> {
      Some(ConnectionTiming {
          accepted: unix_millis(timing.accepted()?),
-@@ -258,6 +303,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
+@@ -265,6 +310,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
          },
          ended_at: unix_millis(end.at),
          message: end.message.clone(),
@@ -145,7 +145,7 @@ index 4499ef1c..d2f54de2 100644
  }
  
 diff --git a/crates/common/src/conn.rs b/crates/common/src/conn.rs
-index 028ac07c..f63ed2bd 100644
+index 028ac07..f63ed2b 100644
 --- a/crates/common/src/conn.rs
 +++ b/crates/common/src/conn.rs
 @@ -6,7 +6,7 @@ use std::time::SystemTime;
@@ -257,10 +257,10 @@ index 028ac07c..f63ed2bd 100644
          self.closed.load(Ordering::Relaxed)
      }
 diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
-index 70b1f3c5..ddbf4ffa 100644
+index 2eeb8b6..8e0261a 100644
 --- a/crates/common/src/lib.rs
 +++ b/crates/common/src/lib.rs
-@@ -83,7 +83,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
+@@ -84,7 +84,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
  pub use timing::{ConnStep, ConnTiming};
  
  #[cfg(feature = "io")]
@@ -272,7 +272,7 @@ index 70b1f3c5..ddbf4ffa 100644
  pub use error::{CoreError, Joined, io_error, is_refused, no_retry, shared};
  #[cfg(feature = "io")]
 diff --git a/crates/common/src/timing.rs b/crates/common/src/timing.rs
-index c6d5dc37..952d560f 100644
+index c6d5dc3..952d560 100644
 --- a/crates/common/src/timing.rs
 +++ b/crates/common/src/timing.rs
 @@ -39,6 +39,9 @@ impl ConnStep {
@@ -337,284 +337,8 @@ index c6d5dc37..952d560f 100644
          }
      }
  }
-diff --git a/crates/net/src/relay.rs b/crates/net/src/relay.rs
-index 08adefb6..2b18995a 100644
---- a/crates/net/src/relay.rs
-+++ b/crates/net/src/relay.rs
-@@ -19,10 +19,15 @@ const TCP_BATCH_BUFFERS: usize = 8;
- const ATTACHED_REPORT: Duration = Duration::from_secs(1);
- 
- /// Receives every chunk as it is written; the caller adds it to an atomic counter.
--/// Upload is the first stream's bytes going to the second.
-+/// Upload is the first stream's bytes going to the second. The `*_read` callbacks
-+/// fire where a half reads its source, so a stalled connection shows whether its
-+/// bytes never arrived or never went out; a meter that only totals writes leaves
-+/// them at their no-op default.
- pub trait Meter: Send + Sync {
-     fn on_upload(&self, bytes: u64);
-     fn on_download(&self, bytes: u64);
-+    fn on_upload_read(&self, _bytes: u64) {}
-+    fn on_download_read(&self, _bytes: u64) {}
- }
- 
- #[derive(Debug)]
-@@ -41,6 +46,8 @@ pub struct RelayOutcome {
-     /// either direction finished, or ran attached to a stack that reports only the whole
-     /// connection.
-     pub first_finished: Option<Direction>,
-+    /// The half whose read or write failed; `None` unless `end` is an error from one half.
-+    pub failed_direction: Option<Direction>,
- }
- 
- #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -130,6 +137,34 @@ enum Phase {
-     Finished,
- }
- 
-+/// What one half charges: bytes read from its source and bytes written to its
-+/// destination. A splice or direct move reads and writes in one step, so it charges
-+/// both.
-+struct HalfMeter<'a> {
-+    meter: &'a dyn Meter,
-+    direction: Direction,
-+}
-+
-+impl<'a> HalfMeter<'a> {
-+    fn new(meter: &'a dyn Meter, direction: Direction) -> Self {
-+        HalfMeter { meter, direction }
-+    }
-+
-+    fn read(&self, bytes: u64) {
-+        match self.direction {
-+            Direction::Upload => self.meter.on_upload_read(bytes),
-+            Direction::Download => self.meter.on_download_read(bytes),
-+        }
-+    }
-+
-+    fn write(&self, bytes: u64) {
-+        match self.direction {
-+            Direction::Upload => self.meter.on_upload(bytes),
-+            Direction::Download => self.meter.on_download(bytes),
-+        }
-+    }
-+}
-+
- struct Half {
-     buffer: Option<StreamBuffer>,
-     read_queue: VecDeque<StreamBuffer>,
-@@ -178,6 +213,7 @@ impl Half {
-         cx: &mut Context<'_>,
-         socket: &tokio::net::TcpStream,
-         options: ReadBufferOptions,
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<StreamBuffer>> {
-         loop {
-             ready!(socket.poll_read_ready(cx))?;
-@@ -205,6 +241,9 @@ impl Half {
-                 Ok(0) => return Poll::Ready(Ok(StreamBuffer::default())),
-                 Ok(filled) => filled,
-             };
-+            // Every buffer this read filled counts, queued ones included: they were
-+            // all read from the socket here, and only the front one goes out now.
-+            meter.read(filled as u64);
-             for mut buffer in buffers.into_iter().take(slots) {
-                 let capacity = buffer.spare_mut().len();
-                 let take = filled.min(capacity);
-@@ -266,7 +305,7 @@ impl Half {
-         cx: &mut Context<'_>,
-         src: &TcpStream,
-         dst: &TcpStream,
--        meter: &dyn Fn(u64),
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<Moved>> {
-         if matches!(self.bulk, Bulk::Unused) {
-             self.bulk = match SplicePipe::new() {
-@@ -284,7 +323,9 @@ impl Half {
-                     Ok(0) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
-                     Ok(moved) => {
-                         self.total += moved as u64;
--                        meter(moved as u64);
-+                        // A splice moves the bytes in one step: read and written together.
-+                        meter.read(moved as u64);
-+                        meter.write(moved as u64);
-                         return Poll::Ready(Ok(Moved::Some));
-                     }
-                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
-@@ -332,13 +373,15 @@ impl Half {
-         }
-     }
- 
--    fn record_direct_io(&mut self, moved: usize, meter: &dyn Fn(u64)) -> DirectStep {
-+    fn record_direct_io(&mut self, moved: usize, meter: &HalfMeter<'_>) -> DirectStep {
-         if moved == 0 {
-             self.phase = Phase::ReadDone;
-             return DirectStep::Continue;
-         }
-         self.total += moved as u64;
--        meter(moved as u64);
-+        // A direct move reads and writes in one step.
-+        meter.read(moved as u64);
-+        meter.write(moved as u64);
-         DirectStep::Progress
-     }
- 
-@@ -347,7 +390,7 @@ impl Half {
-         cx: &mut Context<'_>,
-         reader: &mut R,
-         writer: &mut W,
--        meter: &dyn Fn(u64),
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<DirectStep>>
-     where
-         R: Stream + ?Sized,
-@@ -388,7 +431,7 @@ impl Half {
-     fn poll_queue_tcp(
-         &mut self,
-         cx: &mut Context<'_>,
--        meter: &dyn Fn(u64),
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<Step>> {
-         // An accepted buffered write does no socket I/O, so it must charge its own budget.
-         let budget = ready!(poll_proceed(cx));
-@@ -402,7 +445,7 @@ impl Half {
-         self.remaining = 0;
-         self.total += written as u64;
-         self.need_flush = true;
--        meter(written as u64);
-+        meter.write(written as u64);
-         budget.made_progress();
-         Poll::Ready(Ok(Step::Progress))
-     }
-@@ -411,7 +454,7 @@ impl Half {
-         &mut self,
-         cx: &mut Context<'_>,
-         writer: &mut W,
--        meter: &dyn Fn(u64),
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<Option<Step>>> {
-         if !self.queued.is_empty() {
-             ready!(self.drain(cx, writer))?;
-@@ -427,7 +470,7 @@ impl Half {
-             .ok_or(io::ErrorKind::InvalidData)?;
-         self.total += written as u64;
-         self.need_flush = true;
--        meter(written as u64);
-+        meter.write(written as u64);
-         if self.remaining == 0 {
-             if !buffer.is_empty() {
-                 return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
-@@ -455,6 +498,7 @@ impl Half {
-         cx: &mut Context<'_>,
-         reader: &mut R,
-         writer: &mut W,
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<()>>
-     where
-         R: Stream + ?Sized,
-@@ -478,7 +522,7 @@ impl Half {
-         };
-         let vectored = socket.is_some();
-         let result = if let Some(socket) = socket {
--            self.poll_read_vectored(cx, socket, options)
-+            self.poll_read_vectored(cx, socket, options, meter)
-         } else {
-             reader.poll_read_buffer(cx, options)
-         };
-@@ -498,7 +542,9 @@ impl Half {
-             Poll::Ready(Ok(buffer)) if buffer.is_empty() => self.phase = Phase::ReadDone,
-             Poll::Ready(Ok(buffer)) => {
-                 if !vectored {
-+                    // A vectored read already charged every buffer it filled.
-                     self.read_was_full = buffer.tailroom() == requirements.rear;
-+                    meter.read(buffer.len() as u64);
-                 }
-                 self.remaining = buffer.len();
-                 self.buffer = Some(buffer);
-@@ -512,7 +558,7 @@ impl Half {
-         cx: &mut Context<'_>,
-         reader: &mut R,
-         writer: &mut W,
--        meter: &dyn Fn(u64),
-+        meter: &HalfMeter<'_>,
-     ) -> Poll<io::Result<Step>>
-     where
-         R: Stream + ?Sized,
-@@ -560,7 +606,7 @@ impl Half {
-             if self.read_done() {
-                 return self.poll_finish(cx, writer);
-             }
--            ready!(self.poll_read_next(cx, reader, writer))?;
-+            ready!(self.poll_read_next(cx, reader, writer, meter))?;
-         }
-     }
- }
-@@ -640,9 +686,12 @@ fn report(handover: &Handover, up: &mut Half, down: &mut Half, meter: &dyn Meter
-         download.saturating_sub(down.total),
-     );
-     if new_up > 0 {
-+        // The stack moved the bytes end to end: read and written together.
-+        meter.on_upload_read(new_up);
-         meter.on_upload(new_up);
-     }
-     if new_down > 0 {
-+        meter.on_download_read(new_down);
-         meter.on_download(new_down);
-     }
-     up.total = upload;
-@@ -661,12 +710,13 @@ pub async fn relay(
-     let (mut a, mut b) = (Some(a), Some(b));
-     let (mut up, mut down) = (Half::new(), Half::new());
-     let mut cancelled = pin!(cancel.cancelled());
--    let on_upload = |bytes| meter.on_upload(bytes);
--    let on_download = |bytes| meter.on_download(bytes);
-+    let up_meter = HalfMeter::new(meter, Direction::Upload);
-+    let down_meter = HalfMeter::new(meter, Direction::Download);
-     let mut attached: Option<Handover> = None;
-     let mut attach_off = false;
-     let mut ticker: Option<Pin<Box<Sleep>>> = None;
-     let mut first_finished = None;
-+    let mut failed_direction = None;
- 
-     let end = poll_fn(|cx| {
-         if cancelled.as_mut().poll(cx).is_ready() {
-@@ -719,8 +769,11 @@ pub async fn relay(
-             };
-             let mut progressed = false;
-             if !up.finished() {
--                match up.poll(cx, &mut *a, &mut *b, &on_upload) {
--                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
-+                match up.poll(cx, &mut *a, &mut *b, &up_meter) {
-+                    Poll::Ready(Err(err)) => {
-+                        failed_direction = Some(Direction::Upload);
-+                        return Poll::Ready(RelayEnd::Error(err));
-+                    }
-                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
-                     Poll::Ready(Ok(Step::Finished)) => {
-                         first_finished.get_or_insert(Direction::Upload);
-@@ -729,8 +782,11 @@ pub async fn relay(
-                 }
-             }
-             if !down.finished() {
--                match down.poll(cx, &mut *b, &mut *a, &on_download) {
--                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
-+                match down.poll(cx, &mut *b, &mut *a, &down_meter) {
-+                    Poll::Ready(Err(err)) => {
-+                        failed_direction = Some(Direction::Download);
-+                        return Poll::Ready(RelayEnd::Error(err));
-+                    }
-                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
-                     Poll::Ready(Ok(Step::Finished)) => {
-                         first_finished.get_or_insert(Direction::Download);
-@@ -757,6 +813,7 @@ pub async fn relay(
-         download: down.total,
-         end,
-         first_finished,
-+        failed_direction,
-     }
- }
- 
 diff --git a/crates/net/src/relay/tests.rs b/crates/net/src/relay/tests.rs
-index ba76d247..b418bf4e 100644
+index ba76d24..b418bf4 100644
 --- a/crates/net/src/relay/tests.rs
 +++ b/crates/net/src/relay/tests.rs
 @@ -11,6 +11,8 @@ use super::*;
@@ -1050,8 +774,284 @@ index ba76d247..b418bf4e 100644
      #[cfg(any(target_os = "linux", target_os = "android"))]
      assert!(matches!(half.bulk, Bulk::Pipe(_)));
  }
+diff --git a/crates/net/src/relay.rs b/crates/net/src/relay.rs
+index 08adefb..2b18995 100644
+--- a/crates/net/src/relay.rs
++++ b/crates/net/src/relay.rs
+@@ -19,10 +19,15 @@ const TCP_BATCH_BUFFERS: usize = 8;
+ const ATTACHED_REPORT: Duration = Duration::from_secs(1);
+ 
+ /// Receives every chunk as it is written; the caller adds it to an atomic counter.
+-/// Upload is the first stream's bytes going to the second.
++/// Upload is the first stream's bytes going to the second. The `*_read` callbacks
++/// fire where a half reads its source, so a stalled connection shows whether its
++/// bytes never arrived or never went out; a meter that only totals writes leaves
++/// them at their no-op default.
+ pub trait Meter: Send + Sync {
+     fn on_upload(&self, bytes: u64);
+     fn on_download(&self, bytes: u64);
++    fn on_upload_read(&self, _bytes: u64) {}
++    fn on_download_read(&self, _bytes: u64) {}
+ }
+ 
+ #[derive(Debug)]
+@@ -41,6 +46,8 @@ pub struct RelayOutcome {
+     /// either direction finished, or ran attached to a stack that reports only the whole
+     /// connection.
+     pub first_finished: Option<Direction>,
++    /// The half whose read or write failed; `None` unless `end` is an error from one half.
++    pub failed_direction: Option<Direction>,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -130,6 +137,34 @@ enum Phase {
+     Finished,
+ }
+ 
++/// What one half charges: bytes read from its source and bytes written to its
++/// destination. A splice or direct move reads and writes in one step, so it charges
++/// both.
++struct HalfMeter<'a> {
++    meter: &'a dyn Meter,
++    direction: Direction,
++}
++
++impl<'a> HalfMeter<'a> {
++    fn new(meter: &'a dyn Meter, direction: Direction) -> Self {
++        HalfMeter { meter, direction }
++    }
++
++    fn read(&self, bytes: u64) {
++        match self.direction {
++            Direction::Upload => self.meter.on_upload_read(bytes),
++            Direction::Download => self.meter.on_download_read(bytes),
++        }
++    }
++
++    fn write(&self, bytes: u64) {
++        match self.direction {
++            Direction::Upload => self.meter.on_upload(bytes),
++            Direction::Download => self.meter.on_download(bytes),
++        }
++    }
++}
++
+ struct Half {
+     buffer: Option<StreamBuffer>,
+     read_queue: VecDeque<StreamBuffer>,
+@@ -178,6 +213,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         socket: &tokio::net::TcpStream,
+         options: ReadBufferOptions,
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<StreamBuffer>> {
+         loop {
+             ready!(socket.poll_read_ready(cx))?;
+@@ -205,6 +241,9 @@ impl Half {
+                 Ok(0) => return Poll::Ready(Ok(StreamBuffer::default())),
+                 Ok(filled) => filled,
+             };
++            // Every buffer this read filled counts, queued ones included: they were
++            // all read from the socket here, and only the front one goes out now.
++            meter.read(filled as u64);
+             for mut buffer in buffers.into_iter().take(slots) {
+                 let capacity = buffer.spare_mut().len();
+                 let take = filled.min(capacity);
+@@ -266,7 +305,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         src: &TcpStream,
+         dst: &TcpStream,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Moved>> {
+         if matches!(self.bulk, Bulk::Unused) {
+             self.bulk = match SplicePipe::new() {
+@@ -284,7 +323,9 @@ impl Half {
+                     Ok(0) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
+                     Ok(moved) => {
+                         self.total += moved as u64;
+-                        meter(moved as u64);
++                        // A splice moves the bytes in one step: read and written together.
++                        meter.read(moved as u64);
++                        meter.write(moved as u64);
+                         return Poll::Ready(Ok(Moved::Some));
+                     }
+                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+@@ -332,13 +373,15 @@ impl Half {
+         }
+     }
+ 
+-    fn record_direct_io(&mut self, moved: usize, meter: &dyn Fn(u64)) -> DirectStep {
++    fn record_direct_io(&mut self, moved: usize, meter: &HalfMeter<'_>) -> DirectStep {
+         if moved == 0 {
+             self.phase = Phase::ReadDone;
+             return DirectStep::Continue;
+         }
+         self.total += moved as u64;
+-        meter(moved as u64);
++        // A direct move reads and writes in one step.
++        meter.read(moved as u64);
++        meter.write(moved as u64);
+         DirectStep::Progress
+     }
+ 
+@@ -347,7 +390,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<DirectStep>>
+     where
+         R: Stream + ?Sized,
+@@ -388,7 +431,7 @@ impl Half {
+     fn poll_queue_tcp(
+         &mut self,
+         cx: &mut Context<'_>,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Step>> {
+         // An accepted buffered write does no socket I/O, so it must charge its own budget.
+         let budget = ready!(poll_proceed(cx));
+@@ -402,7 +445,7 @@ impl Half {
+         self.remaining = 0;
+         self.total += written as u64;
+         self.need_flush = true;
+-        meter(written as u64);
++        meter.write(written as u64);
+         budget.made_progress();
+         Poll::Ready(Ok(Step::Progress))
+     }
+@@ -411,7 +454,7 @@ impl Half {
+         &mut self,
+         cx: &mut Context<'_>,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Option<Step>>> {
+         if !self.queued.is_empty() {
+             ready!(self.drain(cx, writer))?;
+@@ -427,7 +470,7 @@ impl Half {
+             .ok_or(io::ErrorKind::InvalidData)?;
+         self.total += written as u64;
+         self.need_flush = true;
+-        meter(written as u64);
++        meter.write(written as u64);
+         if self.remaining == 0 {
+             if !buffer.is_empty() {
+                 return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
+@@ -455,6 +498,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<()>>
+     where
+         R: Stream + ?Sized,
+@@ -478,7 +522,7 @@ impl Half {
+         };
+         let vectored = socket.is_some();
+         let result = if let Some(socket) = socket {
+-            self.poll_read_vectored(cx, socket, options)
++            self.poll_read_vectored(cx, socket, options, meter)
+         } else {
+             reader.poll_read_buffer(cx, options)
+         };
+@@ -498,7 +542,9 @@ impl Half {
+             Poll::Ready(Ok(buffer)) if buffer.is_empty() => self.phase = Phase::ReadDone,
+             Poll::Ready(Ok(buffer)) => {
+                 if !vectored {
++                    // A vectored read already charged every buffer it filled.
+                     self.read_was_full = buffer.tailroom() == requirements.rear;
++                    meter.read(buffer.len() as u64);
+                 }
+                 self.remaining = buffer.len();
+                 self.buffer = Some(buffer);
+@@ -512,7 +558,7 @@ impl Half {
+         cx: &mut Context<'_>,
+         reader: &mut R,
+         writer: &mut W,
+-        meter: &dyn Fn(u64),
++        meter: &HalfMeter<'_>,
+     ) -> Poll<io::Result<Step>>
+     where
+         R: Stream + ?Sized,
+@@ -560,7 +606,7 @@ impl Half {
+             if self.read_done() {
+                 return self.poll_finish(cx, writer);
+             }
+-            ready!(self.poll_read_next(cx, reader, writer))?;
++            ready!(self.poll_read_next(cx, reader, writer, meter))?;
+         }
+     }
+ }
+@@ -640,9 +686,12 @@ fn report(handover: &Handover, up: &mut Half, down: &mut Half, meter: &dyn Meter
+         download.saturating_sub(down.total),
+     );
+     if new_up > 0 {
++        // The stack moved the bytes end to end: read and written together.
++        meter.on_upload_read(new_up);
+         meter.on_upload(new_up);
+     }
+     if new_down > 0 {
++        meter.on_download_read(new_down);
+         meter.on_download(new_down);
+     }
+     up.total = upload;
+@@ -661,12 +710,13 @@ pub async fn relay(
+     let (mut a, mut b) = (Some(a), Some(b));
+     let (mut up, mut down) = (Half::new(), Half::new());
+     let mut cancelled = pin!(cancel.cancelled());
+-    let on_upload = |bytes| meter.on_upload(bytes);
+-    let on_download = |bytes| meter.on_download(bytes);
++    let up_meter = HalfMeter::new(meter, Direction::Upload);
++    let down_meter = HalfMeter::new(meter, Direction::Download);
+     let mut attached: Option<Handover> = None;
+     let mut attach_off = false;
+     let mut ticker: Option<Pin<Box<Sleep>>> = None;
+     let mut first_finished = None;
++    let mut failed_direction = None;
+ 
+     let end = poll_fn(|cx| {
+         if cancelled.as_mut().poll(cx).is_ready() {
+@@ -719,8 +769,11 @@ pub async fn relay(
+             };
+             let mut progressed = false;
+             if !up.finished() {
+-                match up.poll(cx, &mut *a, &mut *b, &on_upload) {
+-                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
++                match up.poll(cx, &mut *a, &mut *b, &up_meter) {
++                    Poll::Ready(Err(err)) => {
++                        failed_direction = Some(Direction::Upload);
++                        return Poll::Ready(RelayEnd::Error(err));
++                    }
+                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
+                     Poll::Ready(Ok(Step::Finished)) => {
+                         first_finished.get_or_insert(Direction::Upload);
+@@ -729,8 +782,11 @@ pub async fn relay(
+                 }
+             }
+             if !down.finished() {
+-                match down.poll(cx, &mut *b, &mut *a, &on_download) {
+-                    Poll::Ready(Err(err)) => return Poll::Ready(RelayEnd::Error(err)),
++                match down.poll(cx, &mut *b, &mut *a, &down_meter) {
++                    Poll::Ready(Err(err)) => {
++                        failed_direction = Some(Direction::Download);
++                        return Poll::Ready(RelayEnd::Error(err));
++                    }
+                     Poll::Ready(Ok(Step::Progress)) => progressed = true,
+                     Poll::Ready(Ok(Step::Finished)) => {
+                         first_finished.get_or_insert(Direction::Download);
+@@ -757,6 +813,7 @@ pub async fn relay(
+         download: down.total,
+         end,
+         first_finished,
++        failed_direction,
+     }
+ }
+ 
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 9e4acbca..9fb648b5 100644
+index 6eb64a0..a7abccc 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
 @@ -84,6 +84,15 @@ dto! {
@@ -1122,7 +1122,7 @@ index 9e4acbca..9fb648b5 100644
      }
  
      pub struct ServiceFault {
-@@ -432,6 +472,25 @@ pub enum ConnectionEndReason {
+@@ -436,6 +476,25 @@ pub enum ConnectionEndReason {
      Failed,
  }
  
@@ -1149,7 +1149,7 @@ index 9e4acbca..9fb648b5 100644
  #[serde(rename_all = "snake_case")]
  pub enum FaultService {
 diff --git a/crates/rpc/src/session.rs b/crates/rpc/src/session.rs
-index 3d62ccec..c36dc87b 100644
+index 3d62cce..c36dc87 100644
 --- a/crates/rpc/src/session.rs
 +++ b/crates/rpc/src/session.rs
 @@ -520,6 +520,8 @@ mod tests {
@@ -1162,7 +1162,7 @@ index 3d62ccec..c36dc87b 100644
                  debug: false,
              }
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index 0c0f3858..5d27b48c 100644
+index cfa073b..2813b5a 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
 @@ -113,6 +113,8 @@ impl ControlService for Mock {
@@ -1175,7 +1175,7 @@ index 0c0f3858..5d27b48c 100644
              debug: self.debug,
          }
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index 1eb38553..ffb390bd 100644
+index 65d303e..b70dbc5 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
 @@ -47,6 +47,11 @@ pub(crate) struct FlowState {
@@ -1199,7 +1199,7 @@ index 1eb38553..ffb390bd 100644
              timing: ConnTiming::start(),
              dns_queries: Vec::new(),
 diff --git a/crates/tunnel/src/smart.rs b/crates/tunnel/src/smart.rs
-index 96f08f0e..c3cfe51e 100644
+index 96f08f0..c3cfe51 100644
 --- a/crates/tunnel/src/smart.rs
 +++ b/crates/tunnel/src/smart.rs
 @@ -32,8 +32,17 @@ impl Meter for SmartMeter<'_> {
@@ -1229,7 +1229,7 @@ index 96f08f0e..c3cfe51e 100644
      }
  
 diff --git a/crates/tunnel/src/table.rs b/crates/tunnel/src/table.rs
-index 1c311045..3a01f1b4 100644
+index 1c31104..3a01f1b 100644
 --- a/crates/tunnel/src/table.rs
 +++ b/crates/tunnel/src/table.rs
 @@ -124,6 +124,11 @@ pub struct Tracked {
@@ -1281,7 +1281,7 @@ index 1c311045..3a01f1b4 100644
          if self.listed.load(Ordering::Acquire)
              && self.table.events.wants_connection_counters()
 diff --git a/crates/tunnel/src/tcp.rs b/crates/tunnel/src/tcp.rs
-index 023126cc..c8c3ccaf 100644
+index ca81e66..6bc9c35 100644
 --- a/crates/tunnel/src/tcp.rs
 +++ b/crates/tunnel/src/tcp.rs
 @@ -12,7 +12,7 @@ use concord_common::stream::PeekedStream;
@@ -1291,9 +1291,9 @@ index 023126cc..c8c3ccaf 100644
 -    EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
 +    DiagDirection, DiagStage, EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
  };
+ use concord_dns::UpstreamLookup;
  use concord_group::Touch;
- use concord_net::{Direction, Meter, RelayEnd, RelayOutcome, relay};
-@@ -42,6 +42,15 @@ impl Meter for TrackedMeter<'_> {
+@@ -45,6 +45,15 @@ impl Meter for TrackedMeter<'_> {
  
      fn on_download(&self, bytes: u64) {
          self.0.downloaded(bytes);
@@ -1309,7 +1309,7 @@ index 023126cc..c8c3ccaf 100644
      }
  }
  
-@@ -104,7 +113,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
+@@ -107,7 +116,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
              None => EndReason::Finished,
          }),
          RelayEnd::Cancelled => ConnEnd::new(EndReason::Core),
@@ -1354,17 +1354,17 @@ index 023126cc..c8c3ccaf 100644
      }
  }
  
-@@ -307,6 +352,9 @@ pub(crate) async fn dial_decided(
+@@ -310,6 +355,9 @@ pub(crate) async fn dial_decided(
      decision: Decision,
  ) -> Result<(BoxStream, Decision), FailedDial> {
      let dst = stream_target(runtime, flow, &decision);
 +    // The record is built after the dial, so the target it was dialed for is kept
 +    // on the flow until then.
 +    flow.dial_target = Some(dst.clone());
-     flow.timing.mark(ConnStep::DialStart);
-     let (dialed, queries) = traced(async {
-         if decision.smart {
-@@ -396,9 +444,31 @@ pub(crate) fn failed_record(
+     dial_to(inner, runtime, flow, decision, dst).await
+ }
+ 
+@@ -409,9 +457,31 @@ pub(crate) fn failed_record(
      let destination = server_host(&decision.leaf.info().addr);
      let record = new_record(flow, decision, destination, None);
      let _ = record.failure.set(ConnFailure::of(error));
@@ -1396,7 +1396,7 @@ index 023126cc..c8c3ccaf 100644
  pub(crate) fn new_record(
      flow: &FlowState,
      decision: &Decision,
-@@ -425,6 +495,9 @@ pub(crate) fn new_record(
+@@ -438,6 +508,9 @@ pub(crate) fn new_record(
      record.rule_index = decision.rule.as_ref().and_then(|rule| rule.index);
      record.timing = flow.timing.clone();
      record.dns_queries = flow.dns_queries.clone().into();
@@ -1406,7 +1406,7 @@ index 023126cc..c8c3ccaf 100644
      Arc::new(record)
  }
  
-@@ -496,6 +569,7 @@ pub(crate) async fn associate_inner(
+@@ -530,6 +603,7 @@ pub(crate) async fn associate_inner(
      let deadline = Instant::now() + DIAL_TIMEOUT;
      flow.timing.mark(ConnStep::DialStart);
      let routed = decision.aim(&flow);
@@ -1414,7 +1414,7 @@ index 023126cc..c8c3ccaf 100644
      let attempt = async {
          let prepared = prepare(runtime, &flow, &mut decision, routed).await?;
          let cx = prepared.dial_cx(&flow, &decision, deadline)?;
-@@ -550,6 +624,7 @@ impl PacketSession for MeteredSession {
+@@ -584,6 +658,7 @@ impl PacketSession for MeteredSession {
          let received = ready!(self.inner.poll_recv(cx, buf));
          if received.is_ok() {
              self.registration.tracked().downloaded(buf.len() as u64);
@@ -1422,7 +1422,7 @@ index 023126cc..c8c3ccaf 100644
          }
          Poll::Ready(received)
      }
-@@ -607,6 +682,7 @@ impl AsyncRead for MeteredStream {
+@@ -641,6 +716,7 @@ impl AsyncRead for MeteredStream {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);
@@ -1430,7 +1430,7 @@ index 023126cc..c8c3ccaf 100644
          }
          Poll::Ready(Ok(()))
      }
-@@ -649,6 +725,9 @@ impl Stream for MeteredStream {
+@@ -683,6 +759,9 @@ impl Stream for MeteredStream {
          let buffer = ready!(self.inner.poll_read_buffer(cx, options))?;
          if !buffer.is_empty() {
              self.registration.tracked().downloaded(buffer.len() as u64);
@@ -1440,7 +1440,7 @@ index 023126cc..c8c3ccaf 100644
          }
          Poll::Ready(Ok(buffer))
      }
-@@ -716,6 +795,7 @@ impl AsyncRead for MeteredRead {
+@@ -750,6 +829,7 @@ impl AsyncRead for MeteredRead {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);
@@ -1449,7 +1449,7 @@ index 023126cc..c8c3ccaf 100644
          Poll::Ready(Ok(()))
      }
 diff --git a/crates/tunnel/src/udp/recv.rs b/crates/tunnel/src/udp/recv.rs
-index ecb0e822..4d0c783e 100644
+index 6354f40..766da7a 100644
 --- a/crates/tunnel/src/udp/recv.rs
 +++ b/crates/tunnel/src/udp/recv.rs
 @@ -147,6 +147,7 @@ pub(super) fn arrived(
@@ -1461,10 +1461,10 @@ index ecb0e822..4d0c783e 100644
  
  /// The address to answer the client from, keeping the flow it answers alive.
 diff --git a/schema/api.json b/schema/api.json
-index 725f99b3..0c4f8c6f 100644
+index cc70434..fc6317c 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -1214,6 +1214,20 @@
+@@ -1225,6 +1225,20 @@
              "$ref": "#/$defs/ServiceFault"
            },
            "description": "Requested services that did not start, as of the last apply, patch, start or stop."
@@ -1485,7 +1485,7 @@ index 725f99b3..0c4f8c6f 100644
          }
        },
        "required": [
-@@ -3628,6 +3642,47 @@
+@@ -3679,6 +3693,47 @@
            "format": "uint64",
            "minimum": 0
          },
@@ -1533,7 +1533,7 @@ index 725f99b3..0c4f8c6f 100644
          "failure": {
            "anyOf": [
              {
-@@ -3680,6 +3735,38 @@
+@@ -3731,6 +3786,38 @@
          "udp"
        ]
      },
@@ -1572,7 +1572,7 @@ index 725f99b3..0c4f8c6f 100644
      "ConnectionFailure": {
        "type": "object",
        "properties": {
-@@ -3878,6 +3965,28 @@
+@@ -3929,6 +4016,28 @@
          "message": {
            "type": "string",
            "description": "The error's text for `timeout`, `reset` and `error`, for display only."
@@ -1601,7 +1601,7 @@ index 725f99b3..0c4f8c6f 100644
          }
        },
        "required": [
-@@ -3901,6 +4010,25 @@
+@@ -3952,6 +4061,25 @@
        ],
        "description": "Why a connection ended. `local`, `remote`: that side finished first. `finished`: both\ndid and nothing tells which first. `core`: the core closed it (`connection.close`, a\nconfig change, a full UDP table, a stop). `failed`: its dial failed, as `failure` says."
      },

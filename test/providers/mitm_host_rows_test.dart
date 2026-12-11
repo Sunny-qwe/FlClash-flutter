@@ -35,4 +35,20 @@ void main() {
     expect(module.hostSearchTexts('排除')[1], 'skip.test\n排除');
     expect(SearchQuery('exc').matchesText(texts[1]), isTrue);
   });
+
+  test('hostnames are parsed from the module file text', () {
+    expect(
+      mitmHostnamesFromText('''
+[MITM]
+hostname = %APPEND% bd-api.kuwo.cn, *.kuwo.*, -skip.test, 39.156.123.46:443
+[Rule]
+DOMAIN-SUFFIX,example.com,Proxy
+'''),
+      ['bd-api.kuwo.cn', '*.kuwo.*', '-skip.test', '39.156.123.46:443'],
+    );
+    // A hostname line outside [MITM] is not a decrypt entry.
+    expect(mitmHostnamesFromText('[Rule]\nhostname = a.test'), isEmpty);
+    // No [MITM] section at all.
+    expect(mitmHostnamesFromText('[Rule]\nDOMAIN,example.com,Proxy'), isEmpty);
+  });
 }
