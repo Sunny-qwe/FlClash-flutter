@@ -175,11 +175,11 @@ void main() {
     final at = DateTime(2026);
     final on = MitmModule(id: 1, name: 'On', lastUpdateTime: at);
     final unread = MitmModule(id: 2, name: 'Unread', lastUpdateTime: at);
-    // `on` read fine, so its Core rows win over the file parse; `unread`
-    // has no Core read at all, so it falls back to the file entries. A
-    // failed read must not silently drop the decrypt list: that is what
-    // left BodianMusic undecrypted on v0.1.51 in one run while it worked
-    // in the next.
+    // `on` read fine, so its Core rows come first and the file entry it
+    // does not cover is appended; `unread` has no Core read at all, so it
+    // gets only the file entries. A failed read must not silently drop
+    // the decrypt list: that is what left BodianMusic undecrypted on
+    // v0.1.51 in one run while it worked in the next.
     final onDetails = moduleDetails(
       '[MITM]\nhostname = a.test, -skip.test, bad x',
       moduleRead(
@@ -207,7 +207,45 @@ void main() {
         2: ['bd-api.kuwo.cn', '*.kuwo.*'],
       },
     );
-    expect(sources[0].hostname, ['a.test', '-skip.test']);
+    expect(sources[0].hostname, ['a.test', '-skip.test', 'file.test']);
     expect(sources[1].hostname, ['bd-api.kuwo.cn', '*.kuwo.*']);
+  });
+
+  test('a partial Core read still gets the file hostnames it missed', () {
+    final at = DateTime(2026);
+    final partial = MitmModule(id: 1, name: 'Partial', lastUpdateTime: at);
+    // The Core read returned only `a.test`, but the file also names
+    // `b.test` and `c.test`: v0.1.52's all-or-nothing fallback dropped
+    // them whenever the Core rows were non-empty but incomplete, so the
+    // module never decrypted those hosts. The union keeps the Core rows
+    // first and appends the file entries the Core did not return.
+    // `bad x` is in the file too, but the Core rejected it, so it is not
+    // re-added.
+    final details = moduleDetails(
+      '[MITM]\nhostname = a.test, bad x',
+      moduleRead(
+        views: {
+          'hostname': [
+            lineEntry(
+              1,
+              const MitmLineView.hosts(
+                entries: [
+                  MitmHostEntry(host: 'a.test'),
+                  MitmHostEntry(host: 'bad x', reason: 'Unsupported'),
+                ],
+              ),
+            ),
+          ],
+        },
+      ),
+    );
+    final sources = mitmModuleSourcesOf(
+      [partial],
+      [(module: partial, details: details)],
+      localHostnames: {
+        1: ['a.test', 'b.test', 'c.test', 'bad x'],
+      },
+    );
+    expect(sources[0].hostname, ['a.test', 'b.test', 'c.test']);
   });
 }

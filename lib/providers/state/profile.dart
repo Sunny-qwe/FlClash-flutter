@@ -144,9 +144,12 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
     }
   }
   // The `[MITM] hostname` entries of each enabled module, parsed from the
-  // module files on disk. The Core read is the validated source, but when
-  // it fails the merge would silently add nothing (v0.1.51); the local
-  // parse is the fallback that keeps the decrypt list populated.
+  // module files on disk. The Core read is the validated source, but it is
+  // racy: when it fails the merge would silently add nothing (v0.1.51),
+  // and when it returns a partial list v0.1.52's all-or-nothing fallback
+  // still dropped the hosts it did not return. `mitmModuleSourceOf`
+  // unions these file entries with the Core rows, so the decrypt list
+  // stays populated either way.
   final installedModules = await installedMitmModules ?? const [];
   final readModules = await mitmModules;
   final localHostnames = <int, List<String>>{};
@@ -198,17 +201,30 @@ MitmModuleSource mitmModuleSourceOf(
   List<String> localHostnames = const [],
 }) {
   final read = details?.read;
-  // The module's [MITM] hostname entries: the setup-time Core read when it
-  // is available, else the entries parsed from the module file itself.
-  // Rows with an issue are skipped; excluded rows keep their `-` prefix.
-  // When the setup-time Core read failed there are no rows at all, so the
-  // file parse is the fallback: without it the merge silently adds nothing
-  // and the module never decrypts, even though it is on and in force.
+  // The module's [MITM] hostname entries: the setup-time Core read is the
+  // validated source, but it is racy and may return a partial list —
+  // on-device v0.1.51 merged BodianMusic's hostnames in one run and
+  // silently added nothing in the next, and v0.1.52's all-or-nothing
+  // fallback still dropped hosts whenever the Core rows were non-empty but
+  // incomplete (the Core rows won entirely, so a file entry the Core read
+  // did not return was lost even though the file is right there). Union
+  // the two: Core rows first (validated), then the entries parsed from the
+  // module file itself that the Core rows do not already cover. Rows with
+  // an issue are skipped, and a file entry the Core rejected is not
+  // re-added: without that the merge would pass entries the Core already
+  // refused. Excluded rows keep their `-` prefix.
+  final hostRows = details?.hostRows ?? const <MitmHostRow>[];
   final coreHostname = [
-    for (final row in details?.hostRows ?? const <MitmHostRow>[])
+    for (final row in hostRows)
       if (row.issue == null)
         row.exclude ? '-${row.host}' : row.host,
   ];
+  // Every host the Core reported, good or rejected: a file entry already
+  // there is a duplicate, and one the Core rejected stays out.
+  final coreSeen = {
+    for (final row in hostRows)
+      row.exclude ? '-${row.host}' : row.host,
+  };
   return MitmModuleSource(
     name: '${module.id}',
     path: '$mitmModulesDirectoryName/${module.fileName}',
@@ -232,8 +248,14 @@ MitmModuleSource mitmModuleSourceOf(
     policies: read?.namedPolicies ?? const {},
     network: read?.network ?? const {},
     // Merged into the profile's mitm.hostname at config build time (see
-    // MitmModuleSource.hostname).
-    hostname: coreHostname.isNotEmpty ? coreHostname : localHostnames,
+    // MitmModuleSource.hostname). A partial Core read no longer drops the
+    // file entries it did not return: they are appended here, so the
+    // decrypt list is the union of both sources.
+    hostname: [
+      ...coreHostname,
+      for (final host in localHostnames)
+        if (!coreSeen.contains(host)) host,
+    ],
   );
 }
 

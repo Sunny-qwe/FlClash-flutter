@@ -103,6 +103,18 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// file sync can both look right while the Core still refuses a module
   /// (unreadable file, duplicate name, unmet requirement), and only the
   /// Core's own status tells which. Best-effort: a failed query only logs.
+  ///
+  /// Also logs what the app merged into the profile's `mitm.hostname` for
+  /// each enabled module (`; merged: BodianMusic[22]:bd-api.kuwo.cn, ...`):
+  /// the count is the decrypt-list entries the config build produced for
+  /// that module, and the host after the colon is the first of them. A
+  /// module in force with `[0]` here means the merge produced nothing for
+  /// it — the decrypt list is empty even though the Core loaded the module
+  /// — which is exactly the v0.1.51/v0.1.52 failure (bd-api.kuwo.cn stayed
+  /// `mitm=false`). This line is in the exported log on every apply and
+  /// tunnel start, unlike the `MITM modules:` line, which only appears
+  /// while `_setupConfig` builds and so is missing from a log exported
+  /// after a plain VPN restart.
   Future<void> _logMitmModuleStatus() async {
     // Only ask when the Core is actually connected. CoreClient.call waits
     // for the transport (a 10s timer) before it answers, and in tests that
@@ -117,24 +129,51 @@ class SetupAction extends _$SetupAction with ServiceListener {
         commonPrint.log('MITM module status: Core reports no modules');
         return;
       }
+      final merged = await _mergedMitmHostnames();
+      final status = modules.map((module) {
+        final parts = <String>['${module.name}:inForce=${module.inForce}'];
+        if (module.problem != null) {
+          parts.add('problem=${module.problem}(${module.problemDetail ?? ''})');
+        }
+        if (module.off != null) parts.add('off=${module.off}');
+        if (module.refusedRules.isNotEmpty) {
+          parts.add('refused=${module.refusedRules.length}');
+        }
+        return parts.join(',');
+      }).join('; ');
       commonPrint.log(
-        'MITM module status: ${modules.map((module) {
-          final parts = <String>['${module.name}:inForce=${module.inForce}'];
-          if (module.problem != null) {
-            parts.add('problem=${module.problem}(${module.problemDetail ?? ''})');
-          }
-          if (module.off != null) parts.add('off=${module.off}');
-          if (module.refusedRules.isNotEmpty) {
-            parts.add('refused=${module.refusedRules.length}');
-          }
-          return parts.join(',');
-        }).join('; ')}',
+        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}',
       );
     } catch (error) {
       commonPrint.log(
         'MITM module status: query failed: ${compactError(error)}',
         logLevel: LogLevel.warning,
       );
+    }
+  }
+
+  /// What the config build merged into `mitm.hostname` per enabled module,
+  /// as `Name[count]:firstHost`, or null when the setup state cannot be
+  /// read. Best-effort: a failed read only drops this part of the log.
+  Future<String?> _mergedMitmHostnames() async {
+    try {
+      final profileId = ref.read(currentProfileIdProvider);
+      final setupState = await ref.read(
+        setupStateProvider(profileId).future,
+      );
+      final names = {
+        for (final module in ref.read(mitmModulesProvider).value ??
+            const <MitmModule>[])
+          '${module.id}': module.name,
+      };
+      final parts = [
+        for (final source in setupState.mitmModules)
+          if (source.enabled)
+            '${names[source.name] ?? source.name}[${source.hostname.length}]:${source.hostname.firstOrNull ?? '-'}',
+      ];
+      return parts.isEmpty ? null : parts.join(', ');
+    } catch (_) {
+      return null;
     }
   }
 

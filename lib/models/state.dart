@@ -253,7 +253,8 @@ abstract class MitmModuleSource with _$MitmModuleSource {
     @Default(true) bool enabled,
     @Default({}) Set<String> policies,
     @Default({}) Map<String, Object?> network,
-    // The module's [MITM] hostname entries from the setup-time Core read,
+    // The module's [MITM] hostname entries: the union of the setup-time
+    // Core read and the entries parsed from the module file itself,
     // merged into the profile's mitm.hostname at config build time. The
     // Core's compose is supposed to add them, but on-device testing proved
     // it does not: a manual "decrypt this host" add decrypts, yet the
