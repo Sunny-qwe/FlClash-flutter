@@ -1,0 +1,19 @@
+# Fix upstream's new Android test (37046140) which does not compile:
+# `Engine::general()` returns Result<Option<GeneralView>>, so one
+# `.unwrap()` leaves an `Option` and `.socks_port` fails with E0609.
+# A second `.unwrap()` is what the compiler suggests and what the
+# neighbouring `general()` call sites already do. Upstream origin/main
+# (17a674fd) has not fixed this, so it is carried as a patch.
+diff --git a/crates/engine/tests/e2e/inbounds.rs b/crates/engine/tests/e2e/inbounds.rs
+index 7bb3ef89..7e12600c 100644
+--- a/crates/engine/tests/e2e/inbounds.rs
++++ b/crates/engine/tests/e2e/inbounds.rs
+@@ -124,7 +124,7 @@ async fn an_android_engine_leaves_ports_below_1024_closed_without_a_fault() {
+     rig.engine.start_listeners().await;
+ 
+     assert_eq!(rig.engine.faults(), []);
+-    assert_eq!(rig.engine.general().await.unwrap().socks_port, 0);
++    assert_eq!(rig.engine.general().await.unwrap().unwrap().socks_port, 0);
+     let mut stream = socks_connect(rig.mixed, echo).await.unwrap();
+     round_trip(&mut stream).await;
+     rig.engine.shutdown().await;
