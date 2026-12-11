@@ -11,7 +11,7 @@ index aaa066b..5ab34a9 100644
 +/// Update both on every core rebase or patch-set change; the pin must match
 +/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
 +const CORE_PIN: &str = "17a674fd";
-+const PATCHES: &str = "01-23";
++const PATCHES: &str = "01-24";
 +
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]

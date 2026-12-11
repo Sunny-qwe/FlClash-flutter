@@ -1,0 +1,214 @@
+diff --git a/crates/mitm/src/clienthello.rs b/crates/mitm/src/clienthello.rs
+index 98d614f..f1a3722 100644
+--- a/crates/mitm/src/clienthello.rs
++++ b/crates/mitm/src/clienthello.rs
+@@ -22,6 +22,8 @@ const EXTENSION_ALPN: u16 = 16;
+ pub(crate) struct ClientHello {
+     pub server_name: String,
+     pub alpn: Alpn,
++    /// The ALPN protocol names offered, capped, for decline diagnostics.
++    pub offered: Vec<String>,
+ }
+ 
+ /// What a ClientHello's ALPN list offers of the protocols served here.
+@@ -224,6 +226,11 @@ fn parse_client_hello(body: &[u8], served: &[&str]) -> Option<ClientHello> {
+                 let mut rest = split_vec16(data).ok()?.0;
+                 while let Some((&len, tail)) = rest.split_first() {
+                     let (proto, next) = tail.split_at_checked(usize::from(len))?;
++                    if hello.offered.len() < 8 {
++                        hello
++                            .offered
++                            .push(String::from_utf8_lossy(&proto[..proto.len().min(32)]).into_owned());
++                    }
+                     if served.iter().any(|known| known.as_bytes() == proto) {
+                         hello.alpn = Alpn::Served;
+                     } else if hello.alpn == Alpn::Unnamed {
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index 4e5b6f4..41f674f 100644
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -283,7 +283,7 @@ impl Core {
+         let limit = self.config.limits.max_sessions;
+         if self.sessions.fetch_add(1, Ordering::Relaxed) + 1 > limit && limit > 0 {
+             self.sessions.fetch_sub(1, Ordering::Relaxed);
+-            tracing::debug!("[MITM] {limit} sessions are open, a new one is relayed as is");
++            tracing::info!("[MITM] decline reason=session-limit limit={limit}");
+             return None;
+         }
+         Some(SessionSlot { core: self.clone() })
+@@ -407,6 +407,11 @@ impl MitmEngine {
+     ) -> Offer {
+         let core = &self.core;
+         if !core.has_authority() {
++            tracing::info!(
++                "[MITM] decline {}:{} reason=no-authority",
++                domain_of(flow),
++                flow.port
++            );
+             return declined(peeker);
+         }
+         let protocols = core.client_protocols();
+@@ -424,10 +429,19 @@ impl MitmEngine {
+             hello.server_name.clone()
+         };
+         if !core.config.hosts.matches_sniffed(&server_name, flow.port) {
++            tracing::info!(
++                "[MITM] decline {}:{} reason=sni-not-listed sni={server_name} offered={:?}",
++                domain_of(&flow),
++                flow.port,
++                hello.offered
++            );
+             return declined(peeker);
+         }
+         if hello.alpn == Alpn::Unserved {
+-            tracing::debug!("[MITM] {server_name} offers no protocol served here, relayed as is");
++            tracing::info!(
++                "[MITM] decline {server_name}:{} reason=alpn-unserved offered={:?} served={protocols:?} h2={}",
++                flow.port, hello.offered, core.config.h2
++            );
+             return declined(peeker);
+         }
+         let Some(_slot) = core.enter_session() else {
+@@ -444,6 +458,7 @@ impl MitmEngine {
+         }
+         // Taken only now, so trust withdrawn while the hello and the upstream were awaited holds.
+         let Some(authorized) = core.authority() else {
++            tracing::info!("[MITM] decline {server_name} reason=authority-lost");
+             session.release();
+             return declined(peeker);
+         };
+@@ -454,12 +469,12 @@ impl MitmEngine {
+             let config = match timeout_at(deadline, signing).await {
+                 Ok(Ok(config)) => config,
+                 Ok(Err(err)) => {
+-                    tracing::debug!("[MITM] no certificate for {server_name}: {err}");
++                    tracing::info!("[MITM] decline {server_name} reason=cert-sign err={err}");
+                     return None;
+                 }
+                 Err(_) => {
+-                    tracing::debug!(
+-                        "[MITM] certificate for {} ({server_name}) timed out",
++                    tracing::info!(
++                        "[MITM] decline {server_name} reason=cert-sign-timeout src={}",
+                         flow.meta.src
+                     );
+                     return None;
+@@ -470,7 +485,7 @@ impl MitmEngine {
+         };
+         let handshake = authorized.revoked.run_until_cancelled(handshake).await;
+         let Some(accepted) = authorized.admits(handshake) else {
+-            tracing::debug!("[MITM] trust was withdrawn while {server_name} was in handshake");
++            tracing::info!("[MITM] decline {server_name} reason=trust-withdrawn");
+             session.release();
+             return Offer::Taken;
+         };
+@@ -493,15 +508,15 @@ impl MitmEngine {
+                 session.release();
+             }
+             Ok(Err(err)) => {
+-                tracing::debug!(
+-                    "[MITM] handshake with {} for {server_name} failed: {err}",
++                tracing::info!(
++                    "[MITM] decline {server_name} reason=client-handshake src={} err={err}",
+                     flow.meta.src
+                 );
+                 session.release();
+             }
+             Err(_) => {
+-                tracing::debug!(
+-                    "[MITM] handshake with {} for {server_name} timed out",
++                tracing::info!(
++                    "[MITM] decline {server_name} reason=client-handshake-timeout src={}",
+                     flow.meta.src
+                 );
+                 session.release();
+@@ -549,14 +564,23 @@ async fn read_hello(
+     match timeout_at(deadline, peek_client_hello(peeker, served)).await {
+         Ok(Ok(hello)) => Some(hello),
+         Ok(Err(err)) => {
+-            tracing::debug!(
+-                "[MITM] {} --> {} is relayed as is: {err}",
+-                flow.meta.src,
+-                flow.meta.dst
++            tracing::info!(
++                "[MITM] decline {}:{} reason=client-hello src={} err={err}",
++                domain_of(flow),
++                flow.port,
++                flow.meta.src
++            );
++            None
++        }
++        Err(_) => {
++            tracing::info!(
++                "[MITM] decline {}:{} reason=client-hello-timeout src={}",
++                domain_of(flow),
++                flow.port,
++                flow.meta.src
+             );
+             None
+         }
+-        Err(_) => None,
+     }
+ }
+ 
+@@ -564,14 +588,14 @@ async fn read_hello(
+ /// routed again it could leave the network, so its connection ends here.
+ fn unconnected(flow: &InterceptFlow, server_name: &str, peeker: Peeker, err: &io::Error) -> Offer {
+     if Refused::is(err) {
+-        tracing::debug!(
+-            "[MITM] {} --> {server_name} is closed, the network refused it: {err}",
++        tracing::info!(
++            "[MITM] decline {server_name} reason=upstream-refused src={} err={err}",
+             flow.meta.src
+         );
+         return Offer::Taken;
+     }
+-    tracing::debug!(
+-        "[MITM] {} --> {server_name} is relayed as is: {err}",
++    tracing::info!(
++        "[MITM] decline {server_name} reason=upstream-connect src={} err={err}",
+         flow.meta.src
+     );
+     declined(peeker)
+@@ -587,6 +611,22 @@ impl ConnInterceptor for MitmEngine {
+     async fn offer(&self, flow: &InterceptFlow, stream: BoxStream, head: Vec<u8>) -> Offer {
+         let core = &self.core;
+         if !core.match_tcp(flow) {
++            if flow.port == HTTPS_PORT
++                && core
++                    .config
++                    .hosts
++                    .matches_sniffed(domain_of(flow), flow.port)
++            {
++                tracing::info!(
++                    "[MITM] decline {}:{} reason=match-tcp authority={} pressure={} source-allowed={} own={}",
++                    domain_of(flow),
++                    flow.port,
++                    core.has_authority(),
++                    core.shared.pressure.level(),
++                    core.config.sources.allows(flow.meta.src.ip()),
++                    flow.is_own()
++                );
++            }
+             let head = head.into();
+             return Offer::Declined { stream, head };
+         }
+@@ -594,7 +634,17 @@ impl ConnInterceptor for MitmEngine {
+         let mut peeker = Peeker::new(stream, head, lease);
+         match sniff(&mut peeker).await {
+             Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
+-            Sniffed::Other => return declined(peeker),
++            Sniffed::Other => {
++                if flow.port == HTTPS_PORT {
++                    tracing::info!(
++                        "[MITM] decline {}:{} reason=not-tls first-byte={:?}",
++                        domain_of(flow),
++                        flow.port,
++                        peeker.buf.first()
++                    );
++                }
++                return declined(peeker);
++            }
+             Sniffed::Http => {}
+         }
+         let Some(_slot) = core.enter_session() else {

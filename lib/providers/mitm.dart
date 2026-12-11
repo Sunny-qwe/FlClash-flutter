@@ -105,6 +105,7 @@ String mitmOverlaySummary(Map<String, dynamic>? overlay) {
   ];
   final head = hosts.take(6).join(',');
   return 'enable=${mitm['enable']}, decrypt-tls=${mitm['decrypt-tls']}, '
+      'h2=${mitm['h2']}, skip-verify=${mitm['skip-server-cert-verify']}, '
       'fp=$fp, hosts=${hosts.length}, '
       'excl=[${exclusions.join(',')}], head=[$head]';
 }

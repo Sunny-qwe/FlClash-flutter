@@ -142,7 +142,8 @@ void main() {
             ],
           },
         }),
-        'enable=true, decrypt-tls=true, fp=AABBCCDD, hosts=3, '
+        'enable=true, decrypt-tls=true, h2=null, skip-verify=null, '
+        'fp=AABBCCDD, hosts=3, '
         'excl=[-*.excluded.example], '
         'head=[-*.excluded.example,api.example.test,*.example.test]',
       );
@@ -158,7 +159,8 @@ void main() {
         mitmOverlaySummary({
           'mitm': {'enable': true, 'decrypt-tls': false, 'hostname': []},
         }),
-        'enable=true, decrypt-tls=false, fp=none, hosts=0, '
+        'enable=true, decrypt-tls=false, h2=null, skip-verify=null, '
+        'fp=none, hosts=0, '
         'excl=[], head=[]',
       );
     });
