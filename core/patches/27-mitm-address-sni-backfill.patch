@@ -1,0 +1,170 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index f994b3b..0afe0fc 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "17a674fd";
+-const PATCHES: &str = "01-26";
++const PATCHES: &str = "01-27";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index b84ecbb..6f38a9a 100644
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -126,6 +126,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+     }
+ }
+ 
++/// The name a TLS connection is matched, signed and dialed under. Some
++/// clients send the destination address itself as the server name; that
++/// carries no more information than no name at all, so a name the flow
++/// already knows (backfilled from the core's own DNS mapping for a bare
++/// address) wins over it. A real server name always wins.
++pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> String {
++    let known = domain_of(flow);
++    let hello_is_address = hello_name
++        .trim_matches(['[', ']'])
++        .parse::<IpAddr>()
++        .is_ok();
++    if !known.is_empty()
++        && known.parse::<IpAddr>().is_err()
++        && (hello_name.is_empty() || hello_is_address)
++    {
++        return known.to_string();
++    }
++    if hello_name.is_empty() {
++        host_of(flow)
++    } else {
++        hello_name.to_string()
++    }
++}
++
+ /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
+ fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
+     use std::io::Write as _;
+@@ -419,20 +443,17 @@ impl MitmEngine {
+             return declined(peeker);
+         };
+         let mut flow = flow.clone();
+-        let server_name = if hello.server_name.is_empty() {
+-            host_of(&flow)
+-        } else {
+-            if domain_of(&flow).is_empty() {
+-                flow.host = Some(hello.server_name.as_str().into());
+-                flow.sniffed = true;
+-            }
+-            hello.server_name.clone()
+-        };
++        let server_name = effective_server_name(&hello.server_name, &flow);
++        if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
++            flow.host = Some(hello.server_name.as_str().into());
++            flow.sniffed = true;
++        }
+         if !core.config.hosts.matches_sniffed(&server_name, flow.port) {
+             tracing::info!(
+-                "[MITM] decline {}:{} reason=sni-not-listed sni={server_name} offered={:?}",
++                "[MITM] decline {}:{} reason=sni-not-listed sni={} host={server_name} offered={:?}",
+                 domain_of(&flow),
+                 flow.port,
++                hello.server_name,
+                 hello.offered
+             );
+             return declined(peeker);
+diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
+index 6e78179..53c8820 100644
+--- a/crates/mitm/src/engine_tests.rs
++++ b/crates/mitm/src/engine_tests.rs
+@@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
+ use serde_json::json;
+ use tokio::io::{AsyncReadExt, AsyncWriteExt};
+ 
++use crate::engine::effective_server_name;
+ use crate::testing::{
+     Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
+     flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
+@@ -1046,6 +1047,81 @@ async fn reads_the_server_name_when_only_the_address_is_known() {
+     assert_eq!(declined(&rig, unlisted, &wire).await, wire);
+ }
+ 
++#[test]
++fn an_address_server_name_falls_back_to_the_backfilled_name() {
++    let mut backfilled = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
++    backfilled.host = Some("example.test".into());
++    // The client sent the address itself as the server name, or none:
++    // the backfilled name is what the list, the certificate and the
++    // upstream use.
++    assert_eq!(
++        effective_server_name("203.0.113.9", &backfilled),
++        "example.test"
++    );
++    assert_eq!(effective_server_name("", &backfilled), "example.test");
++    // A real server name is unchanged, even over a backfilled name.
++    assert_eq!(
++        effective_server_name("other.test", &backfilled),
++        "other.test"
++    );
++    // With nothing backfilled, the address stands, so an address entry
++    // in the list can still match it.
++    let bare = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
++    assert_eq!(effective_server_name("203.0.113.9", &bare), "203.0.113.9");
++    assert_eq!(effective_server_name("", &bare), "203.0.113.9");
++}
++
++#[tokio::test]
++async fn a_backfilled_name_decrypts_an_address_only_client() {
++    let (_server, rig) = decrypting_rig().await;
++    let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
++    // What pre_handle leaves behind for a bare address the core itself
++    // resolved earlier: the name is known, the address remains.
++    flow.host = Some("example.test".into());
++    let (near, offer) = offer_on(rig.mitm.interceptor(), flow);
++    let connector = tokio_rustls::TlsConnector::from(unverifying_client(&["http/1.1"]));
++    let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
++    let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
++        .await
++        .unwrap()
++        .unwrap();
++    tls.write_all(b"GET /p HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n")
++        .await
++        .unwrap();
++    let mut answer = Vec::new();
++    let _ = tokio::time::timeout(Duration::from_secs(10), tls.read_to_end(&mut answer)).await;
++    assert!(
++        String::from_utf8_lossy(&answer).contains("example.test|/p"),
++        "{}",
++        String::from_utf8_lossy(&answer)
++    );
++    let (dialed, _) = lock(&rig.dialer.flows)[0].clone();
++    assert_eq!(
++        (dialed.dst_ip, dialed.host.as_deref(), dialed.sniffed),
++        (
++            Some("203.0.113.9".parse().unwrap()),
++            Some("example.test"),
++            false
++        ),
++        "the address is dialed under the backfilled name"
++    );
++    drop(tls);
++    let _ = tokio::time::timeout(Duration::from_secs(10), offer).await;
++}
++
++#[tokio::test]
++async fn an_excluded_backfilled_name_is_still_declined() {
++    let (_server, rig) = rig(api_or_echo(), true, &["http/1.1"]).await;
++    rig.config(decrypting(json!({
++        "hostname": ["-example.test", "*.test"],
++    })))
++    .await;
++    let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
++    flow.host = Some("example.test".into());
++    let wire = hello("203.0.113.9", &["http/1.1"]);
++    assert_eq!(declined(&rig, flow, &wire).await, wire);
++}
++
+ #[tokio::test]
+ async fn marks_and_keeps_what_decrypting_a_client_refused() {
+     let (_server, rig) = decrypting_rig().await;
