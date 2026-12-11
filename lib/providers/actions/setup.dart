@@ -640,6 +640,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // "apply only when inputs changed" rule.
     try {
       await _ensureForwardableBase();
+      if (system.isIOS) {
+        // A plain restart runs no setup, so without this the extension
+        // could boot with a CA pair that forked from the app's (stale
+        // App Group copy) and refuse all 443 decryption under the
+        // config's pinned fingerprint. Content-compared and cheap;
+        // best-effort, never fails the start.
+        await mirrorMitmCAFiles();
+      }
       await _syncSharedState();
       await _startCoreRunning(request);
       // The tunnel is up, so the RPC now answers from the extension Core:

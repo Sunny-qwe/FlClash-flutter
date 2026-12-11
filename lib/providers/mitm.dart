@@ -42,6 +42,11 @@ class MitmCa extends _$MitmCa {
         .read(coreHandlerProvider)
         .api
         .createMitmCertificate();
+    // The Core just wrote a fresh pair into the app-private home;
+    // mirror it at once (both the generate and regenerate flows land
+    // here) so the extension never keeps decrypting — or refusing
+    // to decrypt — under the previous CA.
+    await mirrorMitmCAFiles();
     if (!ref.mounted) {
       return;
     }

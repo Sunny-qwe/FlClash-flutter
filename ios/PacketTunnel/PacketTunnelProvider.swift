@@ -1048,6 +1048,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         try? data.write(to: file, options: .atomic)
     }
 
+    /// First 8 hex digits of a colon-joined CA fingerprint, the prefix
+    /// the app's certificate card and `auth:` log segment show;
+    /// `none` for a missing/empty fingerprint.
+    private static func fingerprintPrefix(_ fingerprint: String?) -> String {
+        let hex = (fingerprint ?? "")
+            .replacingOccurrences(of: ":", with: "")
+            .uppercased()
+        return hex.isEmpty ? "none" : String(hex.prefix(8))
+    }
+
+    /// The `ca-fingerprint` the applied overlay pins, if it carries a
+    /// mitm section at all.
+    private func overlayMitmFingerprint(_ applyParams: [String: Any]) -> String? {
+        let overlay = applyParams["overlay"] as? [String: Any]
+        let mitm = overlay?["mitm"] as? [String: Any]
+        return mitm?["ca-fingerprint"] as? String
+    }
+
+    /// The fingerprint prefix of the CA this extension Core has
+    /// actually loaded from the App Group home, queried from the Core
+    /// itself after config.apply (which reloads the pair when the
+    /// pinned fingerprint is not the loaded one). `none` when no CA
+    /// is generated/readable there, `error` when the query fails.
+    private func extensionCaFingerprintPrefix() async -> String {
+        do {
+            let result = try await sendCoreRequest(
+                method: "mitm.certificate", params: [:], timeoutSeconds: 15)
+            let certificate = (result as? [String: Any])?["certificate"] as? [String: Any]
+            return Self.fingerprintPrefix(certificate?["fingerprint"] as? String)
+        } catch {
+            return "error"
+        }
+    }
+
     /// Boot counter (v0.2.98): persisted in the App Group container
     /// so a reused extension process is distinguishable from a fresh
     /// one. Incremented once per startTunnel and recorded as a boot
@@ -1472,6 +1506,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             appendStartupStep("config.apply: failed: \(error)")
             throw error
         }
+        // Which CA this Core actually loaded, next to the fingerprint
+        // the applied config pins: the authority check refuses all
+        // 443 decryption when they differ (or the App Group pair is
+        // missing/invalid), which is otherwise indistinguishable in
+        // the log from a hostname-list problem. Best-effort: a failed
+        // query only records itself, never fails the tunnel.
+        appendStartupStep("mitm.ca: overlay=\(Self.fingerprintPrefix(overlayMitmFingerprint(applyParams))), ext=\(await extensionCaFingerprintPrefix())")
         do {
             _ = try await sendCoreRequest(method: "engine.start", params: [:], timeoutSeconds: 60)
             appendStartupStep("engine.start: ok")
