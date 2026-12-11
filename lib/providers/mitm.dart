@@ -30,6 +30,20 @@ part 'generated/mitm.g.dart';
 
 const _exchangesRefreshInterval = Duration(seconds: 2);
 
+/// First 8 hex digits of a colon-joined CA fingerprint, or `none`.
+///
+/// The certificate subject (`Concord CA 0E50F998`) is NOT this value:
+/// the Core derives the subject suffix from the random certificate
+/// serial, so the card title can never be compared with the
+/// fingerprint prefixes in the logs. Every surface that names the CA
+/// (card subtitle, `auth:`/`overlay:`/`mirror` log lines) must use
+/// this prefix so one CA is recognisable everywhere.
+String mitmFingerprintPrefix(String? fingerprint) {
+  final hex = fingerprint?.replaceAll(':', '') ?? '';
+  if (hex.isEmpty) return 'none';
+  return hex.substring(0, hex.length < 8 ? hex.length : 8);
+}
+
 @Riverpod(keepAlive: true)
 class MitmCa extends _$MitmCa {
   @override
@@ -42,11 +56,39 @@ class MitmCa extends _$MitmCa {
         .read(coreHandlerProvider)
         .api
         .createMitmCertificate();
+    // A fresh CA is not trusted yet: drop the previous CA's recorded
+    // fingerprint at once, so no config built in the window before
+    // the trust check re-runs can pin the old CA while the extension
+    // already signs with the new one (authority mismatch = silent
+    // no-decrypt). The trust check records the new fingerprint only
+    // once the device actually trusts this certificate.
+    ref.read(patchClashConfigProvider.notifier).update(
+      (config) => config.copyWith(
+        mitm: config.mitm.copyWith(trustedFingerprint: null),
+      ),
+    );
     // The Core just wrote a fresh pair into the app-private home;
     // mirror it at once (both the generate and regenerate flows land
     // here) so the extension never keeps decrypting — or refusing
     // to decrypt — under the previous CA.
-    await mirrorMitmCAFiles();
+    final outcome = await mirrorMitmCAFiles();
+    if (system.isIOS) {
+      // One CA, everywhere: the pair the mirror read from the app
+      // home and the pair now in the App Group must both be the
+      // certificate the Core just issued. Anything else means the
+      // card, the config pin, and the extension signing CA would
+      // name different certs — fail loudly instead of publishing a
+      // card the extension does not sign with.
+      final expected = mitmFingerprintPrefix(certificate.fingerprint);
+      if (outcome.appFingerprint != expected ||
+          outcome.extensionFingerprint != expected) {
+        throw StateError(
+          'MITM CA mirror mismatch: issued=$expected, '
+          'app=${outcome.appFingerprint}, '
+          'ext=${outcome.extensionFingerprint}',
+        );
+      }
+    }
     if (!ref.mounted) {
       return;
     }
@@ -67,10 +109,7 @@ MitmTrustStore? mitmTrustStore(Ref ref) => mitmTrustStoreForPlatform();
 /// the certificate card shows.
 String mitmAuthSummary(Mitm mitm) {
   final decryptTls = mitm.decryptUntrusted || mitm.trustedFingerprint != null;
-  final hex = mitm.trustedFingerprint?.replaceAll(':', '') ?? '';
-  final fp = hex.isEmpty
-      ? 'none'
-      : hex.substring(0, hex.length < 8 ? hex.length : 8);
+  final fp = mitmFingerprintPrefix(mitm.trustedFingerprint);
   return 'decrypt-tls=$decryptTls, fp=$fp, mitm=${mitm.enable ? 'on' : 'off'}';
 }
 
@@ -91,10 +130,7 @@ String mitmAuthSummary(Mitm mitm) {
 String mitmOverlaySummary(Map<String, dynamic>? overlay) {
   final mitm = overlay?['mitm'];
   if (mitm is! Map) return 'mitm=absent';
-  final hex = (mitm['ca-fingerprint']?.toString() ?? '').replaceAll(':', '');
-  final fp = hex.isEmpty
-      ? 'none'
-      : hex.substring(0, hex.length < 8 ? hex.length : 8);
+  final fp = mitmFingerprintPrefix(mitm['ca-fingerprint']?.toString());
   final hosts = [
     for (final entry in mitm['hostname'] as List? ?? const [])
       entry.toString(),

@@ -1,0 +1,211 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 3a006aa..5a20220 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "17a674fd";
+-const PATCHES: &str = "01-24";
++const PATCHES: &str = "01-25";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
+index 31f4a21..9cb03f2 100644
+--- a/crates/dns/src/engine.rs
++++ b/crates/dns/src/engine.rs
+@@ -297,6 +297,34 @@ impl Resolver {
+         version: IpVersion,
+         initiator: Initiator,
+         view: View,
++    ) -> io::Result<LookupIps> {
++        let found = self.lookup_with_inner(host, version, initiator, view).await;
++        if let Ok(found) = &found
++            && host.trim_matches(['[', ']']).parse::<IpAddr>().is_err()
++        {
++            // The DNS server path remembers the addresses it hands out, but
++            // the core's own lookups (a DIRECT dial resolving its target)
++            // did not. A client that resolved a name outside the core and
++            // then connects to the bare address — with no SNI to sniff —
++            // can only be named from this memory, so keep it for every
++            // lookup, not just served queries.
++            let ips = found
++                .v4
++                .iter()
++                .chain(&found.v6)
++                .copied()
++                .filter(|ip| concord_platform::is_global_unicast(*ip));
++            self.enhancer.insert_mappings(ips, host, None);
++        }
++        found
++    }
++
++    async fn lookup_with_inner(
++        &self,
++        host: &str,
++        version: IpVersion,
++        initiator: Initiator,
++        view: View,
+     ) -> io::Result<LookupIps> {
+         if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
+             return Err(CoreError::Ipv6Disabled.into());
+diff --git a/crates/dns/src/enhance.rs b/crates/dns/src/enhance.rs
+index 4db7ae7..964719d 100644
+--- a/crates/dns/src/enhance.rs
++++ b/crates/dns/src/enhance.rs
+@@ -61,7 +61,7 @@ impl Enhancer {
+         self.insert_mappings([ip], host, query);
+     }
+ 
+-    fn insert_mappings(
++    pub(crate) fn insert_mappings(
+         &self,
+         ips: impl IntoIterator<Item = IpAddr>,
+         host: &str,
+diff --git a/crates/dns/src/tests/mod.rs b/crates/dns/src/tests/mod.rs
+index 34c58e4..fa4c3fd 100644
+--- a/crates/dns/src/tests/mod.rs
++++ b/crates/dns/src/tests/mod.rs
+@@ -1190,6 +1190,32 @@ async fn redir_host_remembers_answers_and_hosts_answer_the_server_path() {
+     assert_eq!(server.hits(), 1);
+ }
+ 
++#[tokio::test]
++async fn an_internal_lookup_remembers_the_name_for_its_addresses() {
++    // A DIRECT dial resolves its target through `lookup`, not the DNS
++    // server path. The addresses must still reverse to the name, or a
++    // later bare-address connection (no SNI to sniff) stays nameless.
++    let mut cfg = config(&["127.0.0.1".to_string()]);
++    cfg.enhanced_mode = EnhancedMode::RedirHost;
++    cfg.use_hosts = true;
++    let hosts = HostsConfig {
++        entries: vec![HostEntry {
++            domain: "api.test".into(),
++            value: ConfigHostValue::Ips(vec![ip("93.184.216.34")]),
++        }],
++    };
++    let (resolver, _) = build_with_hosts(&cfg, &hosts);
++    let got = resolver
++        .lookup("api.test", IpVersion::Ipv4, Initiator::Direct)
++        .await
++        .unwrap();
++    assert_eq!(got.v4, vec![ip("93.184.216.34")]);
++    assert_eq!(
++        resolver.find_host_by_ip(ip("93.184.216.34")).as_deref(),
++        Some("api.test")
++    );
++}
++
+ #[tokio::test]
+ async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
+     let big: Handler = Arc::new(|req: &Message| {
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index 41f674f..66923c9 100644
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -496,6 +498,11 @@ impl MitmEngine {
+         match accepted {
+             Ok(Ok(tls)) => {
+                 session.decrypted();
++                tracing::info!(
++                    "[MITM] decrypting {server_name}:{} src={}",
++                    flow.port,
++                    flow.meta.src
++                );
+                 let h2 = tls.get_ref().1.alpn_protocol() == Some(ALPN_H2.as_bytes());
+                 session.serve_until_retired(tls, h2, ca.retired()).await;
+             }
+diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
+index b70dbc5..ebd2b6d 100644
+--- a/crates/tunnel/src/flow.rs
++++ b/crates/tunnel/src/flow.rs
+@@ -72,6 +72,15 @@ impl FlowState {
+         let mut state = FlowState::new(flow.meta.clone());
+         if flow.sniffed {
+             state.sniff_host = flow.host.clone();
++            // With override-destination the sniffer has already replaced the
++            // client's destination with this name and cleared its IP. Keep it
++            // as the dial host too; otherwise the MITM upstream has neither a
++            // host nor an IP and dials the empty name. When an IP remains,
++            // preserve the existing semantics: rules see the sniffed name,
++            // but the upstream is dialled at that IP.
++            if flow.dst_ip.is_none() {
++                state.host = flow.host.clone();
++            }
+         } else if flow.host.is_some() {
+             state.host = flow.host.clone();
+         }
+@@ -329,6 +338,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
+             } else {
+                 dns.hosts().search(&host, false)
+             };
++            if !is_fake && flow.port == 443 {
++                tracing::info!("[MITM] backfill {ip} -> {host} src={}", flow.meta.src);
++            }
+             flow.host = Some(host);
+             if is_fake {
+                 flow.dst_ip = None;
+@@ -427,6 +439,35 @@ mod tests {
+         assert_eq!(flow.remote_text(), "a.example:443");
+     }
+ 
++    #[test]
++    fn a_sniffed_mitm_upstream_without_an_ip_dials_the_sniffed_name() {
++        let mut client = state(Address::new("203.0.113.7", 443));
++        client.host = Some(Host::const_new("api.a.test"));
++        client.sniff_host = Some(Host::const_new("api.a.test"));
++        client.dst_ip = None;
++
++        let upstream = FlowState::of_intercept(&client.intercept());
++
++        assert_eq!(upstream.host.as_deref(), Some("api.a.test"));
++        assert_eq!(upstream.sniff_host.as_deref(), Some("api.a.test"));
++        assert_eq!(upstream.remote_address().domain(), Some("api.a.test"));
++    }
++
++    #[test]
++    fn a_sniffed_mitm_upstream_with_an_ip_still_dials_that_ip() {
++        let mut client = state(Address::new("203.0.113.7", 443));
++        client.sniff_host = Some(Host::const_new("api.a.test"));
++
++        let upstream = FlowState::of_intercept(&client.intercept());
++
++        assert_eq!(upstream.host, None);
++        assert_eq!(upstream.sniff_host.as_deref(), Some("api.a.test"));
++        assert_eq!(
++            upstream.remote_address().ip(),
++            Some("203.0.113.7".parse().unwrap())
++        );
++    }
++
+     #[test]
+     fn pure_addresses_drop_the_name_only_for_mapped_entries() {
+         let mut flow = state(Address::Domain(Host::const_new("a.example"), 443));
+diff --git a/crates/tunnel/src/upstream.rs b/crates/tunnel/src/upstream.rs
+index 68419ec..2b6dd04 100644
+--- a/crates/tunnel/src/upstream.rs
++++ b/crates/tunnel/src/upstream.rs
+@@ -117,7 +117,21 @@ impl RoutePlan for Plan {
+         let inner = inner
+             .upgrade()
+             .ok_or_else(|| io_error("the tunnel is gone"))?;
+-        let (remote, decision) = dial_decided(&inner, &runtime, &mut flow, decision).await?;
++        let dialed = dial_decided(&inner, &runtime, &mut flow, decision).await;
++        if request.hold {
++            tracing::info!(
++                "[MITM] upstream src={} host={} sniff={} target={} ok={}",
++                flow.meta.src,
++                flow.host.as_deref().unwrap_or(""),
++                flow.sniff_host.as_deref().unwrap_or(""),
++                flow.dial_target
++                    .as_ref()
++                    .map(ToString::to_string)
++                    .unwrap_or_default(),
++                dialed.is_ok()
++            );
++        }
++        let (remote, decision) = dialed?;
+         tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
+         let record = record_of(&flow, &decision, &remote);
+         let all_closed = || DialFailure {

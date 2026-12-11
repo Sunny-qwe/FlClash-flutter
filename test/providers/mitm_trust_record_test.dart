@@ -99,6 +99,29 @@ void main() {
     expect(storedFingerprint(), isNull);
   });
 
+  test('generating a CA clears the previous trusted fingerprint', () async {
+    // The new CA is not device-trusted yet; keeping the old pin would
+    // let a config built before the trust check re-runs pin the old
+    // CA while the extension already signs with the new one.
+    when(() => mocks.api.mitmCertificate()).thenAnswer((_) async => null);
+    when(
+      () => mocks.api.generateMitmCertificate(),
+    ).thenAnswer((_) async => _ca.toJson());
+    setStoredFingerprint('11:22:33:44:55:66:77:88');
+    await container.read(mitmCaProvider.future);
+    await container.read(mitmCaProvider.notifier).generate();
+    expect(storedFingerprint(), isNull);
+    expect(container.read(mitmCaProvider).value?.fingerprint, _ca.fingerprint);
+  });
+
+  group('mitmFingerprintPrefix', () {
+    test('is the fingerprint prefix, never the subject suffix', () {
+      expect(mitmFingerprintPrefix(_ca.fingerprint), 'AABBCCDD');
+      expect(mitmFingerprintPrefix(null), 'none');
+      expect(mitmFingerprintPrefix(''), 'none');
+    });
+  });
+
   group('mitmAuthSummary', () {
     test('a fingerprint means decrypt-tls is on', () {
       expect(

@@ -152,6 +152,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
       final merged = await _mergedMitmHostnames();
       final synced = await _syncedMitmHostnames();
       final auth = mitmAuthSummary(ref.read(patchClashConfigProvider).mitm);
+      // The CA the 选项 card names (app-core certificate), as the
+      // same fingerprint prefix: card/auth/overlay/mirror must all
+      // agree, and the card's subject suffix is serial-derived, so
+      // only this prefix can be compared with the rest.
+      final card = mitmFingerprintPrefix(
+        ref.read(mitmCaProvider).value?.fingerprint,
+      );
       // The overlay half of the authority: `auth:` reads the patch
       // config, so only this proves what the extension was actually
       // handed (enable / decrypt-tls / pinned fingerprint / the
@@ -169,7 +176,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         return parts.join(',');
       }).join('; ');
       commonPrint.log(
-        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}; auth: $auth; overlay: $overlay',
+        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}; auth: $auth; card: $card; overlay: $overlay',
       );
     } catch (error) {
       commonPrint.log(
