@@ -1,0 +1,568 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 0afe0fc..acf8b0d 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "17a674fd";
+-const PATCHES: &str = "01-27";
++const PATCHES: &str = "01-28";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
+index 807e2d1..5c2600d 100644
+--- a/crates/mitm/src/ca.rs
++++ b/crates/mitm/src/ca.rs
+@@ -85,17 +85,21 @@ struct Leaf {
+     configs: Mutex<Vec<Arc<ServerConfig>>>,
+ }
+ 
++/// A leaf is cached by every name it carries: the same host with and
++/// without an address name, or with two addresses, is a different leaf.
++type LeafCacheKey = (String, Option<IpAddr>);
++
+ #[derive(Default)]
+ struct LeafCache {
+-    leaves: HashMap<String, (Arc<Leaf>, u64)>,
++    leaves: HashMap<LeafCacheKey, (Arc<Leaf>, u64)>,
+     tick: u64,
+ }
+ 
+ impl LeafCache {
+-    fn get(&mut self, host: &str, now: OffsetDateTime) -> Option<Arc<Leaf>> {
++    fn get(&mut self, key: &LeafCacheKey, now: OffsetDateTime) -> Option<Arc<Leaf>> {
+         self.tick += 1;
+         let tick = self.tick;
+-        let (leaf, used) = self.leaves.get_mut(host)?;
++        let (leaf, used) = self.leaves.get_mut(key)?;
+         let age = now - leaf.issued;
+         if age.is_negative() || age >= LEAF_RENEWAL || now >= leaf.expires {
+             return None;
+@@ -104,17 +108,17 @@ impl LeafCache {
+         Some(leaf.clone())
+     }
+ 
+-    fn insert(&mut self, host: String, leaf: Arc<Leaf>, size: usize) {
++    fn insert(&mut self, key: LeafCacheKey, leaf: Arc<Leaf>, size: usize) {
+         self.tick += 1;
+-        self.leaves.insert(host, (leaf, self.tick));
++        self.leaves.insert(key, (leaf, self.tick));
+         while self.leaves.len() > size.max(1) {
+             let oldest = self
+                 .leaves
+                 .iter()
+                 .min_by_key(|(_, (_, used))| *used)
+-                .map(|(host, _)| host.clone());
++                .map(|(key, _)| key.clone());
+             match oldest {
+-                Some(host) => self.leaves.remove(&host),
++                Some(key) => self.leaves.remove(&key),
+                 None => break,
+             };
+         }
+@@ -130,12 +134,12 @@ type LeafOutcome = Result<Arc<Leaf>, Arc<str>>;
+ 
+ struct InflightGuard {
+     ca: Arc<Ca>,
+-    host: String,
++    key: LeafCacheKey,
+ }
+ 
+ impl Drop for InflightGuard {
+     fn drop(&mut self) {
+-        lock(&self.ca.inflight).remove(&self.host);
++        lock(&self.ca.inflight).remove(&self.key);
+     }
+ }
+ 
+@@ -156,7 +160,7 @@ pub struct Ca {
+     not_after: OffsetDateTime,
+     leaf_key: LeafKey,
+     leaves: Mutex<LeafCache>,
+-    inflight: Mutex<HashMap<String, watch::Receiver<Option<LeafOutcome>>>>,
++    inflight: Mutex<HashMap<LeafCacheKey, watch::Receiver<Option<LeafOutcome>>>>,
+     cache_size: AtomicUsize,
+     retired: CancellationToken,
+     sessions: Sessions,
+@@ -229,10 +233,11 @@ impl Ca {
+     pub(crate) async fn server_config_async(
+         self: &Arc<Self>,
+         host: &str,
++        address: Option<IpAddr>,
+         alpn: &[&str],
+         tasks: &concord_common::Tasks,
+     ) -> Result<Arc<ServerConfig>, CaError> {
+-        let leaf = self.leaf_async(host, tasks).await?;
++        let leaf = self.leaf_async(host, address, tasks).await?;
+         self.server_config(&leaf, alpn)
+     }
+ 
+@@ -269,56 +274,71 @@ impl Ca {
+         Ok(self.leaf(host)?.der.clone())
+     }
+ 
+-    fn cache_leaf(&self, host: String, leaf: Arc<Leaf>) {
++    fn cache_leaf(&self, key: LeafCacheKey, leaf: Arc<Leaf>) {
+         let size = match self.cache_size.load(Ordering::Relaxed) {
+             0 => crate::limits::DESKTOP_CERTIFICATE_CACHE as usize,
+             size => size,
+         };
+-        lock(&self.leaves).insert(host, leaf, size);
++        lock(&self.leaves).insert(key, leaf, size);
+     }
+ 
+     fn leaf(&self, host: &str) -> Result<Arc<Leaf>, CaError> {
++        self.leaf_for(host, None)
++    }
++
++    /// The leaf for `host`, also naming `address` when the client sent
++    /// that address (or no name) instead of the host: it may check the
++    /// certificate against the address it dialed, not the name the flow
++    /// was backfilled with.
++    fn leaf_for(&self, host: &str, address: Option<IpAddr>) -> Result<Arc<Leaf>, CaError> {
+         let host = host.to_ascii_lowercase();
++        let address = address.filter(|address| host.parse::<IpAddr>().ok() != Some(*address));
++        let key = (host, address);
+         let now = OffsetDateTime::now_utc();
+-        if let Some(leaf) = lock(&self.leaves).get(&host, now) {
++        if let Some(leaf) = lock(&self.leaves).get(&key, now) {
+             return Ok(leaf);
+         }
+-        let leaf = Arc::new(self.issue(&host, now)?);
+-        self.cache_leaf(host, leaf.clone());
++        let leaf = Arc::new(self.issue(&key.0, key.1, now)?);
++        self.cache_leaf(key, leaf.clone());
+         Ok(leaf)
+     }
+ 
+     async fn leaf_async(
+         self: &Arc<Self>,
+         host: &str,
++        address: Option<IpAddr>,
+         tasks: &concord_common::Tasks,
+     ) -> Result<Arc<Leaf>, CaError> {
+         let host = host.to_ascii_lowercase();
++        let address = address.filter(|address| host.parse::<IpAddr>().ok() != Some(*address));
++        let key = (host, address);
+         let now = OffsetDateTime::now_utc();
+-        if let Some(leaf) = lock(&self.leaves).get(&host, now) {
++        if let Some(leaf) = lock(&self.leaves).get(&key, now) {
+             return Ok(leaf);
+         }
+         let (mut rx, leader) = {
+             let mut inflight = lock(&self.inflight);
+-            if let Some(leaf) = lock(&self.leaves).get(&host, now) {
++            if let Some(leaf) = lock(&self.leaves).get(&key, now) {
+                 return Ok(leaf);
+             }
+-            if let Some(rx) = inflight.get(&host) {
++            if let Some(rx) = inflight.get(&key) {
+                 (rx.clone(), None)
+             } else {
+                 let (tx, rx) = watch::channel(None);
+-                inflight.insert(host.clone(), rx.clone());
++                inflight.insert(key.clone(), rx.clone());
+                 (rx, Some(tx))
+             }
+         };
+         if let Some(tx) = leader {
+             let guard = InflightGuard {
+                 ca: self.clone(),
+-                host: host.clone(),
++                key: key.clone(),
+             };
+             let ca = self.clone();
+             tasks.spawn_blocking(move || {
+-                let outcome = ca.leaf(&host).map_err(|err| Arc::from(err.to_string()));
++                let outcome = ca
++                    .leaf_for(&key.0, key.1)
++                    .map_err(|err| Arc::from(err.to_string()));
+                 drop(guard);
+                 let _ = tx.send(Some(outcome));
+             });
+@@ -335,7 +355,12 @@ impl Ca {
+         }
+     }
+ 
+-    fn issue(&self, host: &str, now: OffsetDateTime) -> Result<Leaf, CaError> {
++    fn issue(
++        &self,
++        host: &str,
++        address: Option<IpAddr>,
++        now: OffsetDateTime,
++    ) -> Result<Leaf, CaError> {
+         let number = self.next_leaf.fetch_add(1, Ordering::SeqCst);
+         let mut params = CertificateParams::default();
+         params.serial_number = Some(random_serial());
+@@ -356,6 +381,9 @@ impl Ca {
+                     CaError::invalid(format!("{host} cannot be a certificate name"))
+                 })?),
+             }];
++        if let Some(address) = address {
++            params.subject_alt_names.push(SanType::IpAddress(address));
++        }
+         let certificate = params
+             .signed_by(&self.leaf_key.pair, &self.issuer)
+             .map_err(|err| CaError::invalid(err.to_string()))?;
+@@ -887,6 +915,30 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_leaf_can_name_both_a_host_and_its_address() {
++        let (_dir, home) = home();
++        let ca = generate_ca(&home).unwrap();
++        let address = "203.0.113.9".parse().unwrap();
++        let other = "203.0.113.10".parse().unwrap();
++
++        let plain = ca.leaf("example.test").unwrap();
++        let addressed = ca.leaf_for("example.test", Some(address)).unwrap();
++        assert!(Arc::ptr_eq(
++            &addressed,
++            &ca.leaf_for("EXAMPLE.test", Some(address)).unwrap()
++        ));
++        assert!(!Arc::ptr_eq(&plain, &addressed));
++        assert!(!Arc::ptr_eq(
++            &addressed,
++            &ca.leaf_for("example.test", Some(other)).unwrap()
++        ));
++        assert_eq!(ca.cached_leaves(), 3);
++
++        verifies_leaf(&ca, "example.test", &addressed.der);
++        verifies_leaf(&ca, "203.0.113.9", &addressed.der);
++    }
++
+     #[test]
+     fn a_leaf_names_the_ca_subject_byte_for_byte_as_its_issuer() {
+         let (_dir, home) = home();
+@@ -939,7 +991,7 @@ mod tests {
+         assert!(Arc::ptr_eq(&a, &ca.leaf("a.test").unwrap()));
+         let cache = lock(&ca.leaves);
+         assert_eq!(cache.leaves.len(), 2);
+-        assert!(!cache.leaves.contains_key("b.test"));
++        assert!(!cache.leaves.contains_key(&("b.test".to_string(), None)));
+     }
+ 
+     #[test]
+@@ -1021,7 +1073,9 @@ mod tests {
+             let own = own.clone();
+             tasks.push(tokio::spawn(async move {
+                 barrier.wait().await;
+-                ca.leaf_async("Coalesce.Example.Test", &own).await.unwrap()
++                ca.leaf_async("Coalesce.Example.Test", None, &own)
++                    .await
++                    .unwrap()
+             }));
+         }
+         let mut results = Vec::new();
+@@ -1048,7 +1102,9 @@ mod tests {
+             handles.push(tokio::spawn(async move {
+                 (
+                     host,
+-                    ca.server_config_async(host, &["h2"], &own).await.unwrap(),
++                    ca.server_config_async(host, None, &["h2"], &own)
++                        .await
++                        .unwrap(),
+                 )
+             }));
+         }
+@@ -1058,7 +1114,7 @@ mod tests {
+             verifies(&ca, host);
+         }
+         let both = ca
+-            .server_config_async("a.example.test", &["h2", "http/1.1"], &own)
++            .server_config_async("a.example.test", None, &["h2", "http/1.1"], &own)
+             .await
+             .unwrap();
+         assert_eq!(
+@@ -1067,7 +1123,7 @@ mod tests {
+         );
+ 
+         assert!(matches!(
+-            ca.leaf_async("bad\u{00ff}.test", &own).await,
++            ca.leaf_async("bad\u{00ff}.test", None, &own).await,
+             Err(CaError::Invalid(_))
+         ));
+         assert!(lock(&ca.inflight).is_empty());
+@@ -1080,19 +1136,22 @@ mod tests {
+             number: 0,
+             configs: Mutex::default(),
+         });
+-        ca.cache_leaf("renew.example.test".into(), expired.clone());
+-        let renewed = ca.leaf_async("renew.example.test", &own).await.unwrap();
++        ca.cache_leaf(("renew.example.test".into(), None), expired.clone());
++        let renewed = ca
++            .leaf_async("renew.example.test", None, &own)
++            .await
++            .unwrap();
+         assert!(!Arc::ptr_eq(&expired, &renewed));
+         assert!(lock(&ca.inflight).is_empty());
+ 
+         let ca2 = ca.clone();
+         let own2 = own.clone();
+         let leader =
+-            tokio::spawn(async move { ca2.leaf_async("cancel.example.test", &own2).await });
++            tokio::spawn(async move { ca2.leaf_async("cancel.example.test", None, &own2).await });
+         let follower = {
+             let ca = ca.clone();
+             let own = own.clone();
+-            tokio::spawn(async move { ca.leaf_async("cancel.example.test", &own).await })
++            tokio::spawn(async move { ca.leaf_async("cancel.example.test", None, &own).await })
+         };
+         leader.abort();
+         let got = follower.await.unwrap().unwrap();
+@@ -1159,15 +1218,15 @@ mod tests {
+         let client = crate::testing::client_config(&ca.cert_der, alpn);
+ 
+         let due = OffsetDateTime::now_utc() - LEAF_RENEWAL;
+-        let old = Arc::new(ca.issue("a.test", due).unwrap());
++        let old = Arc::new(ca.issue("a.test", None, due).unwrap());
+         let served = ca.server_config(&old, alpn).unwrap();
+         assert!(Arc::ptr_eq(&served, &ca.server_config(&old, alpn).unwrap()));
+         assert_eq!(handshake(&client, served.clone()).await, Full);
+         assert_eq!(handshake(&client, served).await, Resumed);
+ 
+-        ca.cache_leaf("a.test".into(), old);
++        ca.cache_leaf(("a.test".into(), None), old);
+         let renewed = ca
+-            .server_config_async("a.test", alpn, &tasks)
++            .server_config_async("a.test", None, alpn, &tasks)
+             .await
+             .unwrap();
+         assert_eq!(handshake(&client, renewed.clone()).await, Full);
+@@ -1188,7 +1247,7 @@ mod tests {
+         let issued = ca.next_leaf.load(Ordering::SeqCst);
+         ca.forget_sessions();
+         let after = ca
+-            .server_config_async("a.test", alpn, &tasks)
++            .server_config_async("a.test", None, alpn, &tasks)
+             .await
+             .unwrap();
+         assert!(!Arc::ptr_eq(&renewed, &after));
+@@ -1217,11 +1276,11 @@ mod tests {
+         );
+         let served = |leaf: &Leaf| ca.server_config(leaf, &[]).unwrap();
+ 
+-        let first = ca.issue("a.test", OffsetDateTime::now_utc()).unwrap();
++        let first = ca.issue("a.test", None, OffsetDateTime::now_utc()).unwrap();
+         assert_eq!(handshake(&client, served(&first)).await, Full);
+         assert_eq!(handshake(&client, served(&first)).await, Resumed);
+ 
+-        let reissued = ca.issue("a.test", OffsetDateTime::now_utc()).unwrap();
++        let reissued = ca.issue("a.test", None, OffsetDateTime::now_utc()).unwrap();
+         assert_eq!(handshake(&client, served(&reissued)).await, Full);
+     }
+ 
+@@ -1230,19 +1289,30 @@ mod tests {
+         let (_dir, home) = home();
+         let ca = generate_ca(&home).unwrap();
+         let base = OffsetDateTime::now_utc();
+-        let issued = Arc::new(ca.issue("renew-boundary.test", base).unwrap());
++        let issued = Arc::new(ca.issue("renew-boundary.test", None, base).unwrap());
+         let mut cache = LeafCache::default();
+-        cache.insert("renew-boundary.test".into(), issued.clone(), 4);
++        cache.insert(("renew-boundary.test".into(), None), issued.clone(), 4);
+ 
+         let almost = base + Duration::days(30) - Duration::seconds(1);
+-        assert!(cache.get("renew-boundary.test", almost).is_some());
+         assert!(
+             cache
+-                .get("renew-boundary.test", base + Duration::days(30))
++                .get(&("renew-boundary.test".to_string(), None), almost)
++                .is_some()
++        );
++        assert!(
++            cache
++                .get(
++                    &("renew-boundary.test".to_string(), None),
++                    base + Duration::days(30)
++                )
+                 .is_none()
+         );
+         let clock_set_back = base - Duration::seconds(1);
+-        assert!(cache.get("renew-boundary.test", clock_set_back).is_none());
++        assert!(
++            cache
++                .get(&("renew-boundary.test".to_string(), None), clock_set_back)
++                .is_none()
++        );
+     }
+ 
+     #[test]
+@@ -1330,10 +1400,11 @@ mod tests {
+                 tokio_util::sync::CancellationToken::new(),
+             );
+             let ca_task = ca.clone();
+-            let fut =
+-                tokio::spawn(
+-                    async move { ca_task.leaf_async("tracked.example.test", &tasks).await },
+-                );
++            let fut = tokio::spawn(async move {
++                ca_task
++                    .leaf_async("tracked.example.test", None, &tasks)
++                    .await
++            });
+             tokio::task::yield_now().await;
+             assert_eq!(
+                 tracker.len(),
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index 6f38a9a..5ac2f2a 100644
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -126,11 +126,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+     }
+ }
+ 
+-/// The name a TLS connection is matched, signed and dialed under. Some
+-/// clients send the destination address itself as the server name; that
+-/// carries no more information than no name at all, so a name the flow
+-/// already knows (backfilled from the core's own DNS mapping for a bare
+-/// address) wins over it. A real server name always wins.
++/// The name a TLS connection is matched and dialed under. Some clients
++/// send the destination address itself as the server name; that carries
++/// no more information than no name at all, so a name the flow already
++/// knows (backfilled from the core's own DNS mapping for a bare address)
++/// wins over it. A real server name always wins.
+ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> String {
+     let known = domain_of(flow);
+     let hello_is_address = hello_name
+@@ -150,6 +150,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
+     }
+ }
+ 
++/// The address a leaf must also name. A client that sent an address as
++/// its server name, or none, may check the certificate against that
++/// address even though the connection is matched and dialed under the
++/// backfilled name. A client that sent a real name checks that name, so
++/// its leaf and cache entry stay as they were.
++pub(crate) fn certificate_address(
++    hello_name: &str,
++    server_name: &str,
++    flow: &InterceptFlow,
++) -> Option<IpAddr> {
++    if server_name.parse::<IpAddr>().is_ok() {
++        return None;
++    }
++    let hello_address = hello_name.trim_matches(['[', ']']).parse::<IpAddr>().ok();
++    if hello_name.is_empty() || hello_address.is_some() {
++        hello_address.or(flow.dst_ip)
++    } else {
++        None
++    }
++}
++
+ /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
+ fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
+     use std::io::Write as _;
+@@ -444,6 +465,7 @@ impl MitmEngine {
+         };
+         let mut flow = flow.clone();
+         let server_name = effective_server_name(&hello.server_name, &flow);
++        let certificate_address = certificate_address(&hello.server_name, &server_name, &flow);
+         if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
+             flow.host = Some(hello.server_name.as_str().into());
+             flow.sniffed = true;
+@@ -486,7 +508,8 @@ impl MitmEngine {
+         let ca = &authorized.ca;
+         let deadline = Instant::now() + ACCEPT_TIMEOUT;
+         let handshake = async {
+-            let signing = ca.server_config_async(&server_name, protocols, &core.tasks);
++            let signing =
++                ca.server_config_async(&server_name, certificate_address, protocols, &core.tasks);
+             let config = match timeout_at(deadline, signing).await {
+                 Ok(Ok(config)) => config,
+                 Ok(Err(err)) => {
+@@ -535,15 +558,18 @@ impl MitmEngine {
+             }
+             Ok(Err(err)) => {
+                 tracing::info!(
+-                    "[MITM] decline {server_name} reason=client-handshake src={} err={err}",
+-                    flow.meta.src
++                    "[MITM] decline {server_name} reason=client-handshake src={} sni={} host={server_name} offered={:?} err={err}",
++                    flow.meta.src,
++                    hello.server_name,
++                    hello.offered
+                 );
+                 session.release();
+             }
+             Err(_) => {
+                 tracing::info!(
+-                    "[MITM] decline {server_name} reason=client-handshake-timeout src={}",
+-                    flow.meta.src
++                    "[MITM] decline {server_name} reason=client-handshake-timeout src={} sni={} host={server_name}",
++                    flow.meta.src,
++                    hello.server_name
+                 );
+                 session.release();
+             }
+diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
+index 53c8820..7398802 100644
+--- a/crates/mitm/src/engine_tests.rs
++++ b/crates/mitm/src/engine_tests.rs
+@@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
+ use serde_json::json;
+ use tokio::io::{AsyncReadExt, AsyncWriteExt};
+ 
+-use crate::engine::effective_server_name;
++use crate::engine::{certificate_address, effective_server_name};
+ use crate::testing::{
+     Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
+     flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
+@@ -670,7 +670,7 @@ async fn handshake_with_the_ca(
+     let ca = rig.mitm.authority().current().unwrap();
+     let tasks = concord_common::Tasks::current(Default::default(), Default::default());
+     let config = ca
+-        .server_config_async("example.test", &["http/1.1"], &tasks)
++        .server_config_async("example.test", None, &["http/1.1"], &tasks)
+         .await
+         .unwrap();
+     let (near, far) = tokio::io::duplex(64 << 10);
+@@ -1071,15 +1071,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
+     assert_eq!(effective_server_name("", &bare), "203.0.113.9");
+ }
+ 
++#[test]
++fn an_address_or_absent_server_name_names_the_address_on_the_leaf() {
++    let mut backfilled = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
++    backfilled.host = Some("example.test".into());
++    let address = "203.0.113.9".parse().unwrap();
++
++    assert_eq!(
++        certificate_address("203.0.113.9", "example.test", &backfilled),
++        Some(address)
++    );
++    assert_eq!(
++        certificate_address("", "example.test", &backfilled),
++        Some(address)
++    );
++    assert_eq!(
++        certificate_address("example.test", "example.test", &backfilled),
++        None,
++        "a named client keeps the leaf and cache entry it had"
++    );
++    assert_eq!(
++        certificate_address("203.0.113.9", "203.0.113.9", &backfilled),
++        None,
++        "an address leaf already names the address"
++    );
++}
++
+ #[tokio::test]
+-async fn a_backfilled_name_decrypts_an_address_only_client() {
++async fn a_backfilled_name_decrypts_an_address_validating_client() {
+     let (_server, rig) = decrypting_rig().await;
+     let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
+     // What pre_handle leaves behind for a bare address the core itself
+     // resolved earlier: the name is known, the address remains.
+     flow.host = Some("example.test".into());
+     let (near, offer) = offer_on(rig.mitm.interceptor(), flow);
+-    let connector = tokio_rustls::TlsConnector::from(unverifying_client(&["http/1.1"]));
++    // The client checks the leaf against the address it sent, as the
++    // address-only clients that closed the handshake did; a leaf naming
++    // only the backfilled host fails here.
++    let connector = tokio_rustls::TlsConnector::from(client_config(&rig.root, &["http/1.1"]));
+     let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
+     let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
+         .await
