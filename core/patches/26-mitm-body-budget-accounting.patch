@@ -1,0 +1,298 @@
+--- a/crates/mitm/src/body_pool.rs
++++ b/crates/mitm/src/body_pool.rs
+@@ -81,6 +81,9 @@
+ pub(crate) struct BodyLease {
+     pool: Arc<BodyPool>,
+     held: Vec<Arc<BodyPermit>>,
++    /// Admission-critical growth (a ClientHello peek) that must not queue
++    /// behind bodies waiting for their first reservation.
++    priority: bool,
+ }
+ 
+ impl BodyLease {
+@@ -93,6 +96,15 @@
+         Self {
+             pool,
+             held: Vec::new(),
++            priority: false,
++        }
++    }
++
++    pub(crate) fn empty_priority(pool: Arc<BodyPool>) -> Self {
++        Self {
++            pool,
++            held: Vec::new(),
++            priority: true,
+         }
+     }
+ 
+@@ -109,7 +121,11 @@
+ 
+     /// An empty lease on the same pool, for a buffer freed on its own.
+     pub(crate) fn sibling(&self) -> Self {
+-        Self::empty(self.pool.clone())
++        Self {
++            pool: self.pool.clone(),
++            held: Vec::new(),
++            priority: self.priority,
++        }
+     }
+ 
+     /// Gives back what this lease alone holds.
+@@ -133,7 +149,16 @@
+         if needed <= current {
+             return true;
+         }
+-        let Some(acquired) = self.pool.try_acquire(needed - current) else {
++        // A holder growing what it already buffers, and admission-critical
++        // growth, do not queue behind bodies waiting for a first
++        // reservation: the waiter holds nothing and is waiting for holders
++        // like this one to finish and release.
++        let acquired = if self.priority || current > 0 {
++            self.pool.try_acquire_priority(needed - current)
++        } else {
++            self.pool.try_acquire(needed - current)
++        };
++        let Some(acquired) = acquired else {
+             return false;
+         };
+         self.add_permit(acquired);
+@@ -205,6 +230,13 @@
+         self.try_take_locked(&mut lock(&self.state), bytes)
+     }
+ 
++    /// Like [`Self::try_acquire`], but ahead of queued first reservations.
++    /// The limit itself still holds.
++    pub(crate) fn try_acquire_priority(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
++        let mut state = lock(&self.state);
++        (bytes == 0 || state.fits(bytes)).then(|| self.take_locked(&mut state, bytes))
++    }
++
+     /// Waits its turn for `bytes`, for a caller that holds none: more than the limit is refused,
+     /// here and by `set_limit`.
+     pub(crate) async fn acquire(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
+@@ -337,6 +369,32 @@
+         assert_eq!(pool.used(), 0);
+     }
+ 
++    #[tokio::test]
++    async fn holder_and_priority_growth_pass_a_queued_first_reservation() {
++        let pool = BodyPool::new(100);
++        let mut holder = BodyLease::empty(pool.clone());
++        assert!(holder.ensure(60));
++        // A first reservation that cannot fit yet queues and blocks plain
++        // try_acquire, but not a holder growing or admission-critical growth.
++        let mut waiter = Box::pin(pool.acquire(80));
++        assert!(poll_once(waiter.as_mut()).is_pending());
++        assert!(pool.try_acquire(10).is_none());
++        assert!(holder.ensure(80), "holder growth must pass the queue");
++        let mut priority = BodyLease::empty_priority(pool.clone());
++        assert!(priority.ensure(10), "priority growth must pass the queue");
++        assert_eq!(pool.used(), 90);
++        assert!(
++            !priority.ensure(21),
++            "the limit itself still holds ahead of the queue"
++        );
++        drop((holder, priority));
++        let granted = match poll_once(waiter.as_mut()) {
++            Poll::Ready(Some(permit)) => permit,
++            _ => panic!("the queued reservation must wake once holders release"),
++        };
++        assert_eq!(granted.bytes, 80);
++    }
++
+     async fn wait_for_waiters(pool: &Arc<BodyPool>, expected: usize) {
+         tokio::time::timeout(std::time::Duration::from_secs(2), async {
+             while lock(&pool.state).waiters.len() < expected {
+--- a/crates/mitm/src/clienthello.rs
++++ b/crates/mitm/src/clienthello.rs
+@@ -74,16 +74,22 @@
+ pub(crate) struct Peeker {
+     stream: BoxStream,
+     pub buf: Vec<u8>,
+-    /// Covers what a ClientHello grows `buf` to.
++    /// Covers what a ClientHello grows `buf` past `baseline` to.
+     lease: BodyLease,
++    /// Capacity the sniffer had already allocated for `head` before the
++    /// offer. That memory exists whether the connection is decrypted or
++    /// relayed, so charging it to the body budget only gates admission.
++    baseline: usize,
+ }
+ 
+ impl Peeker {
+     pub fn new(stream: BoxStream, head: Vec<u8>, lease: BodyLease) -> Peeker {
++        let baseline = head.capacity();
+         Peeker {
+             stream,
+             buf: head,
+             lease,
++            baseline,
+         }
+     }
+ 
+@@ -129,16 +135,22 @@
+         if end > MAX_CLIENT_HELLO_LEN {
+             return Err(HelloError::NotClientHello);
+         }
+-        reserve(&mut self.buf, end, &mut self.lease)?;
++        reserve(&mut self.buf, end, &mut self.lease, self.baseline)?;
+         self.fill(end).await?;
+         self.buf.get(offset..end).ok_or(HelloError::NotClientHello)
+     }
+ }
+ 
+-/// Grows a ClientHello buffer to hold `need` bytes, charging its capacity first.
+-fn reserve(buf: &mut Vec<u8>, need: usize, lease: &mut BodyLease) -> Result<(), HelloError> {
++/// Grows a ClientHello buffer to hold `need` bytes, charging the capacity
++/// past `baseline` (already allocated before the offer) first.
++fn reserve(
++    buf: &mut Vec<u8>,
++    need: usize,
++    lease: &mut BodyLease,
++    baseline: usize,
++) -> Result<(), HelloError> {
+     reserve_charged(buf, need, MAX_CLIENT_HELLO_LEN, |target| {
+-        lease.ensure(target)
++        lease.ensure(target.saturating_sub(baseline))
+     })
+     .then_some(())
+     .ok_or(HelloError::OverBudget)
+@@ -188,14 +200,14 @@
+         .buf
+         .get(RECORD_HEADER_LEN..RECORD_HEADER_LEN + first_len)
+         .ok_or(HelloError::NotClientHello)?;
+-    reserve(&mut message, first.len(), &mut joined)?;
++    reserve(&mut message, first.len(), &mut joined, 0)?;
+     message.extend_from_slice(first);
+     let mut offset = RECORD_HEADER_LEN + first_len;
+     loop {
+         let length = record_payload_len(peeker.at(offset, RECORD_HEADER_LEN).await?)?;
+         let payload = peeker.at(offset + RECORD_HEADER_LEN, length).await?;
+         let joined_len = message.len() + payload.len();
+-        reserve(&mut message, joined_len, &mut joined)?;
++        reserve(&mut message, joined_len, &mut joined, 0)?;
+         message.extend_from_slice(payload);
+         offset += RECORD_HEADER_LEN + length;
+         if let Some(hello) = try_parse_message(&message, served)? {
+@@ -404,6 +416,26 @@
+         assert_eq!(pool.used(), 0);
+     }
+ 
++    #[tokio::test]
++    async fn a_hello_in_the_sniffers_buffer_is_not_charged_again() {
++        // The sniffer already allocated `head` (and read the hello into it)
++        // before the offer; a full body budget must not refuse admission
++        // for capacity that exists either way.
++        let wire = record(&handshake(&hello_body("api.example.test", &["h2"])));
++        let pool = crate::body_pool::BodyPool::new(64);
++        let held = pool.try_acquire(64).unwrap();
++        let (_far, near) = duplex(64);
++        let mut head = Vec::with_capacity(4096);
++        head.extend_from_slice(&wire);
++        let lease = BodyLease::empty_priority(pool.clone());
++        let mut peeker = Peeker::new(Box::new(near), head, lease);
++        let hello = peek_client_hello(&mut peeker, SERVED).await.unwrap();
++        assert_eq!(hello.server_name, "api.example.test");
++        assert_eq!(pool.used(), 64, "only the pre-held permit is charged");
++        drop((peeker, held));
++        assert_eq!(pool.used(), 0);
++    }
++
+     #[tokio::test]
+     async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
+         let pool = crate::body_pool::BodyPool::new(1 << 16);
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -637,7 +637,10 @@
+             let head = head.into();
+             return Offer::Declined { stream, head };
+         }
+-        let lease = BodyLease::empty(core.shared.bodies.clone());
++        // Admission first: peeking the hello must not queue behind bodies
++        // waiting for a first reservation, or a burst of rewrites relays
++        // every new connection undecrypted.
++        let lease = BodyLease::empty_priority(core.shared.bodies.clone());
+         let mut peeker = Peeker::new(stream, head, lease);
+         match sniff(&mut peeker).await {
+             Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
+--- a/crates/mitm/src/forward.rs
++++ b/crates/mitm/src/forward.rs
+@@ -32,6 +32,23 @@
+ use crate::target::TargetUrl;
+ use http_body_util::{BodyExt, LengthLimitError, Limited};
+ 
++/// Most a body reserves before it is read. The reservation is admission,
++/// not the buffer itself: collecting grows the lease as bytes arrive and
++/// a body that cannot grow passes on untouched. Reserving the whole
++/// per-body cap up front (512 KiB on iOS, half the 1 MiB pool) let two
++/// queued script bodies exhaust the pool and relay new connections
++/// undecrypted.
++const BODY_RESERVE_UPFRONT: u64 = 128 << 10;
++
++fn upfront_reservation(length: Option<u64>, coding: Coding, limit: i64) -> usize {
++    let cap = u64::try_from(limit).unwrap_or(0);
++    let want = match length {
++        Some(length) if coding == Coding::Identity => length.min(cap),
++        _ => cap,
++    };
++    usize::try_from(want.min(BODY_RESERVE_UPFRONT)).unwrap_or(usize::MAX)
++}
++
+ impl Session {
+     /// Applies the rules to a request about to go upstream and prepares the response-phase plan
+     /// for the final sent URL.
+@@ -229,12 +246,7 @@
+         length: Option<u64>,
+         limit: i64,
+     ) -> bool {
+-        let cap = u64::try_from(limit).unwrap_or(0);
+-        let want = match length {
+-            Some(length) if coding == Coding::Identity => length,
+-            _ => cap,
+-        };
+-        let target = usize::try_from(want).unwrap_or(usize::MAX);
++        let target = upfront_reservation(length, coding, limit);
+         let granted = if lease.accounted() > 0 {
+             // Queueing while holding some can leave the head of the queue waiting for us.
+             lease.ensure(target)
+--- a/crates/mitm/src/forward_tests.rs
++++ b/crates/mitm/src/forward_tests.rs
+@@ -672,3 +672,27 @@
+     let mut lease = BodyLease::from_permit(pool_a.try_acquire(16).unwrap());
+     lease.add_permit(pool_b.try_acquire(16).unwrap());
+ }
++
++#[test]
++fn upfront_reservation_never_takes_half_the_ios_pool() {
++    // iOS: max-body-size 512 KiB, body-buffer 1 MiB. An unknown-length or
++    // encoded body used to reserve the full cap before a byte was read.
++    let limit = 512 << 10;
++    assert_eq!(
++        upfront_reservation(None, Coding::Identity, limit),
++        128 << 10
++    );
++    assert_eq!(
++        upfront_reservation(Some(4096), Coding::Gzip, limit),
++        128 << 10
++    );
++    assert_eq!(
++        upfront_reservation(Some(4096), Coding::Identity, limit),
++        4096
++    );
++    assert_eq!(
++        upfront_reservation(Some(512 << 10), Coding::Identity, limit),
++        128 << 10
++    );
++    assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
++}
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "17a674fd";
+-const PATCHES: &str = "01-25";
++const PATCHES: &str = "01-26";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
