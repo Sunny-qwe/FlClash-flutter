@@ -1,0 +1,531 @@
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "17a674fd";
+-const PATCHES: &str = "01-28";
++const PATCHES: &str = "01-29";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+--- a/crates/mitm/src/body.rs
++++ b/crates/mitm/src/body.rs
+@@ -400,6 +400,7 @@
+             .is_none_or(HeaderMap::is_empty)
+             .then_some(data.len() as u64);
+         let held = self.lease_mut();
++        held.shrink_to(data.len());
+         let sibling = held.sibling();
+         let lease = std::mem::replace(held, sibling);
+         self.state = BodyState::Whole {
+@@ -456,6 +457,7 @@
+ /// still holds.
+ fn fall_back(mut source: ResumedBody, wire: Vec<u8>) -> BodyState {
+     source.head = freeze(wire);
++    source.lease.shrink_to(source.head.len());
+     if source.head.is_empty() {
+         source.lease.release();
+     }
+@@ -500,13 +502,19 @@
+     }
+     let held = wire.capacity();
+     let decoder: Box<dyn Read + Send + '_> = match coding {
+-        Coding::Identity => return Ok(source.into_whole(Content::Plain(freeze(wire)))),
++        Coding::Identity => {
++            source.lease.shrink_to(wire.len());
++            return Ok(source.into_whole(Content::Plain(freeze(wire))));
++        }
+         Coding::Gzip => Box::new(flate2::bufread::MultiGzDecoder::new(&wire[..])),
+         Coding::Deflate => Box::new(flate2::bufread::ZlibDecoder::new(&wire[..])),
+     };
+     let Some(decoded) = read_decoded(decoder, held, cap, &mut source.lease).await? else {
+         return Ok(fall_back(source, wire));
+     };
++    source
++        .lease
++        .shrink_to(wire.len().saturating_add(decoded.capacity()));
+     Ok(source.into_whole(Content::Encoded {
+         wire: freeze(wire),
+         decoded,
+--- a/crates/mitm/src/body_pool.rs
++++ b/crates/mitm/src/body_pool.rs
+@@ -32,6 +32,9 @@
+ struct State {
+     used: usize,
+     limit: usize,
++    /// Tail of `limit` only admission-critical (ClientHello) growth may use,
++    /// so bodies filling the pool cannot relay new connections undecrypted.
++    admission_reserve: usize,
+     next_id: u64,
+     waiters: VecDeque<Waiter>,
+ }
+@@ -40,6 +43,15 @@
+     fn fits(&self, bytes: usize) -> bool {
+         bytes <= self.limit.saturating_sub(self.used)
+     }
++
++    /// Whether a body (not admission) may take `bytes` more.
++    fn fits_body(&self, bytes: usize) -> bool {
++        bytes
++            <= self
++                .limit
++                .saturating_sub(self.admission_reserve)
++                .saturating_sub(self.used)
++    }
+ }
+ 
+ /// Cross-reload dynamic FIFO budget shared across all [`crate::engine::MitmEngine`]
+@@ -59,6 +71,16 @@
+         self.bytes
+     }
+ 
++    fn release_bytes(&mut self, bytes: usize) {
++        let bytes = bytes.min(self.bytes);
++        self.bytes -= bytes;
++        if bytes > 0 {
++            let mut state = lock(&self.pool.state);
++            state.used = state.used.saturating_sub(bytes);
++            self.pool.grant_waiters_locked(&mut state);
++        }
++    }
++
+     fn merge(&mut self, mut other: BodyPermit) {
+         self.bytes = self.bytes.saturating_add(std::mem::take(&mut other.bytes));
+     }
+@@ -153,7 +175,9 @@
+         // growth, do not queue behind bodies waiting for a first
+         // reservation: the waiter holds nothing and is waiting for holders
+         // like this one to finish and release.
+-        let acquired = if self.priority || current > 0 {
++        let acquired = if self.priority {
++            self.pool.try_acquire_admission(needed - current)
++        } else if current > 0 {
+             self.pool.try_acquire_priority(needed - current)
+         } else {
+             self.pool.try_acquire(needed - current)
+@@ -164,6 +188,34 @@
+         self.add_permit(acquired);
+         true
+     }
++
++    /// Gives back everything past `keep`: an upfront reservation is admission,
++    /// and once a body is collected only its actual buffers need covering
++    /// while it queues for a jq or script slot. Only permits this lease
++    /// solely owns shrink: a permit shared with a clone still covers the
++    /// clone's buffers, and dropping it here would under-count them.
++    pub(crate) fn shrink_to(&mut self, keep: usize) {
++        let mut excess = self.accounted().saturating_sub(keep);
++        let mut index = self.held.len();
++        while excess > 0 && index > 0 {
++            index -= 1;
++            if Arc::strong_count(&self.held[index]) > 1 {
++                continue;
++            }
++            if self.held[index].bytes <= excess {
++                excess -= self.held[index].bytes;
++                self.held.remove(index);
++            } else if let Some(own) = Arc::get_mut(&mut self.held[index]) {
++                own.release_bytes(excess);
++                excess = 0;
++            }
++        }
++    }
++
++    /// `(used, limit)` of the pool, for decline diagnostics.
++    pub(crate) fn pool_stats(&self) -> (usize, usize) {
++        self.pool.stats()
++    }
+ }
+ 
+ struct CancelWaiter<'a>(&'a Arc<BodyPool>, u64);
+@@ -182,6 +234,7 @@
+             state: Mutex::new(State {
+                 used: 0,
+                 limit: limit.max(1),
++                admission_reserve: 0,
+                 next_id: 0,
+                 waiters: VecDeque::new(),
+             }),
+@@ -201,7 +254,7 @@
+     /// leaves through its [`CancelWaiter`].
+     fn grant_waiters_locked(self: &Arc<Self>, state: &mut State) {
+         while let Some(front) = state.waiters.front() {
+-            if !state.fits(front.bytes) {
++            if !state.fits_body(front.bytes) {
+                 break;
+             }
+             let waiter = state.waiters.pop_front().expect("checked front");
+@@ -214,7 +267,7 @@
+     }
+ 
+     fn try_take_locked(self: &Arc<Self>, state: &mut State, bytes: usize) -> Option<BodyPermit> {
+-        let next = state.waiters.is_empty() && state.fits(bytes);
++        let next = state.waiters.is_empty() && state.fits_body(bytes);
+         (bytes == 0 || next).then(|| self.take_locked(state, bytes))
+     }
+ 
+@@ -222,7 +275,9 @@
+         let mut state = lock(&self.state);
+         let limit = limit.max(1);
+         state.limit = limit;
+-        state.waiters.retain(|w| w.bytes <= limit);
++        state.admission_reserve = state.admission_reserve.min(limit / 2);
++        let cap = limit - state.admission_reserve;
++        state.waiters.retain(|w| w.bytes <= cap);
+         self.grant_waiters_locked(&mut state);
+     }
+ 
+@@ -231,18 +286,45 @@
+     }
+ 
+     /// Like [`Self::try_acquire`], but ahead of queued first reservations.
+-    /// The limit itself still holds.
++    /// The body cap (limit less the admission reserve) still holds.
+     pub(crate) fn try_acquire_priority(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
+         let mut state = lock(&self.state);
++        (bytes == 0 || state.fits_body(bytes)).then(|| self.take_locked(&mut state, bytes))
++    }
++
++    /// Admission-critical growth: ahead of the queue and into the reserve
++    /// bodies may not use. The limit itself still holds.
++    pub(crate) fn try_acquire_admission(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
++        let mut state = lock(&self.state);
+         (bytes == 0 || state.fits(bytes)).then(|| self.take_locked(&mut state, bytes))
+     }
+ 
++    /// Keeps the tail `bytes` of the limit for admission only.
++    pub(crate) fn set_admission_reserve(self: &Arc<Self>, bytes: usize) {
++        let mut state = lock(&self.state);
++        state.admission_reserve = bytes.min(state.limit / 2);
++        let cap = state.limit - state.admission_reserve;
++        state.waiters.retain(|w| w.bytes <= cap);
++    }
++
++    /// Most bodies may hold at once: the limit less the admission reserve.
++    #[cfg(test)]
++    pub(crate) fn body_cap(&self) -> usize {
++        let state = lock(&self.state);
++        state.limit - state.admission_reserve
++    }
++
++    pub(crate) fn stats(&self) -> (usize, usize) {
++        let state = lock(&self.state);
++        (state.used, state.limit)
++    }
++
+     /// Waits its turn for `bytes`, for a caller that holds none: more than the limit is refused,
+     /// here and by `set_limit`.
+     pub(crate) async fn acquire(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
+         let (id, rx) = {
+             let mut state = lock(&self.state);
+-            if bytes > state.limit {
++            if bytes > state.limit - state.admission_reserve {
+                 return None;
+             }
+             if let Some(permit) = self.try_take_locked(&mut state, bytes) {
+@@ -395,6 +477,59 @@
+         assert_eq!(granted.bytes, 80);
+     }
+ 
++    #[tokio::test]
++    async fn bodies_cannot_take_the_admission_reserve() {
++        // iOS shape scaled down: bodies may fill all but the reserve, a
++        // ClientHello still gets in, and a queued body waits for the body
++        // cap rather than the whole limit.
++        let pool = BodyPool::new(1024);
++        pool.set_admission_reserve(64);
++        let mut bodies = Vec::new();
++        for _ in 0..60 {
++            let mut lease = BodyLease::empty(pool.clone());
++            assert!(lease.ensure(16), "a burst of small bodies is admitted");
++            bodies.push(lease);
++        }
++        assert_eq!(pool.used(), 960);
++        let mut hello = BodyLease::empty_priority(pool.clone());
++        assert!(hello.ensure(48), "admission uses the reserve");
++        assert_eq!(pool.used(), 1008);
++        let mut holder = BodyLease::empty(pool.clone());
++        assert!(!holder.ensure(16), "bodies stop at the body cap");
++        let mut queued = Box::pin(pool.acquire(16));
++        assert!(poll_once(queued.as_mut()).is_pending());
++        drop(hello);
++        assert!(
++            poll_once(queued.as_mut()).is_pending(),
++            "freeing the reserve does not admit a body past the cap"
++        );
++        bodies.pop();
++        let granted = match poll_once(queued.as_mut()) {
++            Poll::Ready(Some(permit)) => permit,
++            _ => panic!("the queued body wakes once the body cap has room"),
++        };
++        drop((bodies, granted));
++        assert_eq!(pool.used(), 0, "no permit leaks");
++    }
++
++    #[test]
++    fn shrink_to_returns_the_upfront_reservation() {
++        let pool = BodyPool::new(1024);
++        let mut lease = BodyLease::empty(pool.clone());
++        assert!(lease.ensure(512));
++        lease.shrink_to(40);
++        assert_eq!(lease.accounted(), 40);
++        assert_eq!(pool.used(), 40);
++        // A clone still covers its buffers: shrinking ours must not
++        // under-count the shared permit.
++        let mut shared = lease.clone();
++        shared.shrink_to(0);
++        assert_eq!(pool.used(), 40);
++        drop(shared);
++        lease.shrink_to(0);
++        assert_eq!(pool.used(), 0, "no permit leaks");
++    }
++
+     async fn wait_for_waiters(pool: &Arc<BodyPool>, expected: usize) {
+         tokio::time::timeout(std::time::Duration::from_secs(2), async {
+             while lock(&pool.state).waiters.len() < expected {
+--- a/crates/mitm/src/body_tests.rs
++++ b/crates/mitm/src/body_tests.rs
+@@ -508,7 +508,7 @@
+     };
+     assert!(matches!(content, Content::Plain(_)));
+     assert_eq!(content.bytes().len(), 90);
+-    assert_eq!(lease.accounted(), 96, "the capacity of the joined buffer");
++    assert_eq!(lease.accounted(), 90, "shrunk to the joined buffer itself");
+     drop((content, lease));
+     assert_eq!(pool.available_permits(), 1 << 16);
+ 
+@@ -700,12 +700,12 @@
+     let mut body = resumed.into_body();
+     assert_eq!(
+         pool.used(),
+-        60,
+-        "a fallback must keep the buffered prefix's permit"
++        55,
++        "a fallback keeps the buffered prefix's permit, shrunk to it"
+     );
+     let got1 = body.frame().await.unwrap().unwrap().into_data().unwrap();
+     assert_eq!(got1, [&f1[..], &f2[..]].concat());
+-    assert_eq!(pool.used(), 60, "permit stays held while prefix remains");
++    assert_eq!(pool.used(), 55, "permit stays held while prefix remains");
+     let got3 = body.frame().await.unwrap().unwrap().into_data().unwrap();
+     assert_eq!(got3, f3);
+     assert_eq!(
+@@ -732,9 +732,9 @@
+         panic!("expected Rest");
+     };
+     let mut body = resumed.into_body();
+-    assert_eq!(pool.used(), 60);
++    assert_eq!(pool.used(), 55);
+     let _ = body.frame().await.unwrap().unwrap();
+-    assert_eq!(pool.used(), 60);
++    assert_eq!(pool.used(), 55);
+     drop(body);
+     assert_eq!(pool.used(), 0);
+ 
+@@ -776,7 +776,7 @@
+         panic!("expected Rest on gzip decode overflow");
+     };
+     let body = resumed.into_body();
+-    assert!(pool.used() >= 64);
++    assert_eq!(pool.used(), gz.len(), "shrunk to the buffered wire prefix");
+     assert_eq!(drain(body).await, gz);
+     assert_eq!(pool.used(), 0);
+ }
+@@ -851,10 +851,10 @@
+ 
+     let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+     assert_eq!(first, f1);
+-    assert!(
+-        pool.used() >= 256,
+-        "the permit is held until the poll after the prefix (used={})",
+-        pool.used()
++    assert_eq!(
++        pool.used(),
++        f1.len(),
++        "the permit, shrunk to the prefix, is held until the poll after it"
+     );
+ 
+     let second = body.frame().await.unwrap().unwrap().into_data().unwrap();
+--- a/crates/mitm/src/clienthello.rs
++++ b/crates/mitm/src/clienthello.rs
+@@ -94,6 +94,10 @@
+     }
+ 
+     /// The stream and what was read ahead of it, whose budget returns once that is dropped.
++    pub fn pool_stats(&self) -> (usize, usize) {
++        self.lease.pool_stats()
++    }
++
+     pub fn into_parts(self) -> (BoxStream, Bytes) {
+         let ahead = if self.lease.accounted() == 0 {
+             Bytes::from(self.buf)
+--- a/crates/mitm/src/engine.rs
++++ b/crates/mitm/src/engine.rs
+@@ -398,9 +398,20 @@
+             .script_pool
+             .configure(limits.script_memory as usize, limits.script_concurrency);
+         shared.jq_slots.set_slots(limits.script_concurrency);
+-        shared
+-            .bodies
+-            .set_limit(usize::try_from(limits.body_buffer).unwrap_or(1));
++        let body_buffer = usize::try_from(limits.body_buffer).unwrap_or(1);
++        shared.bodies.set_limit(body_buffer);
++        // A ClientHello needs a few KiB past the sniffer's buffer; keep that
++        // much of the pool bodies cannot take, or a burst of rewrites relays
++        // every new connection undecrypted (13 bd-api declines in one burst
++        // on iOS, pool 1 MiB, 2026-12-12).
++        // Only a real-sized pool gives up the tail; a small explicitly
++        // configured buffer keeps every byte for bodies.
++        let reserve = if body_buffer >= 256 << 10 {
++            (body_buffer / 16).min(64 << 10)
++        } else {
++            0
++        };
++        shared.bodies.set_admission_reserve(reserve);
+         let core = Arc::new(Core {
+             section: Section::of(config.decrypt_tls, &config.ca_fingerprint),
+             config,
+@@ -616,8 +627,9 @@
+     match timeout_at(deadline, peek_client_hello(peeker, served)).await {
+         Ok(Ok(hello)) => Some(hello),
+         Ok(Err(err)) => {
++            let (used, limit) = peeker.pool_stats();
+             tracing::info!(
+-                "[MITM] decline {}:{} reason=client-hello src={} err={err}",
++                "[MITM] decline {}:{} reason=client-hello src={} err={err} pool={used}/{limit}",
+                 domain_of(flow),
+                 flow.port,
+                 flow.meta.src
+--- a/crates/mitm/src/engine_tests.rs
++++ b/crates/mitm/src/engine_tests.rs
+@@ -2084,7 +2084,7 @@
+     let pool = core.shared.bodies.clone();
+     let mut lease = crate::body_pool::BodyLease::empty(pool.clone());
+     assert!(lease.ensure(8));
+-    let _full = pool.try_acquire(pool.limit() - 8).unwrap();
++    let _full = pool.try_acquire(pool.body_cap() - 8).unwrap();
+     let session = crate::session::Session::new(
+         core,
+         crate::session::Scheme::Http,
+--- a/crates/mitm/src/forward.rs
++++ b/crates/mitm/src/forward.rs
+@@ -33,19 +33,20 @@
+ use http_body_util::{BodyExt, LengthLimitError, Limited};
+ 
+ /// Most a body reserves before it is read. The reservation is admission,
+-/// not the buffer itself: collecting grows the lease as bytes arrive and
+-/// a body that cannot grow passes on untouched. Reserving the whole
+-/// per-body cap up front (512 KiB on iOS, half the 1 MiB pool) let two
+-/// queued script bodies exhaust the pool and relay new connections
+-/// undecrypted.
+-const BODY_RESERVE_UPFRONT: u64 = 128 << 10;
++/// not the buffer itself: collecting grows the lease as bytes arrive, a
++/// body that cannot grow passes on untouched, and collecting shrinks the
++/// lease back to the buffers actually held. 128 KiB up front still let
++/// eight encoded or unknown-length bodies fill the 1 MiB iOS pool on
++/// reservations alone while they queued for the single jq/script slot,
++/// relaying new connections undecrypted (2026-12-12); 16 KiB admits a
++/// burst of small API bodies and charges the rest as it arrives.
++const BODY_RESERVE_UPFRONT: u64 = 16 << 10;
+ 
+-fn upfront_reservation(length: Option<u64>, coding: Coding, limit: i64) -> usize {
++fn upfront_reservation(length: Option<u64>, _coding: Coding, limit: i64) -> usize {
+     let cap = u64::try_from(limit).unwrap_or(0);
+-    let want = match length {
+-        Some(length) if coding == Coding::Identity => length.min(cap),
+-        _ => cap,
+-    };
++    // A stated wire length bounds what arrives whatever the coding; what it
++    // decodes to is charged as it is produced.
++    let want = length.map_or(cap, |length| length.min(cap));
+     usize::try_from(want.min(BODY_RESERVE_UPFRONT)).unwrap_or(usize::MAX)
+ }
+ 
+@@ -263,8 +264,9 @@
+             }
+         };
+         if !granted {
++            let (used, limit) = lease.pool_stats();
+             tracing::info!(
+-                "[MITM] a body of {host} passes on as it came: the bodies being worked on fill the buffer"
++                "[MITM] a body of {host} passes on as it came: the bodies being worked on fill the buffer pool={used}/{limit}"
+             );
+         }
+         granted
+--- a/crates/mitm/src/forward_tests.rs
++++ b/crates/mitm/src/forward_tests.rs
+@@ -425,13 +425,13 @@
+     .expect("timed-out jq thread exited");
+     assert_eq!(
+         tpool.used(),
+-        128,
+-        "raw-frame permit must stay accounted after worker exit while the body is held"
++        2,
++        "raw-frame permit, shrunk to the frame, stays accounted after worker exit"
+     );
+     let mut sent = tbody.into_body(&HeaderMap::new());
+     let frame = sent.frame().await.unwrap().unwrap().into_data().unwrap();
+     assert_eq!(&frame[..], b"{}");
+-    assert_eq!(tpool.used(), 128, "held with the last frame out");
++    assert_eq!(tpool.used(), 2, "held with the last frame out");
+     drop(sent);
+     assert_eq!(
+         tpool.used(),
+@@ -592,7 +592,11 @@
+     };
+     let data = data.clone();
+     assert_eq!(&data[..], b"alpha BETA gamma");
+-    assert_eq!(pool.used(), 32, "the joined input and the output");
++    assert_eq!(
++        pool.used(),
++        16,
++        "the output alone; the input reservation is returned"
++    );
+     let collected = exchange
+         .into_body(&HeaderMap::new())
+         .collect()
+@@ -675,16 +679,16 @@
+ 
+ #[test]
+ fn upfront_reservation_never_takes_half_the_ios_pool() {
+-    // iOS: max-body-size 512 KiB, body-buffer 1 MiB. An unknown-length or
+-    // encoded body used to reserve the full cap before a byte was read.
++    // iOS: max-body-size 512 KiB, body-buffer 1 MiB. Eight 128 KiB upfront
++    // reservations filled the pool while bodies queued for the single
++    // jq/script slot; a burst of small API bodies must fit on admission and
++    // charge the rest as bytes arrive.
+     let limit = 512 << 10;
+-    assert_eq!(
+-        upfront_reservation(None, Coding::Identity, limit),
+-        128 << 10
+-    );
++    assert_eq!(upfront_reservation(None, Coding::Identity, limit), 16 << 10);
+     assert_eq!(
+         upfront_reservation(Some(4096), Coding::Gzip, limit),
+-        128 << 10
++        4096,
++        "a stated wire length bounds admission whatever the coding"
+     );
+     assert_eq!(
+         upfront_reservation(Some(4096), Coding::Identity, limit),
+@@ -692,7 +696,7 @@
+     );
+     assert_eq!(
+         upfront_reservation(Some(512 << 10), Coding::Identity, limit),
+-        128 << 10
++        16 << 10
+     );
+     assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
+ }
+--- a/crates/mitm/src/script_tests.rs
++++ b/crates/mitm/src/script_tests.rs
+@@ -671,7 +671,7 @@
+     };
+     untouched(client.get("/p").await);
+     let bodies = rig.mitm.engine().unwrap().core.shared.bodies.clone();
+-    let _full = bodies.try_acquire(bodies.limit() - bodies.used()).unwrap();
++    let _full = bodies.try_acquire(bodies.body_cap() - bodies.used()).unwrap();
+     let started = std::time::Instant::now();
+     untouched(client.get("/p").await);
+     assert!(
