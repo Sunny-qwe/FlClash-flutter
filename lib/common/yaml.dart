@@ -21,6 +21,19 @@ final yaml = Yaml();
 /// Applies `<<` merge keys as mihomo does; package:yaml keeps them as keys.
 Object? loadPlainYaml(String content) => _plainYaml(loadYaml(content));
 
+/// The `mitm.hostname` entries of a built config map (an overlay or a
+/// parsed profile), as strings. Empty when the section or the list is
+/// absent, so a missing MITM section reads as "no decrypt list" rather
+/// than crashing the caller. The `-` exclusion prefix is kept: callers
+/// comparing against a merged hostname must match the entry as written.
+List<String> mitmHostnamesOf(Map config) {
+  final mitm = config['mitm'];
+  if (mitm is! Map) return const [];
+  final hostname = mitm['hostname'];
+  if (hostname is! List) return const [];
+  return [for (final item in hostname) if (item is String) item];
+}
+
 /// The overlay a script or custom profile forwards to the extension Core:
 /// the full built config, parsed back into a map. The Core only takes
 /// proxies/proxy-groups/sub-rules from the profile file; rule-providers,

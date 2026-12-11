@@ -14,6 +14,10 @@ typedef BuiltProfile = ({
   String md5,
   ConfigCounts counts,
   SetupBase? base,
+  // The built config as a map, straight from the build (no YAML
+  // re-parse): a script or custom profile has no base, so its overlay
+  // for the extension is this map, not a parse-back of the YAML.
+  Map<String, dynamic>? overlay,
 });
 
 class _RunRequest {
@@ -115,6 +119,15 @@ class SetupAction extends _$SetupAction with ServiceListener {
   /// tunnel start, unlike the `MITM modules:` line, which only appears
   /// while `_setupConfig` builds and so is missing from a log exported
   /// after a plain VPN restart.
+  ///
+  /// And whether those merged hostnames reached the config the extension
+  /// boots from (`; synced: overlay[22]:bd-api.kuwo.cn=yes,
+  /// file[22]:bd-api.kuwo.cn=yes`): the synced overlay's and the forwarded
+  /// profile file's `mitm.hostname` counts, and whether the first merged
+  /// hostname is in each. This is the half the `merged:` part cannot see —
+  /// a merged [22] with a synced overlay[0] means the merge never left
+  /// the app, and a synced overlay[22] with `mitm=false` on-device means
+  /// the break is past the sync, in the extension or the Core.
   Future<void> _logMitmModuleStatus() async {
     // Only ask when the Core is actually connected. CoreClient.call waits
     // for the transport (a 10s timer) before it answers, and in tests that
@@ -130,6 +143,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         return;
       }
       final merged = await _mergedMitmHostnames();
+      final synced = await _syncedMitmHostnames();
       final status = modules.map((module) {
         final parts = <String>['${module.name}:inForce=${module.inForce}'];
         if (module.problem != null) {
@@ -142,13 +156,53 @@ class SetupAction extends _$SetupAction with ServiceListener {
         return parts.join(',');
       }).join('; ');
       commonPrint.log(
-        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}',
+        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}',
       );
     } catch (error) {
       commonPrint.log(
         'MITM module status: query failed: ${compactError(error)}',
         logLevel: LogLevel.warning,
       );
+    }
+  }
+
+  /// Whether the merged hostnames reached the config the extension boots
+  /// from, as `overlay[N]:<firstHost>=yes/no, file[M]:<firstHost>=yes/no`,
+  /// or null when there is no applied base or no merged hostname to check.
+  /// The overlay is the map `_syncSharedState` forwards; the file is the
+  /// profile the Runner reads and forwards as the `profile` start option.
+  /// Best-effort: a failed read only drops this part of the log.
+  Future<String?> _syncedMitmHostnames() async {
+    try {
+      final base = _appliedBase;
+      if (base == null) return null;
+      final profileId = ref.read(currentProfileIdProvider);
+      final setupState = await ref.read(
+        setupStateProvider(profileId).future,
+      );
+      final firstMerged = setupState.mitmModules
+          .where((module) => module.enabled)
+          .expand((module) => module.hostname)
+          .firstOrNull;
+      if (firstMerged == null) return null;
+      final overlayHosts = mitmHostnamesOf(base.overlay);
+      final overlayPart =
+          'overlay[${overlayHosts.length}]:$firstMerged=${overlayHosts.contains(firstMerged) ? 'yes' : 'no'}';
+      var filePart = 'file[?]:$firstMerged=no';
+      try {
+        final fileText = await File(base.path).readAsString();
+        final fileConfig = loadPlainYaml(fileText);
+        if (fileConfig is Map) {
+          final fileHosts = mitmHostnamesOf(fileConfig);
+          filePart =
+              'file[${fileHosts.length}]:$firstMerged=${fileHosts.contains(firstMerged) ? 'yes' : 'no'}';
+        }
+      } catch (_) {
+        // A missing or unreadable file leaves the file part unknown.
+      }
+      return '$overlayPart, $filePart';
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1099,11 +1153,22 @@ class SetupAction extends _$SetupAction with ServiceListener {
             : lastMatchTarget(profileBase.base.matchRules),
         safeMode: ref.read(safeModeProvider),
         mitmModules: setupState.mitmModules,
-        keepOverlay: profileBase != null,
+        // Always keep the built map: a script or custom profile has no
+        // base, so _setupConfig forwards this map as its overlay instead
+        // of parsing the YAML back (a parse-back that fails yields an
+        // empty overlay and the extension Core loses the whole mitm
+        // section, not just the module hostnames).
+        keepOverlay: true,
       ),
     );
     if (profileBase == null) {
-      return (yaml: res.yaml, md5: res.md5, counts: res.counts, base: null);
+      return (
+        yaml: res.yaml,
+        md5: res.md5,
+        counts: res.counts,
+        base: null,
+        overlay: res.overlay,
+      );
     }
     final (:base, :path) = profileBase;
     return (
@@ -1115,6 +1180,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         rules: res.counts.rules + base.rules,
       ),
       base: SetupBase(path: path, overlay: res.overlay ?? const {}),
+      overlay: res.overlay,
     );
   }
 
@@ -1355,11 +1421,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // still forwards it instead of booting nothing.
     if (!profileFailed) {
       // realProfile is non-null here (profileFailed is false); only its
-      // base may be null (script / custom profile).
+      // base may be null (script / custom profile). The overlay is the
+      // built map itself, not a parse-back of the YAML: the parse-back
+      // is only the fallback for a build that produced no map.
       _appliedBase = realProfile.base ??
           SetupBase(
             path: await appPath.configFilePath,
-            overlay: overlayOfBuiltConfig(realProfile.yaml),
+            overlay: realProfile.overlay ??
+                overlayOfBuiltConfig(realProfile.yaml),
           );
     }
     final inputs = switch (setupState) {

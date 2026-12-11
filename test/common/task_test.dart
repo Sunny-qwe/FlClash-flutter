@@ -1003,6 +1003,55 @@ void main() {
       ]);
     });
 
+    test('the kept overlay carries the merged mitm hostname list', () async {
+      // A script profile has no base, so _setupConfig forwards the built
+      // map itself as the overlay. It must hold the same merged hostname
+      // list as the YAML — a parse-back that fails would hand the
+      // extension an empty overlay and drop the whole mitm section.
+      final result = await makeRealProfileTask(
+        MakeRealProfileState(
+          profilesPath: '/profiles',
+          profileId: 14,
+          rawConfig: await decodeJSONTask<Map<String, dynamic>>(
+            jsonEncode({
+              'mitm': {'enable': true, 'hostname': ['*']},
+            }),
+          ),
+          realPatchConfig: const PatchClashConfig(
+            mitm: Mitm(enable: true, hostname: ['a.com']),
+          ),
+          appendSystemDns: false,
+          proxyGroups: const [],
+          rules: const [],
+          addedRules: const [],
+          defaultUA: 'FlClash-Test',
+          mitmModules: const [
+            MitmModuleSource(
+              name: '1',
+              path: 'modules/1.txt',
+              hostname: ['bd-api.example.com', 'buy.example.com'],
+            ),
+          ],
+          keepOverlay: true,
+        ),
+      );
+      final overlayMitm = result.overlay?['mitm'] as Map<String, dynamic>?;
+
+      expect(overlayMitm, isNotNull);
+      expect(overlayMitm!['hostname'], [
+        'a.com',
+        'bd-api.example.com',
+        'buy.example.com',
+      ]);
+      // And the YAML the file carries agrees with it.
+      final yamlMitm =
+          (loadYaml(result.yaml) as YamlMap)['mitm'] as YamlMap;
+      expect(
+        (yamlMitm['hostname'] as YamlList).toList(),
+        overlayMitm['hostname'],
+      );
+    });
+
     test('HTTPS is decrypted with the CA the device trusts', () async {
       final config = await runWith(
         const PatchClashConfig(
