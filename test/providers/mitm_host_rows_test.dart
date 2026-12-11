@@ -40,11 +40,11 @@ void main() {
     expect(
       mitmHostnamesFromText('''
 [MITM]
-hostname = %APPEND% bd-api.kuwo.cn, *.kuwo.*, -skip.test, 39.156.123.46:443
+hostname = %APPEND% bd-api.example.com, *.example.*, -skip.test, 39.156.123.46:443
 [Rule]
 DOMAIN-SUFFIX,example.com,Proxy
 '''),
-      ['bd-api.kuwo.cn', '*.kuwo.*', '-skip.test', '39.156.123.46:443'],
+      ['bd-api.example.com', '*.example.*', '-skip.test', '39.156.123.46:443'],
     );
     // A hostname line outside [MITM] is not a decrypt entry.
     expect(mitmHostnamesFromText('[Rule]\nhostname = a.test'), isEmpty);
