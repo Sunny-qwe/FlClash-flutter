@@ -327,4 +327,35 @@ final class TunnelBootSetupTests: XCTestCase {
       XCTFail("Expected thrown error failure")
     }
   }
+
+  func testMitmApplySummaryReadsFinalParams() {
+    let summary = TunnelBootSetup.mitmApplySummary([
+      "overlay": [
+        "mitm": [
+          "enable": true,
+          "decrypt-tls": true,
+          "ca-fingerprint": "AA:BB:CC:DD:EE:FF:00:11",
+          "hostname": ["-*.excluded.example", "api.example.test"],
+        ] as [String: Any],
+      ] as [String: Any],
+      "options": ["testUrl": "https://example.com"],
+    ])
+    XCTAssertEqual(
+      summary,
+      "enable=true, decrypt-tls=true, fp=AABBCCDD, hosts=2, "
+        + "excl=[-*.excluded.example], "
+        + "head=[-*.excluded.example,api.example.test], trustedCa=absent")
+  }
+
+  func testMitmApplySummaryDistinguishesEmptyTrustedCa() {
+    // An empty mitmTrustedCa means the host trusts no CA and blocks
+    // all 443 decryption; absent leaves the config's pin in charge.
+    // The summary must not collapse the two.
+    XCTAssertEqual(
+      TunnelBootSetup.mitmApplySummary(["options": ["mitmTrustedCa": ""]]),
+      "mitm=absent, trustedCa=empty")
+    XCTAssertEqual(
+      TunnelBootSetup.mitmApplySummary([:]),
+      "mitm=absent, trustedCa=absent")
+  }
 }

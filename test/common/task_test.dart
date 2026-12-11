@@ -1003,6 +1003,41 @@ void main() {
       ]);
     });
 
+    test('a broad user exclusion does not shadow a module exact host',
+        () async {
+      // First-match HostList: a user `-*.example.cn` ahead of an enabled
+      // module's exact `bd-api.example.cn` would leave the module in
+      // force yet never decrypting. The module's exact hostname must be
+      // merged ahead of user exclusions; user inclusions still lead and
+      // module wildcards still trail the exclusions.
+      final config = await runWith(
+        const PatchClashConfig(
+          mitm: Mitm(
+            enable: true,
+            hostname: ['own.example.com', '-*.example.cn'],
+          ),
+        ),
+        {
+          'mitm': {'enable': true, 'hostname': ['*']},
+        },
+        mitmModules: const [
+          MitmModuleSource(
+            name: '1',
+            path: 'modules/1.txt',
+            hostname: ['bd-api.example.cn', '*.example.cn'],
+          ),
+        ],
+      );
+      final mitm = config['mitm'] as YamlMap;
+
+      expect(mitm['hostname'], [
+        'own.example.com',
+        'bd-api.example.cn',
+        '-*.example.cn',
+        '*.example.cn',
+      ]);
+    });
+
     test('the kept overlay carries the merged mitm hostname list', () async {
       // A script profile has no base, so _setupConfig forwards the built
       // map itself as the overlay. It must hold the same merged hostname

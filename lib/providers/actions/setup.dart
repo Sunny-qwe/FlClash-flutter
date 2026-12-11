@@ -152,6 +152,11 @@ class SetupAction extends _$SetupAction with ServiceListener {
       final merged = await _mergedMitmHostnames();
       final synced = await _syncedMitmHostnames();
       final auth = mitmAuthSummary(ref.read(patchClashConfigProvider).mitm);
+      // The overlay half of the authority: `auth:` reads the patch
+      // config, so only this proves what the extension was actually
+      // handed (enable / decrypt-tls / pinned fingerprint / the
+      // hostname list's exclusions and order).
+      final overlay = mitmOverlaySummary(_appliedBase?.overlay);
       final status = modules.map((module) {
         final parts = <String>['${module.name}:inForce=${module.inForce}'];
         if (module.problem != null) {
@@ -164,7 +169,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         return parts.join(',');
       }).join('; ');
       commonPrint.log(
-        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}; auth: $auth',
+        'MITM module status: $status${merged == null ? '' : '; merged: $merged'}${synced == null ? '' : '; synced: $synced'}; auth: $auth; overlay: $overlay',
       );
     } catch (error) {
       commonPrint.log(

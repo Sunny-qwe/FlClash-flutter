@@ -98,6 +98,46 @@ struct TunnelBootSetup {
     return sanitized
   }
 
+  /// One-line summary of the `mitm` section and trusted-CA option in
+  /// the final `config.apply` params, for the boot-step diagnostic:
+  /// `enable`, `decrypt-tls`, the pinned fingerprint prefix, the
+  /// hostname count, the exclusion (`-`) entries, the first entries
+  /// in order, and whether `options.mitmTrustedCa` is absent (the
+  /// config's pin governs), empty (the host trusts no CA — the Core
+  /// then refuses all 443 decryption), or a fingerprint prefix.
+  ///
+  /// The app-side log can only show what Dart built; this reads the
+  /// params after the legacy-overlay merge, i.e. what the extension
+  /// Core was actually handed. The Core's decrypt list is
+  /// first-match, so an exclusion ahead of a module hostname
+  /// shadows it even though the list "contains" that hostname.
+  static func mitmApplySummary(_ applyParams: [String: Any]) -> String {
+    let options = applyParams["options"] as? [String: Any]
+    let trustedCa: String
+    if let raw = options?["mitmTrustedCa"] {
+      let text = (raw as? String) ?? ""
+      let hex = text.replacingOccurrences(of: ":", with: "").uppercased()
+      trustedCa = hex.isEmpty ? "empty" : String(hex.prefix(8))
+    } else {
+      trustedCa = "absent"
+    }
+    let overlay = applyParams["overlay"] as? [String: Any]
+    guard let mitm = overlay?["mitm"] as? [String: Any] else {
+      return "mitm=absent, trustedCa=\(trustedCa)"
+    }
+    let fingerprint = (mitm["ca-fingerprint"] as? String) ?? ""
+    let hex = fingerprint.replacingOccurrences(of: ":", with: "").uppercased()
+    let fp = hex.isEmpty ? "none" : String(hex.prefix(8))
+    let hosts = (mitm["hostname"] as? [Any])?.map { "\($0)" } ?? []
+    let exclusions = hosts.filter { $0.hasPrefix("-") }
+    let head = hosts.prefix(6).joined(separator: ",")
+    let enable = (mitm["enable"] as? Bool).map { "\($0)" } ?? "absent"
+    let decryptTls = (mitm["decrypt-tls"] as? Bool).map { "\($0)" } ?? "absent"
+    return "enable=\(enable), decrypt-tls=\(decryptTls), fp=\(fp), "
+      + "hosts=\(hosts.count), excl=[\(exclusions.joined(separator: ","))], "
+      + "head=[\(head)], trustedCa=\(trustedCa)"
+  }
+
   /// Extracts safe scalar general settings from the forwarded Flutter profile
   /// overlay for a startup `config.patch`. Keeps `mixed-port` usable even when
   /// booting from a raw profile without an overlay.

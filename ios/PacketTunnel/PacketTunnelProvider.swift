@@ -1513,6 +1513,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // the log from a hostname-list problem. Best-effort: a failed
         // query only records itself, never fails the tunnel.
         appendStartupStep("mitm.ca: overlay=\(Self.fingerprintPrefix(overlayMitmFingerprint(applyParams))), ext=\(await extensionCaFingerprintPrefix())")
+        // The rest of the authority the applied params carry, from the
+        // final params themselves (after the legacy merge): enable /
+        // decrypt-tls / hostname exclusions and order / the
+        // mitmTrustedCa option. Matching CA fingerprints with no
+        // decryption leaves exactly these gates, and none of them is
+        // visible from the app side.
+        appendStartupStep("mitm.overlay: \(TunnelBootSetup.mitmApplySummary(applyParams))")
         do {
             _ = try await sendCoreRequest(method: "engine.start", params: [:], timeoutSeconds: 60)
             appendStartupStep("engine.start: ok")

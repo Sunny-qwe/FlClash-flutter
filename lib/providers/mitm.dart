@@ -74,6 +74,41 @@ String mitmAuthSummary(Mitm mitm) {
   return 'decrypt-tls=$decryptTls, fp=$fp, mitm=${mitm.enable ? 'on' : 'off'}';
 }
 
+/// What the overlay actually sent to the Core carries in its `mitm`
+/// section, for the `MITM module status:` log line: `enable`,
+/// `decrypt-tls`, the pinned fingerprint prefix, the hostname count,
+/// the exclusion (`-`) entries, and the first entries in order.
+///
+/// [mitmAuthSummary] reads the app's patch config, not the built
+/// overlay, so the two can disagree while the log looks healthy —
+/// and the Core's decrypt list is first-match, so an exclusion ahead
+/// of a module hostname silently shadows it even though the overlay
+/// "contains" that hostname. This summary is read from the overlay
+/// map itself (`_appliedBase.overlay`), the exact object forwarded
+/// to the extension, so a disagreement between `auth:` and
+/// `overlay:` — or an exclusion covering a module host — is visible
+/// in the exported log instead of guessed at.
+String mitmOverlaySummary(Map<String, dynamic>? overlay) {
+  final mitm = overlay?['mitm'];
+  if (mitm is! Map) return 'mitm=absent';
+  final hex = (mitm['ca-fingerprint']?.toString() ?? '').replaceAll(':', '');
+  final fp = hex.isEmpty
+      ? 'none'
+      : hex.substring(0, hex.length < 8 ? hex.length : 8);
+  final hosts = [
+    for (final entry in mitm['hostname'] as List? ?? const [])
+      entry.toString(),
+  ];
+  final exclusions = [
+    for (final host in hosts)
+      if (host.startsWith('-')) host,
+  ];
+  final head = hosts.take(6).join(',');
+  return 'enable=${mitm['enable']}, decrypt-tls=${mitm['decrypt-tls']}, '
+      'fp=$fp, hosts=${hosts.length}, '
+      'excl=[${exclusions.join(',')}], head=[$head]';
+}
+
 /// Whether this device trusts the CA. A check records the CA it found
 /// trusted, which is the one the Core decrypts HTTPS with.
 @Riverpod(keepAlive: true)

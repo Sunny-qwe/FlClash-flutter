@@ -126,4 +126,41 @@ void main() {
       );
     });
   });
+
+  group('mitmOverlaySummary', () {
+    test('reads the overlay section, exclusions and order included', () {
+      expect(
+        mitmOverlaySummary({
+          'mitm': {
+            'enable': true,
+            'decrypt-tls': true,
+            'ca-fingerprint': 'AA:BB:CC:DD:EE:FF:00:11',
+            'hostname': [
+              '-*.excluded.example',
+              'api.example.test',
+              '*.example.test',
+            ],
+          },
+        }),
+        'enable=true, decrypt-tls=true, fp=AABBCCDD, hosts=3, '
+        'excl=[-*.excluded.example], '
+        'head=[-*.excluded.example,api.example.test,*.example.test]',
+      );
+    });
+
+    test('a missing section or overlay is absent, not healthy', () {
+      expect(mitmOverlaySummary(null), 'mitm=absent');
+      expect(mitmOverlaySummary(const {}), 'mitm=absent');
+    });
+
+    test('decrypt-tls off with no fingerprint shows both', () {
+      expect(
+        mitmOverlaySummary({
+          'mitm': {'enable': true, 'decrypt-tls': false, 'hostname': []},
+        }),
+        'enable=true, decrypt-tls=false, fp=none, hosts=0, '
+        'excl=[], head=[]',
+      );
+    });
+  });
 }

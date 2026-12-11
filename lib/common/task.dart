@@ -290,13 +290,28 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   // BodianMusic and iTunes stayed `mitm=false` while in force, and only a
   // manual "decrypt this host" add decrypted them. Merge the module
   // hostnames into the profile's list here so they apply on every build
-  // and survive restarts; the user's own list stays first, so a profile
-  // entry still wins over a module entry for the same host. Duplicates are
-  // dropped, keeping the first occurrence.
-  final mitmHostname = <String>{
-    ...realPatchConfig.mitm.hostname,
+  // and survive restarts. The HostList is first-match, so order decides
+  // conflicts: the user's own inclusions stay first, then enabled modules'
+  // exact hostnames, then the user's exclusions, then the modules'
+  // wildcard/exclusion entries. An exact hostname an enabled module asks
+  // to decrypt must not be silently shadowed by a broad user exclusion
+  // (e.g. `-*.example.cn` ahead of the module's `bd-api.example.cn` left
+  // the module in force yet never decrypting); a manual "decrypt this
+  // host" add worked precisely because it landed at the front. Duplicates
+  // are dropped, keeping the first occurrence.
+  bool isExclusion(String host) => host.startsWith('-');
+  bool isExactInclusion(String host) =>
+      !host.startsWith('-') && !host.contains('*');
+  final userHostname = realPatchConfig.mitm.hostname;
+  final moduleHostname = <String>[
     for (final module in modules)
       if (module.enabled) ...module.hostname,
+  ];
+  final mitmHostname = <String>{
+    ...userHostname.where((host) => !isExclusion(host)),
+    ...moduleHostname.where(isExactInclusion),
+    ...userHostname.where(isExclusion),
+    ...moduleHostname.where((host) => !isExactInclusion(host)),
   }.toList();
   rawConfig['mitm'] = {
     ...realPatchConfig.mitm.coreJson(
