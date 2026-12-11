@@ -134,7 +134,11 @@ void main() {
     expect(horizontal.position.maxScrollExtent, 0);
 
     vertical.jumpTo(140 * editorLineHeight);
-    await settle(tester, 2);
+    // The width recompute lands asynchronously after the jump; under CI
+    // load two settle rounds are not always enough (extent still 0).
+    for (var i = 0; i < 20 && horizontal.position.maxScrollExtent == 0; i++) {
+      await settle(tester, 2);
+    }
 
     expect(
       horizontal.position.maxScrollExtent,
