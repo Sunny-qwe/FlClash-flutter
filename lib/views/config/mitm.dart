@@ -467,13 +467,7 @@ class _MitmOptionsViewState extends ConsumerState<MitmOptionsView>
         child: ListItem(
           leading: leading,
           title: Text(certificate.subject),
-          // Subject suffix is serial-derived, not the fingerprint;
-          // show the fingerprint prefix too so the card can be
-          // matched against the log's fp=/mirror prefixes.
-          subtitle: Text(
-            '${_trustLabel(appLocalizations, trust)} · '
-            '${mitmFingerprintPrefix(certificate.fingerprint)}',
-          ),
+          subtitle: Text(_trustLabel(appLocalizations, trust)),
           onTap: () {
             if (installable) {
               installMitmCertificate(context, ref, isAndroid: isAndroid);
