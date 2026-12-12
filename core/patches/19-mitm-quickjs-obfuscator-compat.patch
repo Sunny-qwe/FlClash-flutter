@@ -1,8 +1,8 @@
 diff --git a/crates/mitm/src/quickjs/bytecode.rs b/crates/mitm/src/quickjs/bytecode.rs
-index 6ec6175b..7cb408c6 100644
+index 07b4a9be..c20d97d1 100644
 --- a/crates/mitm/src/quickjs/bytecode.rs
 +++ b/crates/mitm/src/quickjs/bytecode.rs
-@@ -93,6 +93,35 @@ pub(super) fn run(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<(), Thrown> {
+@@ -109,6 +109,35 @@ pub(super) fn run(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<(), Thrown> {
      Ok(())
  }
  
@@ -39,24 +39,35 @@ index 6ec6175b..7cb408c6 100644
  #[allow(
      unsafe_code,
 diff --git a/crates/mitm/src/quickjs/mod.rs b/crates/mitm/src/quickjs/mod.rs
-index 5f764955..406133f3 100644
+index 15952751..9cd4d290 100644
 --- a/crates/mitm/src/quickjs/mod.rs
 +++ b/crates/mitm/src/quickjs/mod.rs
-@@ -70,7 +70,12 @@ impl ScriptRuntime for QuickJs {
+@@ -24,7 +24,9 @@ use store::Store;
+ /// the live `ScriptPool`.
+ static COMPILING: Mutex<()> = Mutex::new(());
+ 
+-const COMPILE_THREADS: usize = 2;
++/// iOS compiles on one thread: a second compile runtime holds another
++/// script slot's heap plus a thread stack inside the ~50 MiB extension cap.
++const COMPILE_THREADS: usize = if cfg!(target_os = "ios") { 1 } else { 2 };
+ 
+ const QUANTUMULT_APIS: [&str; 3] = ["$task.fetch", "$prefs.", "$notify("];
+ const SURGE_APIS: [&str; 3] = ["$httpClient", "$persistentStore", "$notification"];
+@@ -72,12 +74,19 @@ impl QuickJs {
              0 => self.default_memory_limit as usize,
              own => own,
          };
--        let bytecode = {
+-        let bytecode =
+-            bytecode::compile_script(text, memory_limit).map_err(|err| CompileError(err.into()))?;
 +        let bytecode = if run::preserves_source(text) {
 +            // Never compile to bytecode: it would strip the function source strings
 +            // `run_thread` needs, and a load-time compile failure would reject a script
 +            // that evaluates fine from source.
 +            Vec::new()
 +        } else {
-             let _one = lock(&COMPILING);
-             bytecode::compile_script(text, memory_limit).map_err(|err| CompileError(err.into()))?
-         };
-@@ -78,6 +83,7 @@ impl ScriptRuntime for QuickJs {
++            bytecode::compile_script(text, memory_limit).map_err(|err| CompileError(err.into()))?
++        };
+         Ok(Arc::new(Program {
              compiled: Arc::new(run::Compiled {
                  bytecode,
                  quantumult: quantumult_only(text),
@@ -65,10 +76,10 @@ index 5f764955..406133f3 100644
              store: self.store.clone(),
              trust: self.trust.clone(),
 diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
-index 1c47eafe..d7fadefc 100644
+index a7609247..5264e6fe 100644
 --- a/crates/mitm/src/quickjs/prelude.js
 +++ b/crates/mitm/src/quickjs/prelude.js
-@@ -274,6 +274,24 @@
+@@ -280,6 +280,24 @@
      return emit();
    };
  
@@ -94,10 +105,10 @@ index 1c47eafe..d7fadefc 100644
    let nextTimer = 0;
    const scheduleTimer = (callback, delay, args, repeat) => {
 diff --git a/crates/mitm/src/quickjs/run.rs b/crates/mitm/src/quickjs/run.rs
-index 3a936f32..de4b0c41 100644
+index 434c7711..bf3840e4 100644
 --- a/crates/mitm/src/quickjs/run.rs
 +++ b/crates/mitm/src/quickjs/run.rs
-@@ -302,9 +302,21 @@ fn input_body(
+@@ -312,9 +312,21 @@ fn input_body(
      .transpose()
  }
  
@@ -119,7 +130,7 @@ index 3a936f32..de4b0c41 100644
  }
  
  pub(super) async fn execute(
-@@ -610,7 +622,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
+@@ -620,7 +632,11 @@ fn run_thread(mut setup: Setup) -> Result<ScriptResult, ScriptError> {
      let started = context.with(|ctx| -> Result<(), String> {
          install(&ctx, &state, &setup, input, body).map_err(|err| err.to_string())?;
          super::bytecode::run(&ctx, prelude)?;
@@ -133,10 +144,10 @@ index 3a936f32..de4b0c41 100644
              _ => Ok(()),
          }
 diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
-index 6ad76295..33b96114 100644
+index f8558d99..56de2819 100644
 --- a/crates/mitm/src/quickjs/tests.rs
 +++ b/crates/mitm/src/quickjs/tests.rs
-@@ -1978,6 +1978,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {
+@@ -2082,6 +2082,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {
      assert_eq!(res.body.as_deref(), Some(b"3".as_slice()));
  }
  

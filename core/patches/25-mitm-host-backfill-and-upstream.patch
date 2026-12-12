@@ -1,18 +1,18 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 3a006aa..5a20220 100644
+index 6314cc14..260daa00 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -37,7 +37,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "17a674fd";
+ const CORE_PIN: &str = "b7828ab3";
 -const PATCHES: &str = "01-24";
 +const PATCHES: &str = "01-25";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 31f4a21..9cb03f2 100644
+index 31f4a218..9cb03f27 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
 @@ -297,6 +297,34 @@ impl Resolver {
@@ -51,7 +51,7 @@ index 31f4a21..9cb03f2 100644
          if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
              return Err(CoreError::Ipv6Disabled.into());
 diff --git a/crates/dns/src/enhance.rs b/crates/dns/src/enhance.rs
-index 4db7ae7..964719d 100644
+index 4db7ae79..964719df 100644
 --- a/crates/dns/src/enhance.rs
 +++ b/crates/dns/src/enhance.rs
 @@ -61,7 +61,7 @@ impl Enhancer {
@@ -64,7 +64,7 @@ index 4db7ae7..964719d 100644
          ips: impl IntoIterator<Item = IpAddr>,
          host: &str,
 diff --git a/crates/dns/src/tests/mod.rs b/crates/dns/src/tests/mod.rs
-index 34c58e4..fa4c3fd 100644
+index 34c58e4a..fa4c3fd7 100644
 --- a/crates/dns/src/tests/mod.rs
 +++ b/crates/dns/src/tests/mod.rs
 @@ -1190,6 +1190,32 @@ async fn redir_host_remembers_answers_and_hosts_answer_the_server_path() {
@@ -101,10 +101,10 @@ index 34c58e4..fa4c3fd 100644
  async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
      let big: Handler = Arc::new(|req: &Message| {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 41f674f..66923c9 100644
+index edb97392..cae3c3cc 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -496,6 +498,11 @@ impl MitmEngine {
+@@ -520,6 +520,11 @@ impl MitmEngine {
          match accepted {
              Ok(Ok(tls)) => {
                  session.decrypted();
@@ -117,7 +117,7 @@ index 41f674f..66923c9 100644
                  session.serve_until_retired(tls, h2, ca.retired()).await;
              }
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index b70dbc5..ebd2b6d 100644
+index b70dbc50..ebd2b6d2 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
 @@ -72,6 +72,15 @@ impl FlowState {
@@ -183,7 +183,7 @@ index b70dbc5..ebd2b6d 100644
      fn pure_addresses_drop_the_name_only_for_mapped_entries() {
          let mut flow = state(Address::Domain(Host::const_new("a.example"), 443));
 diff --git a/crates/tunnel/src/upstream.rs b/crates/tunnel/src/upstream.rs
-index 68419ec..2b6dd04 100644
+index 68419eca..2b6dd04f 100644
 --- a/crates/tunnel/src/upstream.rs
 +++ b/crates/tunnel/src/upstream.rs
 @@ -117,7 +117,21 @@ impl RoutePlan for Plan {

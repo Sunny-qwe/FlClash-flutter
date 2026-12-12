@@ -1,115 +1,91 @@
-diff --git a/crates/mitm/src/facade.rs b/crates/mitm/src/facade.rs
-index 8f97c4e..f3ff0f7 100644
---- a/crates/mitm/src/facade.rs
-+++ b/crates/mitm/src/facade.rs
-@@ -103,7 +103,8 @@ pub struct MitmEnv {
-     pub events: Arc<dyn EventSink>,
-     /// Where the engines of the sections committed before the next `commit` run.
-     pub tasks: Tasks,
--    /// Selects the platform default MITM memory profile (`Android` vs `Desktop`).
-+    /// Selects the platform default MITM memory profile (`Android` vs `Desktop`;
-+    /// iOS builds always use the iOS profile, see `LimitsProfile::from_android`).
-     pub android: bool,
- }
- 
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 34b4f8f2..a0c5ff45 100644
+index 87c4debd..8ceab47f 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
-@@ -13,6 +13,19 @@ pub(crate) const DESKTOP_CERTIFICATE_CACHE: i64 = 1024;
- pub(crate) const ANDROID_MAX_SESSIONS: i64 = 256;
- pub(crate) const DESKTOP_CAPTURE_ENTRIES: i64 = 2000;
- pub(crate) const ANDROID_CAPTURE_ENTRIES: i64 = 500;
-+
-+/// iOS (app + Network Extension) profile: the extension lives under a ~50 MiB
-+/// memory cap, so the per-field MITM caps are small — together (body buffer
-+/// 1 MiB + script memory 6 MiB + capture ~6.73 MiB) they stay well inside
-+/// the old 32 MiB single-budget total, with headroom for the rest of the core.
-+pub(crate) const IOS_MAX_BODY_SIZE: i64 = 512 << 10;
-+pub(crate) const IOS_SCRIPT_CONCURRENCY: i64 = 1;
-+pub(crate) const IOS_CERTIFICATE_CACHE: i64 = 128;
-+pub(crate) const IOS_MAX_SESSIONS: i64 = 64;
-+pub(crate) const IOS_CAPTURE_ENTRIES: i64 = 128;
-+/// The capture capacity the old 32 MiB budget left as residual, kept as its
-+/// own per-field cap now that `memory-budget` no longer exists.
-+pub(crate) const IOS_CAPTURE_BYTES: i64 = 7_051_648;
- const DESKTOP_CAPTURE_BYTES: i64 = 43_928_576;
- const ANDROID_CAPTURE_BYTES: i64 = 16 << 20;
+@@ -8,7 +8,12 @@ pub(crate) const DEFAULT_SCRIPT_CONCURRENCY: i64 = 4;
+ pub(crate) const DEFAULT_MAX_BODY_SIZE: i64 = 10 << 20;
+ pub(crate) const REQUEST_REWRITE_LIMIT: usize = 32 << 20;
  
-@@ -28,19 +41,30 @@ pub use concord_config::mitm::MitmLimits as RawLimits;
- pub enum LimitsProfile {
-     Desktop,
-     Android,
-+    /// iOS (app + Network Extension): small per-field caps for the ~50 MiB extension cap.
-+    Ios,
- }
++#[cfg(not(target_os = "ios"))]
+ pub(crate) const DEFAULT_CERTIFICATE_CACHE: i64 = 1024;
++/// iOS: matches `Limits::ios_defaults`, so the CA's initial cache is small
++/// before the engine applies the resolved limits.
++#[cfg(target_os = "ios")]
++pub(crate) const DEFAULT_CERTIFICATE_CACHE: i64 = 128;
+ pub(crate) const DEFAULT_CAPTURE_ENTRIES: i64 = 2000;
+ const DEFAULT_CAPTURE_BYTES: i64 = 64 << 20;
  
- impl LimitsProfile {
-     pub const fn current() -> Self {
-         if cfg!(target_os = "android") {
-             LimitsProfile::Android
-+        } else if cfg!(target_os = "ios") {
-+            LimitsProfile::Ios
-         } else {
-             LimitsProfile::Desktop
+@@ -16,7 +21,12 @@ const BODY_PERMITS_PER_SCRIPT: i64 = 2;
+ const SCRIPT_HEAP_PER_BODY: i64 = 12;
+ 
+ pub(crate) const BODY_WAIT: Duration = Duration::from_secs(5);
++#[cfg(not(target_os = "ios"))]
+ pub(crate) const JQ_MEMORY: usize = 128 << 20;
++/// iOS: jq runs one slot at a time under the ~50 MiB extension cap; the
++/// shared parse-tree quota only needs to cover trees of 512 KiB bodies.
++#[cfg(target_os = "ios")]
++pub(crate) const JQ_MEMORY: usize = 8 << 20;
+ 
+ pub use concord_config::mitm::MitmLimits as RawLimits;
+ 
+@@ -53,6 +63,9 @@ pub struct Limits {
+ 
+ impl Limits {
+     pub const fn defaults() -> Self {
++        if cfg!(target_os = "ios") {
++            return Self::ios_defaults();
++        }
+         let c = DEFAULT_SCRIPT_CONCURRENCY;
+         Limits {
+             max_body_size: DEFAULT_MAX_BODY_SIZE,
+@@ -65,6 +78,30 @@ impl Limits {
+             capture_bytes: DEFAULT_CAPTURE_BYTES,
          }
      }
++
++    /// iOS (app + Network Extension) defaults: the extension lives under a
++    /// ~50 MiB memory cap, so the per-field MITM caps are small — body
++    /// buffer 1 MiB + script memory 6 MiB + capture 7_051_648 B (~6.73 MiB)
++    /// stays well inside it, with headroom for the rest of the core. The
++    /// derived defaults in `resolve_limits` reproduce body_buffer and
++    /// script_memory from max_body_size and script_concurrency alone.
++    /// Sessions: 96, not 64 — a slot is held for a connection's whole life
++    /// (idle-held up to the session idle timeout), and per-request clients
++    /// burst past 64 (48 declines on device, 2026-12-12). An idle session
++    /// holds TLS/hyper buffers of a few tens of KiB, so 32 more cost about
++    /// 1 MiB at burst peak; declined connections ride the tunnel anyway.
++    pub const fn ios_defaults() -> Self {
++        Limits {
++            max_body_size: 512 << 10,
++            body_buffer: 1 << 20,
++            certificate_cache: 128,
++            max_sessions: 96,
++            script_concurrency: 1,
++            script_memory: 6 << 20,
++            capture_entries: 128,
++            capture_bytes: 7_051_648,
++        }
++    }
+ }
  
-+    /// Profile for the engine's `android` host flag. On iOS the flag is always
-+    /// false (bins/ios passes `android: false`), so without this arm iOS would
-+    /// take the Desktop caps — far above the ~50 MiB extension cap.
-+    /// The iOS profile therefore wins on iOS builds regardless of the flag;
-+    /// on every other target the flag selects Android vs Desktop as before.
-     pub const fn from_android(android: bool) -> Self {
--        if android {
-+        if cfg!(target_os = "ios") {
-+            LimitsProfile::Ios
-+        } else if android {
-             LimitsProfile::Android
-         } else {
-             LimitsProfile::Desktop
-@@ -97,8 +121,18 @@ impl Limits {
-                     ANDROID_CAPTURE_ENTRIES,
-                     ANDROID_CAPTURE_BYTES,
-                 ),
-+                LimitsProfile::Ios => (
-+                    IOS_MAX_BODY_SIZE,
-+                    IOS_MAX_SESSIONS,
-+                    IOS_CERTIFICATE_CACHE,
-+                    IOS_CAPTURE_ENTRIES,
-+                    IOS_CAPTURE_BYTES,
-+                ),
-             };
--        let c = DEFAULT_SCRIPT_CONCURRENCY;
-+        let c = match profile {
-+            LimitsProfile::Ios => IOS_SCRIPT_CONCURRENCY,
-+            _ => DEFAULT_SCRIPT_CONCURRENCY,
-+        };
-         Limits {
-             max_body_size,
-             body_buffer: BODY_PERMITS_PER_SCRIPT * c * max_body_size,
+ fn check_usize_bound(field: &'static str, value: i64) -> Result<usize, LimitError> {
 diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
-index 9c2f7fc5..dd70611a 100644
+index 893fd5a1..24251af5 100644
 --- a/crates/mitm/src/limits_tests.rs
 +++ b/crates/mitm/src/limits_tests.rs
-@@ -36,6 +36,24 @@ fn android_defaults_follow_combo_1_and_keep_16_mib_capture() {
-     assert_eq!(limits.capture_bytes, 16 << 20);
+@@ -19,6 +19,19 @@ fn defaults_follow_combo_1() {
+     assert_eq!(limits.capture_bytes, 64 << 20);
  }
  
 +#[test]
-+fn ios_defaults_fit_32_mib_and_keep_capture_headroom() {
-+    // Per-field iOS caps (there is no single `memory-budget` key any more):
-+    // body buffer 1 MiB + script memory 6 MiB + capture 7_051_648 B
-+    // (~6.73 MiB) stays well inside the old 32 MiB total.
-+    let limits = RawLimits::default()
-+        .resolve_for(LimitsProfile::Ios)
-+        .unwrap();
++fn ios_defaults_fit_the_extension_cap() {
++    let limits = Limits::ios_defaults();
 +    assert_eq!(limits.max_body_size, 512 << 10);
 +    assert_eq!(limits.script_concurrency, 1);
 +    assert_eq!(limits.body_buffer, 1 << 20);
 +    assert_eq!(limits.script_memory, 6 << 20);
 +    assert_eq!(limits.certificate_cache, 128);
-+    assert_eq!(limits.max_sessions, 64);
++    assert_eq!(limits.max_sessions, 96);
 +    assert_eq!(limits.capture_entries, 128);
 +    assert_eq!(limits.capture_bytes, 7_051_648);
 +}
@@ -117,3 +93,23 @@ index 9c2f7fc5..dd70611a 100644
  #[test]
  fn capture_bytes_is_its_own_default_whatever_else_is_written() {
      let raw = concord_config::parse_raw_str(
+diff --git a/crates/mitm/src/session.rs b/crates/mitm/src/session.rs
+index 2541a9d3..3720a500 100644
+--- a/crates/mitm/src/session.rs
++++ b/crates/mitm/src/session.rs
+@@ -31,7 +31,15 @@ use crate::capture::Cap;
+ use crate::engine::{ALPN_H2, ALPN_HTTP1, Core, HANDSHAKE_TIMEOUT};
+ use crate::script::ScriptDial;
+ 
++#[cfg(not(target_os = "ios"))]
+ const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
++/// iOS: a session slot is held for the connection's whole life, and clients
++/// that open a connection per request (BodianMusic's bd-api batch) leave
++/// each one idle-held afterwards; 30 s of that saturates the 64-session
++/// limit in bursts (48 declines, 2026-12-12). Closing idle sooner only
++/// costs a reconnect the client already makes.
++#[cfg(target_os = "ios")]
++const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+ const MAX_IDLE_PER_HOST: usize = 2;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]

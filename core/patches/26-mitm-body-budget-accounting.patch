@@ -1,6 +1,21 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 260daa00..18ccdd0e 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "b7828ab3";
+-const PATCHES: &str = "01-25";
++const PATCHES: &str = "01-26";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/mitm/src/body_pool.rs b/crates/mitm/src/body_pool.rs
+index ed2b1625..fc52d145 100644
 --- a/crates/mitm/src/body_pool.rs
 +++ b/crates/mitm/src/body_pool.rs
-@@ -81,6 +81,9 @@
+@@ -81,6 +81,9 @@ impl Drop for BodyPermit {
  pub(crate) struct BodyLease {
      pool: Arc<BodyPool>,
      held: Vec<Arc<BodyPermit>>,
@@ -10,7 +25,7 @@
  }
  
  impl BodyLease {
-@@ -93,6 +96,15 @@
+@@ -93,6 +96,15 @@ impl BodyLease {
          Self {
              pool,
              held: Vec::new(),
@@ -26,7 +41,7 @@
          }
      }
  
-@@ -109,7 +121,11 @@
+@@ -109,7 +121,11 @@ impl BodyLease {
  
      /// An empty lease on the same pool, for a buffer freed on its own.
      pub(crate) fn sibling(&self) -> Self {
@@ -39,7 +54,7 @@
      }
  
      /// Gives back what this lease alone holds.
-@@ -133,7 +149,16 @@
+@@ -133,7 +149,16 @@ impl BodyLease {
          if needed <= current {
              return true;
          }
@@ -57,7 +72,7 @@
              return false;
          };
          self.add_permit(acquired);
-@@ -205,6 +230,13 @@
+@@ -205,6 +230,13 @@ impl BodyPool {
          self.try_take_locked(&mut lock(&self.state), bytes)
      }
  
@@ -71,7 +86,7 @@
      /// Waits its turn for `bytes`, for a caller that holds none: more than the limit is refused,
      /// here and by `set_limit`.
      pub(crate) async fn acquire(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
-@@ -337,6 +369,32 @@
+@@ -337,6 +369,32 @@ mod tests {
          assert_eq!(pool.used(), 0);
      }
  
@@ -104,9 +119,11 @@
      async fn wait_for_waiters(pool: &Arc<BodyPool>, expected: usize) {
          tokio::time::timeout(std::time::Duration::from_secs(2), async {
              while lock(&pool.state).waiters.len() < expected {
+diff --git a/crates/mitm/src/clienthello.rs b/crates/mitm/src/clienthello.rs
+index f1a3722e..cdd866aa 100644
 --- a/crates/mitm/src/clienthello.rs
 +++ b/crates/mitm/src/clienthello.rs
-@@ -74,16 +74,22 @@
+@@ -74,16 +74,22 @@ impl AsRef<[u8]> for ReadAhead {
  pub(crate) struct Peeker {
      stream: BoxStream,
      pub buf: Vec<u8>,
@@ -130,7 +147,7 @@
          }
      }
  
-@@ -129,16 +135,22 @@
+@@ -129,16 +135,22 @@ impl Peeker {
          if end > MAX_CLIENT_HELLO_LEN {
              return Err(HelloError::NotClientHello);
          }
@@ -157,7 +174,7 @@
      })
      .then_some(())
      .ok_or(HelloError::OverBudget)
-@@ -188,14 +200,14 @@
+@@ -188,14 +200,14 @@ pub(crate) async fn peek_client_hello(
          .buf
          .get(RECORD_HEADER_LEN..RECORD_HEADER_LEN + first_len)
          .ok_or(HelloError::NotClientHello)?;
@@ -174,7 +191,7 @@
          message.extend_from_slice(payload);
          offset += RECORD_HEADER_LEN + length;
          if let Some(hello) = try_parse_message(&message, served)? {
-@@ -404,6 +416,26 @@
+@@ -404,6 +416,26 @@ mod tests {
          assert_eq!(pool.used(), 0);
      }
  
@@ -201,9 +218,11 @@
      #[tokio::test]
      async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
          let pool = crate::body_pool::BodyPool::new(1 << 16);
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index cae3c3cc..22c5fb6b 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -637,7 +637,10 @@
+@@ -659,7 +659,10 @@ impl ConnInterceptor for MitmEngine {
              let head = head.into();
              return Offer::Declined { stream, head };
          }
@@ -215,9 +234,11 @@
          let mut peeker = Peeker::new(stream, head, lease);
          match sniff(&mut peeker).await {
              Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
+diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
+index 5636dc92..86155583 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
-@@ -32,6 +32,23 @@
+@@ -32,6 +32,23 @@ use crate::session::{PoolKey, Routed, Sender, Session};
  use crate::target::TargetUrl;
  use http_body_util::{BodyExt, LengthLimitError, Limited};
  
@@ -241,7 +262,7 @@
  impl Session {
      /// Applies the rules to a request about to go upstream and prepares the response-phase plan
      /// for the final sent URL.
-@@ -229,12 +246,7 @@
+@@ -229,12 +246,7 @@ impl Session {
          length: Option<u64>,
          limit: i64,
      ) -> bool {
@@ -255,11 +276,13 @@
          let granted = if lease.accounted() > 0 {
              // Queueing while holding some can leave the head of the queue waiting for us.
              lease.ensure(target)
+diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
+index 80bf2121..2c35c530 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -672,3 +672,27 @@
-     let mut lease = BodyLease::from_permit(pool_a.try_acquire(16).unwrap());
-     lease.add_permit(pool_b.try_acquire(16).unwrap());
+@@ -729,3 +729,27 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+         "a tree larger than the whole quota runs alone"
+     );
  }
 +
 +#[test]
@@ -285,14 +308,3 @@
 +    );
 +    assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
 +}
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "17a674fd";
--const PATCHES: &str = "01-25";
-+const PATCHES: &str = "01-26";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]

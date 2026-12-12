@@ -1,21 +1,21 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index f994b3b..0afe0fc 100644
+index 18ccdd0e..cd3c79e2 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -37,7 +37,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "17a674fd";
+ const CORE_PIN: &str = "b7828ab3";
 -const PATCHES: &str = "01-26";
 +const PATCHES: &str = "01-27";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index b84ecbb..6f38a9a 100644
+index 22c5fb6b..220d8adb 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -126,6 +126,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -127,6 +127,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -46,7 +46,7 @@ index b84ecbb..6f38a9a 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -419,20 +443,17 @@ impl MitmEngine {
+@@ -443,20 +467,17 @@ impl MitmEngine {
              return declined(peeker);
          };
          let mut flow = flow.clone();
@@ -75,7 +75,7 @@ index b84ecbb..6f38a9a 100644
              );
              return declined(peeker);
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 6e78179..53c8820 100644
+index 570efb7a..004a0048 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};

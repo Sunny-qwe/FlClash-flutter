@@ -1,18 +1,18 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 0afe0fc..acf8b0d 100644
+index cd3c79e2..6b9ce4bf 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -37,7 +37,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "17a674fd";
+ const CORE_PIN: &str = "b7828ab3";
 -const PATCHES: &str = "01-27";
 +const PATCHES: &str = "01-28";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 807e2d1..5c2600d 100644
+index 94065b95..e1826b98 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
 @@ -85,17 +85,21 @@ struct Leaf {
@@ -106,7 +106,7 @@ index 807e2d1..5c2600d 100644
 -    fn cache_leaf(&self, host: String, leaf: Arc<Leaf>) {
 +    fn cache_leaf(&self, key: LeafCacheKey, leaf: Arc<Leaf>) {
          let size = match self.cache_size.load(Ordering::Relaxed) {
-             0 => crate::limits::DESKTOP_CERTIFICATE_CACHE as usize,
+             0 => crate::limits::DEFAULT_CERTIFICATE_CACHE as usize,
              size => size,
          };
 -        lock(&self.leaves).insert(host, leaf, size);
@@ -365,11 +365,11 @@ index 807e2d1..5c2600d 100644
 -        cache.insert("renew-boundary.test".into(), issued.clone(), 4);
 +        cache.insert(("renew-boundary.test".into(), None), issued.clone(), 4);
  
-         let almost = base + Duration::days(30) - Duration::seconds(1);
+         let almost = base + Duration::days(15) - Duration::seconds(1);
 -        assert!(cache.get("renew-boundary.test", almost).is_some());
          assert!(
              cache
--                .get("renew-boundary.test", base + Duration::days(30))
+-                .get("renew-boundary.test", base + Duration::days(15))
 +                .get(&("renew-boundary.test".to_string(), None), almost)
 +                .is_some()
 +        );
@@ -377,7 +377,7 @@ index 807e2d1..5c2600d 100644
 +            cache
 +                .get(
 +                    &("renew-boundary.test".to_string(), None),
-+                    base + Duration::days(30)
++                    base + Duration::days(15)
 +                )
                  .is_none()
          );
@@ -390,8 +390,8 @@ index 807e2d1..5c2600d 100644
 +        );
      }
  
-     #[test]
-@@ -1330,10 +1400,11 @@ mod tests {
+     /// Chromium takes a CA in Android's system store for a public root and refuses a leaf of it
+@@ -1336,10 +1406,11 @@ mod tests {
                  tokio_util::sync::CancellationToken::new(),
              );
              let ca_task = ca.clone();
@@ -408,10 +408,10 @@ index 807e2d1..5c2600d 100644
              assert_eq!(
                  tracker.len(),
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 6f38a9a..5ac2f2a 100644
+index 220d8adb..78a04c2d 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -126,11 +126,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -127,11 +127,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -428,7 +428,7 @@ index 6f38a9a..5ac2f2a 100644
  pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> String {
      let known = domain_of(flow);
      let hello_is_address = hello_name
-@@ -150,6 +150,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
+@@ -151,6 +151,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
      }
  }
  
@@ -456,7 +456,7 @@ index 6f38a9a..5ac2f2a 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -444,6 +465,7 @@ impl MitmEngine {
+@@ -468,6 +489,7 @@ impl MitmEngine {
          };
          let mut flow = flow.clone();
          let server_name = effective_server_name(&hello.server_name, &flow);
@@ -464,7 +464,7 @@ index 6f38a9a..5ac2f2a 100644
          if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
              flow.host = Some(hello.server_name.as_str().into());
              flow.sniffed = true;
-@@ -486,7 +508,8 @@ impl MitmEngine {
+@@ -510,7 +532,8 @@ impl MitmEngine {
          let ca = &authorized.ca;
          let deadline = Instant::now() + ACCEPT_TIMEOUT;
          let handshake = async {
@@ -474,7 +474,7 @@ index 6f38a9a..5ac2f2a 100644
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
-@@ -535,15 +558,18 @@ impl MitmEngine {
+@@ -559,15 +582,18 @@ impl MitmEngine {
              }
              Ok(Err(err)) => {
                  tracing::info!(
@@ -498,7 +498,7 @@ index 6f38a9a..5ac2f2a 100644
                  session.release();
              }
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 53c8820..7398802 100644
+index 004a0048..dc7ea47e 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};

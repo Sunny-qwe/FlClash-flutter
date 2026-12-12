@@ -1,17 +1,21 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 6b9ce4bf..47b62983 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@
+@@ -37,7 +37,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "17a674fd";
+ const CORE_PIN: &str = "b7828ab3";
 -const PATCHES: &str = "01-28";
 +const PATCHES: &str = "01-29";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
+diff --git a/crates/mitm/src/body.rs b/crates/mitm/src/body.rs
+index 416ff126..17a78690 100644
 --- a/crates/mitm/src/body.rs
 +++ b/crates/mitm/src/body.rs
-@@ -400,6 +400,7 @@
+@@ -400,6 +400,7 @@ impl ExchangeBody {
              .is_none_or(HeaderMap::is_empty)
              .then_some(data.len() as u64);
          let held = self.lease_mut();
@@ -19,7 +23,7 @@
          let sibling = held.sibling();
          let lease = std::mem::replace(held, sibling);
          self.state = BodyState::Whole {
-@@ -456,6 +457,7 @@
+@@ -456,6 +457,7 @@ impl BodyState {
  /// still holds.
  fn fall_back(mut source: ResumedBody, wire: Vec<u8>) -> BodyState {
      source.head = freeze(wire);
@@ -27,7 +31,7 @@
      if source.head.is_empty() {
          source.lease.release();
      }
-@@ -500,13 +502,19 @@
+@@ -500,13 +502,19 @@ pub(crate) async fn collect_body(
      }
      let held = wire.capacity();
      let decoder: Box<dyn Read + Send + '_> = match coding {
@@ -48,9 +52,11 @@
      Ok(source.into_whole(Content::Encoded {
          wire: freeze(wire),
          decoded,
+diff --git a/crates/mitm/src/body_pool.rs b/crates/mitm/src/body_pool.rs
+index fc52d145..fb613681 100644
 --- a/crates/mitm/src/body_pool.rs
 +++ b/crates/mitm/src/body_pool.rs
-@@ -32,6 +32,9 @@
+@@ -32,6 +32,9 @@ struct Waiter {
  struct State {
      used: usize,
      limit: usize,
@@ -60,7 +66,7 @@
      next_id: u64,
      waiters: VecDeque<Waiter>,
  }
-@@ -40,6 +43,15 @@
+@@ -40,6 +43,15 @@ impl State {
      fn fits(&self, bytes: usize) -> bool {
          bytes <= self.limit.saturating_sub(self.used)
      }
@@ -76,7 +82,7 @@
  }
  
  /// Cross-reload dynamic FIFO budget shared across all [`crate::engine::MitmEngine`]
-@@ -59,6 +71,16 @@
+@@ -59,6 +71,16 @@ impl BodyPermit {
          self.bytes
      }
  
@@ -93,7 +99,7 @@
      fn merge(&mut self, mut other: BodyPermit) {
          self.bytes = self.bytes.saturating_add(std::mem::take(&mut other.bytes));
      }
-@@ -153,7 +175,9 @@
+@@ -153,7 +175,9 @@ impl BodyLease {
          // growth, do not queue behind bodies waiting for a first
          // reservation: the waiter holds nothing and is waiting for holders
          // like this one to finish and release.
@@ -104,7 +110,7 @@
              self.pool.try_acquire_priority(needed - current)
          } else {
              self.pool.try_acquire(needed - current)
-@@ -164,6 +188,34 @@
+@@ -164,6 +188,34 @@ impl BodyLease {
          self.add_permit(acquired);
          true
      }
@@ -139,7 +145,7 @@
  }
  
  struct CancelWaiter<'a>(&'a Arc<BodyPool>, u64);
-@@ -182,6 +234,7 @@
+@@ -182,6 +234,7 @@ impl BodyPool {
              state: Mutex::new(State {
                  used: 0,
                  limit: limit.max(1),
@@ -147,7 +153,7 @@
                  next_id: 0,
                  waiters: VecDeque::new(),
              }),
-@@ -201,7 +254,7 @@
+@@ -201,7 +254,7 @@ impl BodyPool {
      /// leaves through its [`CancelWaiter`].
      fn grant_waiters_locked(self: &Arc<Self>, state: &mut State) {
          while let Some(front) = state.waiters.front() {
@@ -156,7 +162,7 @@
                  break;
              }
              let waiter = state.waiters.pop_front().expect("checked front");
-@@ -214,7 +267,7 @@
+@@ -214,7 +267,7 @@ impl BodyPool {
      }
  
      fn try_take_locked(self: &Arc<Self>, state: &mut State, bytes: usize) -> Option<BodyPermit> {
@@ -165,7 +171,7 @@
          (bytes == 0 || next).then(|| self.take_locked(state, bytes))
      }
  
-@@ -222,7 +275,9 @@
+@@ -222,7 +275,9 @@ impl BodyPool {
          let mut state = lock(&self.state);
          let limit = limit.max(1);
          state.limit = limit;
@@ -176,21 +182,21 @@
          self.grant_waiters_locked(&mut state);
      }
  
-@@ -231,18 +286,45 @@
+@@ -231,18 +286,45 @@ impl BodyPool {
      }
  
      /// Like [`Self::try_acquire`], but ahead of queued first reservations.
 -    /// The limit itself still holds.
 +    /// The body cap (limit less the admission reserve) still holds.
      pub(crate) fn try_acquire_priority(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
-         let mut state = lock(&self.state);
++        let mut state = lock(&self.state);
 +        (bytes == 0 || state.fits_body(bytes)).then(|| self.take_locked(&mut state, bytes))
 +    }
 +
 +    /// Admission-critical growth: ahead of the queue and into the reserve
 +    /// bodies may not use. The limit itself still holds.
 +    pub(crate) fn try_acquire_admission(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
-+        let mut state = lock(&self.state);
+         let mut state = lock(&self.state);
          (bytes == 0 || state.fits(bytes)).then(|| self.take_locked(&mut state, bytes))
      }
  
@@ -224,7 +230,7 @@
                  return None;
              }
              if let Some(permit) = self.try_take_locked(&mut state, bytes) {
-@@ -395,6 +477,59 @@
+@@ -395,6 +477,59 @@ mod tests {
          assert_eq!(granted.bytes, 80);
      }
  
@@ -284,9 +290,11 @@
      async fn wait_for_waiters(pool: &Arc<BodyPool>, expected: usize) {
          tokio::time::timeout(std::time::Duration::from_secs(2), async {
              while lock(&pool.state).waiters.len() < expected {
+diff --git a/crates/mitm/src/body_tests.rs b/crates/mitm/src/body_tests.rs
+index 6399b043..5b1ade5a 100644
 --- a/crates/mitm/src/body_tests.rs
 +++ b/crates/mitm/src/body_tests.rs
-@@ -508,7 +508,7 @@
+@@ -508,7 +508,7 @@ async fn gzip_header_fields_multi_member_and_irregular_chunks_cap_exact() {
      };
      assert!(matches!(content, Content::Plain(_)));
      assert_eq!(content.bytes().len(), 90);
@@ -295,7 +303,7 @@
      drop((content, lease));
      assert_eq!(pool.available_permits(), 1 << 16);
  
-@@ -700,12 +700,12 @@
+@@ -700,12 +700,12 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
      let mut body = resumed.into_body();
      assert_eq!(
          pool.used(),
@@ -311,7 +319,7 @@
      let got3 = body.frame().await.unwrap().unwrap().into_data().unwrap();
      assert_eq!(got3, f3);
      assert_eq!(
-@@ -732,9 +732,9 @@
+@@ -732,9 +732,9 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
          panic!("expected Rest");
      };
      let mut body = resumed.into_body();
@@ -323,7 +331,7 @@
      drop(body);
      assert_eq!(pool.used(), 0);
  
-@@ -776,7 +776,7 @@
+@@ -776,7 +776,7 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
          panic!("expected Rest on gzip decode overflow");
      };
      let body = resumed.into_body();
@@ -332,7 +340,7 @@
      assert_eq!(drain(body).await, gz);
      assert_eq!(pool.used(), 0);
  }
-@@ -851,10 +851,10 @@
+@@ -851,10 +851,10 @@ async fn a_second_read_replays_the_prefix_then_the_frame_it_has_no_room_for() {
  
      let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
      assert_eq!(first, f1);
@@ -347,9 +355,11 @@
      );
  
      let second = body.frame().await.unwrap().unwrap().into_data().unwrap();
+diff --git a/crates/mitm/src/clienthello.rs b/crates/mitm/src/clienthello.rs
+index cdd866aa..06ee7e1d 100644
 --- a/crates/mitm/src/clienthello.rs
 +++ b/crates/mitm/src/clienthello.rs
-@@ -94,6 +94,10 @@
+@@ -94,6 +94,10 @@ impl Peeker {
      }
  
      /// The stream and what was read ahead of it, whose budget returns once that is dropped.
@@ -360,12 +370,14 @@
      pub fn into_parts(self) -> (BoxStream, Bytes) {
          let ahead = if self.lease.accounted() == 0 {
              Bytes::from(self.buf)
+diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
+index 78a04c2d..17a14a06 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -398,9 +398,20 @@
+@@ -422,9 +422,20 @@ impl MitmEngine {
              .script_pool
              .configure(limits.script_memory as usize, limits.script_concurrency);
-         shared.jq_slots.set_slots(limits.script_concurrency);
+         shared.jq.slots.set_slots(limits.script_concurrency);
 -        shared
 -            .bodies
 -            .set_limit(usize::try_from(limits.body_buffer).unwrap_or(1));
@@ -386,7 +398,7 @@
          let core = Arc::new(Core {
              section: Section::of(config.decrypt_tls, &config.ca_fingerprint),
              config,
-@@ -616,8 +627,9 @@
+@@ -640,8 +651,9 @@ async fn read_hello(
      match timeout_at(deadline, peek_client_hello(peeker, served)).await {
          Ok(Ok(hello)) => Some(hello),
          Ok(Err(err)) => {
@@ -397,9 +409,11 @@
                  domain_of(flow),
                  flow.port,
                  flow.meta.src
+diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
+index dc7ea47e..0610e84a 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
-@@ -2084,7 +2084,7 @@
+@@ -2084,7 +2084,7 @@ async fn a_body_holding_budget_does_not_queue_for_more() {
      let pool = core.shared.bodies.clone();
      let mut lease = crate::body_pool::BodyLease::empty(pool.clone());
      assert!(lease.ensure(8));
@@ -408,9 +422,11 @@
      let session = crate::session::Session::new(
          core,
          crate::session::Scheme::Http,
+diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
+index 86155583..e7304fc8 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
-@@ -33,19 +33,20 @@
+@@ -33,19 +33,20 @@ use crate::target::TargetUrl;
  use http_body_util::{BodyExt, LengthLimitError, Limited};
  
  /// Most a body reserves before it is read. The reservation is admission,
@@ -442,7 +458,7 @@
      usize::try_from(want.min(BODY_RESERVE_UPFRONT)).unwrap_or(usize::MAX)
  }
  
-@@ -263,8 +264,9 @@
+@@ -263,8 +264,9 @@ impl Session {
              }
          };
          if !granted {
@@ -453,9 +469,11 @@
              );
          }
          granted
+diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
+index 2c35c530..5ba6414d 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -425,13 +425,13 @@
+@@ -432,13 +432,13 @@ async fn rewrite_body_retains_raw_permit_on_overflow_and_timeout_until_permits_d
      .expect("timed-out jq thread exited");
      assert_eq!(
          tpool.used(),
@@ -472,7 +490,7 @@
      drop(sent);
      assert_eq!(
          tpool.used(),
-@@ -592,7 +592,11 @@
+@@ -599,7 +599,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
      };
      let data = data.clone();
      assert_eq!(&data[..], b"alpha BETA gamma");
@@ -485,7 +503,7 @@
      let collected = exchange
          .into_body(&HeaderMap::new())
          .collect()
-@@ -675,16 +679,16 @@
+@@ -732,16 +736,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
  
  #[test]
  fn upfront_reservation_never_takes_half_the_ios_pool() {
@@ -509,7 +527,7 @@
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -692,7 +696,7 @@
+@@ -749,7 +753,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),
@@ -518,9 +536,11 @@
      );
      assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
  }
+diff --git a/crates/mitm/src/script_tests.rs b/crates/mitm/src/script_tests.rs
+index 9dce3f13..1ba0113d 100644
 --- a/crates/mitm/src/script_tests.rs
 +++ b/crates/mitm/src/script_tests.rs
-@@ -671,7 +671,7 @@
+@@ -857,7 +857,7 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
      };
      untouched(client.get("/p").await);
      let bodies = rig.mitm.engine().unwrap().core.shared.bodies.clone();
