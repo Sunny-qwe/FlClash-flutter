@@ -1,0 +1,288 @@
+diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
+index 5bbba3f0..dcb0802f 100644
+--- a/crates/api/src/control/tun.rs
++++ b/crates/api/src/control/tun.rs
+@@ -45,6 +45,7 @@ impl Control {
+                                 address: params.address,
+                                 dns: params.dns,
+                                 congestion_controller: params.congestion_controller,
++                                loopback: params.loopback,
+                             },
+                         )
+                         .await
+@@ -75,6 +76,7 @@ impl Control {
+                                 address: params.address,
+                                 dns: params.dns,
+                                 congestion_controller: params.congestion_controller,
++                                loopback: params.loopback,
+                             },
+                         )
+                         .await
+diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
+index 1f0249f9..98aa9740 100644
+--- a/crates/api/tests/behaviour.rs
++++ b/crates/api/tests/behaviour.rs
+@@ -2782,6 +2782,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
+             address: vec![],
+             dns: vec![],
+             congestion_controller: None,
++            loopback: None,
+         })
+         .await
+         .unwrap_err();
+@@ -2806,6 +2807,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
+             address: vec!["nonsense".to_string()],
+             dns: vec![],
+             congestion_controller: None,
++            loopback: None,
+         })
+         .await
+         .unwrap_err();
+diff --git a/crates/engine/src/engine/tun_tests.rs b/crates/engine/src/engine/tun_tests.rs
+index 611e63ca..e9fca503 100644
+--- a/crates/engine/src/engine/tun_tests.rs
++++ b/crates/engine/src/engine/tun_tests.rs
+@@ -125,6 +125,7 @@ fn inherited() -> InheritedTun {
+         address: vec!["172.19.0.1/30".into()],
+         dns: Vec::new(),
+         congestion_controller: None,
++        loopback: None,
+     }
+ }
+ 
+diff --git a/crates/engine/src/tun.rs b/crates/engine/src/tun.rs
+index 3af8a08d..7ef65e92 100644
+--- a/crates/engine/src/tun.rs
++++ b/crates/engine/src/tun.rs
+@@ -230,6 +230,17 @@ pub(crate) fn vpn_options(
+             .dns_hijack
+             .push(std::net::SocketAddr::new(ip, 53).to_string());
+     }
++    if let Some(loopback) = tun
++        .loopback
++        .as_deref()
++        .map(str::trim)
++        .filter(|s| !s.is_empty())
++    {
++        let ip: std::net::IpAddr = loopback
++            .parse()
++            .map_err(|_| InheritedTunError::Address(loopback.to_string()))?;
++        options.loopback = Some(ip);
++    }
+     let congestion = congestion_of(tun.congestion_controller.as_deref().unwrap_or_default());
+     Ok((options, congestion))
+ }
+@@ -320,6 +331,7 @@ pub struct InheritedTun {
+     pub address: Vec<String>,
+     pub dns: Vec<String>,
+     pub congestion_controller: Option<String>,
++    pub loopback: Option<String>,
+ }
+ 
+ impl Engine {
+@@ -433,8 +445,10 @@ mod tests {
+             address: vec!["172.19.0.1/30".into(), " fdfe:dcba:9876::1/126".into()],
+             dns: vec!["172.19.0.2".into()],
+             congestion_controller: Some("bbr".into()),
++            loopback: Some("10.7.0.1".into()),
+         };
+         let (options, _) = vpn_options(&tun).unwrap();
++        assert_eq!(options.loopback, Some("10.7.0.1".parse().unwrap()));
+         assert_eq!(options.mtu, 1480);
+         assert_eq!(
+             options.inet4_address,
+@@ -456,6 +470,7 @@ mod tests {
+                 address: vec![address.into()],
+                 dns: vec![dns.into()],
+                 congestion_controller: None,
++                loopback: None,
+             })
+             .is_err()
+         };
+@@ -473,6 +488,7 @@ mod tests {
+                 address: Vec::new(),
+                 dns: Vec::new(),
+                 congestion_controller: None,
++                loopback: None,
+             };
+             assert_eq!(vpn_options(&tun).unwrap().0.mtu, DEFAULT_MTU);
+         }
+diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
+index 4c7ff7db..f8d77e42 100644
+--- a/crates/proto/src/types/live.rs
++++ b/crates/proto/src/types/live.rs
+@@ -433,6 +433,8 @@ dto! {
+         pub dns: Vec<String>,
+         #[serde(default, skip_serializing_if = "Option::is_none")]
+         pub congestion_controller: Option<String>,
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub loopback: Option<String>,
+     }
+ 
+     pub struct NetworkUpdateParams {
+diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
+index a89b68c6..bbebc9dc 100644
+--- a/crates/tun/src/options.rs
++++ b/crates/tun/src/options.rs
+@@ -167,6 +167,8 @@ pub struct TunOptions {
+     pub max_tcp_flows: usize,
+     /// Absolute path of `wintun.dll`; the default is the copy compiled into the core.
+     pub wintun_path: Option<PathBuf>,
++    /// Optional L3 loopback reflection target (e.g. `10.7.0.1` for iOS LocalDev / SideStore).
++    pub loopback: Option<IpAddr>,
+ }
+ 
+ /// On iOS NetworkExtension (~50 MiB jetsam cap), short-lived UDP NAT sprays
+@@ -203,6 +205,7 @@ impl Default for TunOptions {
+             iproute2_rule_index: 9000,
+             max_tcp_flows: concord_netstack::StackConfig::default().max_connections,
+             wintun_path: None,
++            loopback: None,
+         }
+     }
+ }
+diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
+index 60f449eb..892debd0 100644
+--- a/crates/tun/src/runner.rs
++++ b/crates/tun/src/runner.rs
+@@ -347,6 +347,7 @@ async fn bring_up<D: Device>(
+         mtu: options.effective_mtu(),
+         max_tcp_flows: options.max_tcp_flows,
+         broadcast: options.inet4_broadcast(),
++        loopback: options.loopback,
+         udp_timeout: options.udp_timeout,
+         disable_icmp_forwarding: options.disable_icmp_forwarding,
+         congestion,
+diff --git a/crates/tun/src/stack/driver/dispatch.rs b/crates/tun/src/stack/driver/dispatch.rs
+index c5be84e5..e36e85af 100644
+--- a/crates/tun/src/stack/driver/dispatch.rs
++++ b/crates/tun/src/stack/driver/dispatch.rs
+@@ -75,8 +75,63 @@ fn is_echo_request(view: &IpView<'_>) -> bool {
+     )
+ }
+ 
++fn matches_loopback(target: std::net::IpAddr, packet: &[u8]) -> bool {
++    match (target, packet.first().map(|b| b >> 4)) {
++        (std::net::IpAddr::V4(v4), Some(4)) => packet.get(16..20) == Some(v4.octets().as_slice()),
++        (std::net::IpAddr::V6(v6), Some(6)) => packet.get(24..40) == Some(v6.octets().as_slice()),
++        _ => false,
++    }
++}
++
++fn swap_ip_addrs_in_place(packet: &mut [u8]) {
++    match packet.first().map(|b| b >> 4) {
++        Some(4) => {
++            if let Some(hdr) = packet.get_mut(..20) {
++                let (head, tail) = hdr.split_at_mut(16);
++                if let Some(src) = head.get_mut(12..16) {
++                    src.swap_with_slice(tail);
++                }
++            }
++        }
++        Some(6) => {
++            if let Some(hdr) = packet.get_mut(..40) {
++                let (head, tail) = hdr.split_at_mut(24);
++                if let Some(src) = head.get_mut(8..24) {
++                    src.swap_with_slice(tail);
++                }
++            }
++        }
++        _ => {}
++    }
++}
++
++fn try_reflect_loopback(pool: &TxPool, target: std::net::IpAddr, packet: &[u8]) -> bool {
++    if !matches_loopback(target, packet) {
++        return false;
++    }
++    let Some(mut slot) = pool.take_free() else {
++        return true;
++    };
++    slot.grow(packet.len());
++    let Some(dst) = slot.buf.get_mut(..packet.len()) else {
++        pool.release(slot);
++        return true;
++    };
++    dst.copy_from_slice(packet);
++    swap_ip_addrs_in_place(dst);
++    slot.len = packet.len();
++    slot.segment = 0;
++    pool.push_filled(slot);
++    true
++}
++
+ impl<D: Device> Driver<D> {
+     pub(super) fn handle_packet<'a>(&mut self, packet: &'a [u8], gather: &mut Gather<'a>) {
++        if let Some(target) = self.options.loopback
++            && try_reflect_loopback(&self.pool, target, packet)
++        {
++            return;
++        }
+         let parsed = match parse_packet(packet) {
+             Ok(parsed) => parsed,
+             Err(reason) => return self.pool.stats.count_drop(reason),
+@@ -262,3 +317,44 @@ impl<D: Device> Driver<D> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod loopback_tests {
++    use super::*;
++    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
++
++    #[test]
++    fn ipv4_loopback_matches_and_swaps_src_dst() {
++        let target = IpAddr::V4(Ipv4Addr::new(10, 7, 0, 1));
++        let mut pkt = [0u8; 24];
++        pkt[0] = 0x45;
++        pkt[12..16].copy_from_slice(&[198, 18, 0, 1]);
++        pkt[16..20].copy_from_slice(&[10, 7, 0, 1]);
++        pkt[20..24].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
++
++        assert!(matches_loopback(target, &pkt));
++        assert!(!matches_loopback(IpAddr::V4(Ipv4Addr::new(10, 7, 0, 2)), &pkt));
++
++        swap_ip_addrs_in_place(&mut pkt);
++        assert_eq!(&pkt[12..16], &[10, 7, 0, 1]);
++        assert_eq!(&pkt[16..20], &[198, 18, 0, 1]);
++        assert_eq!(&pkt[20..24], &[0xDE, 0xAD, 0xBE, 0xEF]);
++    }
++
++    #[test]
++    fn ipv6_loopback_matches_and_swaps_src_dst() {
++        let src = Ipv6Addr::new(0xfdfe, 0xdcba, 0x9876, 0, 0, 0, 0, 1);
++        let dst = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
++        let mut pkt = [0u8; 44];
++        pkt[0] = 0x60;
++        pkt[8..24].copy_from_slice(&src.octets());
++        pkt[24..40].copy_from_slice(&dst.octets());
++        pkt[40..44].copy_from_slice(&[1, 2, 3, 4]);
++
++        assert!(matches_loopback(IpAddr::V6(dst), &pkt));
++        swap_ip_addrs_in_place(&mut pkt);
++        assert_eq!(&pkt[8..24], &dst.octets());
++        assert_eq!(&pkt[24..40], &src.octets());
++        assert_eq!(&pkt[40..44], &[1, 2, 3, 4]);
++    }
++}
+diff --git a/crates/tun/src/stack/mod.rs b/crates/tun/src/stack/mod.rs
+index e5178ab2..2d16732d 100644
+--- a/crates/tun/src/stack/mod.rs
++++ b/crates/tun/src/stack/mod.rs
+@@ -128,6 +128,7 @@ pub struct StackOptions {
+     pub mtu: usize,
+     pub max_tcp_flows: usize,
+     pub broadcast: Option<IpAddr>,
++    pub loopback: Option<IpAddr>,
+     pub udp_timeout: Duration,
+     pub disable_icmp_forwarding: bool,
+     pub congestion: Congestion,
+@@ -144,6 +145,7 @@ impl StackOptions {
+             mtu: 1500,
+             max_tcp_flows: stack.max_connections,
+             broadcast: None,
++            loopback: None,
+             udp_timeout: crate::options::UDP_TIMEOUT,
+             disable_icmp_forwarding: false,
+             congestion: Congestion::Cubic,

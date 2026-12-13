@@ -1677,6 +1677,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if let v4 = route.v4 { includedV4.append(v4) }
             if let v6 = route.v6 { includedV6.append(v6) }
         }
+        let loopbackV4 = tun.loopbackAddress.flatMap { ipv4ToUInt32($0) != nil ? $0 : nil }
+        if let loopback = loopbackV4, !includedV4.isEmpty {
+            includedV4.append(NEIPv4Route(destinationAddress: loopback, subnetMask: "255.255.255.255"))
+        }
         ipv4.includedRoutes = includedV4.isEmpty ? [NEIPv4Route.default()] : includedV4
         // Local network settings (FlClash: 本地网络设置）: excluded
         // routes bypass the tunnel — the standard private ranges when
@@ -1686,6 +1690,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var excludeCIDRs = tun.routeExcludeAddress
         if tun.bypassPrivateRoute {
             excludeCIDRs += ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
+        }
+        if let loopback = loopbackV4 {
+            excludeCIDRs = subtractIPv4Host(loopback, from: excludeCIDRs)
         }
         for cidr in excludeCIDRs {
             let route = excludedRoute(from: cidr)
@@ -3192,6 +3199,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if let congestionController = tun.congestionController {
             params["congestionController"] = congestionController
         }
+        if let loopbackAddress = tun.loopbackAddress {
+            params["loopback"] = loopbackAddress
+        }
         return params
     }
 
@@ -3474,6 +3484,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // config.apply overlay's "tun" fragment, which the core
         // parses into TunConfig (strict-route, udp-timeout, …).
         let congestionController: String?
+        // Optional L3 loopback reflection target (e.g. "10.7.0.1" for
+        // SideStore / StikDebug / LiveContainer).
+        let loopbackAddress: String?
     }
 
     private func readTunnelSettings(container: URL) -> TunnelSettings {
@@ -3513,9 +3526,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let dnsHijack = json["dns-hijack"] as? Bool ?? true
             let congestionController = tunOverrides?["congestion-controller"] as? String
                 ?? json["congestion-controller"] as? String
-            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, routeAddress: routeAddress, congestionController: congestionController)
+            let rawLoopback = (json["loopback-address"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let loopbackAddress = (rawLoopback?.isEmpty == false) ? rawLoopback : nil
+            return TunnelSettings(enabled: enabled, stack: stack, mtu: mtu, dns: dns, ipv6: ipv6, ipv6Address: ipv6Address, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, routeAddress: routeAddress, congestionController: congestionController, loopbackAddress: loopbackAddress)
         }
-        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, routeAddress: [], congestionController: nil)
+        return TunnelSettings(enabled: true, stack: "gvisor", mtu: 1500, dns: ["198.18.0.2"], ipv6: false, ipv6Address: "fdfe:dcba:9876::1/126", routeExcludeAddress: [], bypassPrivateRoute: false, dnsHijack: true, routeAddress: [], congestionController: nil, loopbackAddress: nil)
     }
 
     /// Parse a CIDR ("10.0.0.0/8" or "::1/128") into an excluded
@@ -3533,6 +3549,57 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let maskValue: UInt32 = prefix == 0 ? 0 : (~UInt32(0) << (32 - prefix))
         let mask = "\(maskValue >> 24 & 0xFF).\(maskValue >> 16 & 0xFF).\(maskValue >> 8 & 0xFF).\(maskValue & 0xFF)"
         return (NEIPv4Route(destinationAddress: address, subnetMask: mask), nil)
+    }
+
+    private func ipv4ToUInt32(_ address: String) -> UInt32? {
+        let octets = address.split(separator: ".", omittingEmptySubsequences: false)
+        guard octets.count == 4 else { return nil }
+        var result: UInt32 = 0
+        for part in octets {
+            guard let byte = UInt8(part) else { return nil }
+            result = (result << 8) | UInt32(byte)
+        }
+        return result
+    }
+
+    private func uint32ToIPv4(_ value: UInt32) -> String {
+        "\((value >> 24) & 0xFF).\((value >> 16) & 0xFF).\((value >> 8) & 0xFF).\(value & 0xFF)"
+    }
+
+    /// Removes a single IPv4 host (`/32`) from a list of exclude CIDRs by
+    /// splitting any IPv4 CIDR that contains `host` into disjoint sibling
+    /// prefixes. Non-IPv4 or non-matching CIDRs are kept verbatim.
+    private func subtractIPv4Host(_ host: String, from cidrs: [String]) -> [String] {
+        guard let hostIP = ipv4ToUInt32(host) else { return cidrs }
+        var out: [String] = []
+        for cidr in cidrs {
+            let parts = cidr.split(separator: "/")
+            guard parts.count == 2,
+                  !parts[0].contains(":"),
+                  let netIP = ipv4ToUInt32(String(parts[0])),
+                  let prefix = Int(parts[1]),
+                  (0...32).contains(prefix) else {
+                out.append(cidr)
+                continue
+            }
+            let mask: UInt32 = prefix == 0 ? 0 : (~UInt32(0) << (32 - prefix))
+            let netStart = netIP & mask
+            guard (hostIP & mask) == netStart else {
+                out.append(cidr)
+                continue
+            }
+            if prefix == 32 {
+                continue
+            }
+            for bit in prefix..<32 {
+                let siblingPrefix = bit + 1
+                let siblingMask: UInt32 = ~UInt32(0) << (32 - siblingPrefix)
+                let flipBit: UInt32 = 1 << (31 - bit)
+                let siblingNet = (hostIP ^ flipBit) & siblingMask
+                out.append("\(uint32ToIPv4(siblingNet))/\(siblingPrefix)")
+            }
+        }
+        return out
     }
 
     /// The config.apply overlay, built from the shared files (see

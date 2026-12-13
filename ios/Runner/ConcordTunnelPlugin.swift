@@ -648,6 +648,11 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
        !congestion.isEmpty {
       tunnel["congestion-controller"] = congestion
     }
+    if (vpn["localDevLoopback"] as? Bool) == true {
+      let rawAddress = (vpn["localDevLoopbackAddress"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      tunnel["loopback-address"] = rawAddress.isEmpty ? "10.7.0.1" : rawAddress
+    }
     do {
       let out = try JSONSerialization.data(
         withJSONObject: tunnel, options: [.sortedKeys])

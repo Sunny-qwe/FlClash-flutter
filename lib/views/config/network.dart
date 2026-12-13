@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
@@ -5,8 +6,10 @@ import 'package:fl_clash/common/mitm_network.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/mitm.dart';
+import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/views/config/override.dart';
 import 'package:fl_clash/views/config/tun.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -553,6 +556,123 @@ class NetworkOptionsSection extends ConsumerWidget {
   }
 }
 
+class LocalDevLoopbackState {
+  const LocalDevLoopbackState({
+    this.enabled = false,
+    this.address = Preferences.defaultLocalDevLoopbackAddress,
+  });
+
+  final bool enabled;
+  final String address;
+
+  LocalDevLoopbackState copyWith({bool? enabled, String? address}) {
+    return LocalDevLoopbackState(
+      enabled: enabled ?? this.enabled,
+      address: address ?? this.address,
+    );
+  }
+}
+
+class LocalDevLoopbackNotifier extends Notifier<LocalDevLoopbackState> {
+  @override
+  LocalDevLoopbackState build() {
+    unawaited(_load());
+    return const LocalDevLoopbackState();
+  }
+
+  Future<void> _load() async {
+    final enabled = await preferences.getLocalDevLoopbackEnabled();
+    final address = await preferences.getLocalDevLoopbackAddress();
+    if (!ref.mounted) {
+      return;
+    }
+    state = LocalDevLoopbackState(enabled: enabled, address: address);
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = state.copyWith(enabled: enabled);
+    await preferences.setLocalDevLoopbackEnabled(enabled);
+    await _sync();
+  }
+
+  Future<void> setAddress(String address) async {
+    final trimmed = address.trim();
+    final effective = trimmed.isEmpty
+        ? Preferences.defaultLocalDevLoopbackAddress
+        : trimmed;
+    state = state.copyWith(address: effective);
+    await preferences.setLocalDevLoopbackAddress(effective);
+    await _sync();
+  }
+
+  Future<void> _sync() async {
+    if (!system.isIOS || !ref.mounted) {
+      return;
+    }
+    try {
+      await service?.syncState(ref.read(sharedStateProvider));
+    } catch (_) {}
+  }
+}
+
+final localDevLoopbackProvider =
+    NotifierProvider<LocalDevLoopbackNotifier, LocalDevLoopbackState>(
+      LocalDevLoopbackNotifier.new,
+    );
+
+class LocalDevLoopbackSection extends ConsumerWidget {
+  const LocalDevLoopbackSection({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    final state = ref.watch(localDevLoopbackProvider);
+    final addressLabel = isZh ? '回环地址' : 'Loopback address';
+    return generateSection(
+      title: isZh ? '本地开发回环' : 'LocalDev Loopback',
+      items: [
+        ConfigToggleItem(
+          title: (_) => isZh ? '启用本地回环' : 'Enable local loopback',
+          selector: localDevLoopbackProvider.select((s) => s.enabled),
+          onChanged: (ref, value) => unawaited(
+            ref.read(localDevLoopbackProvider.notifier).setEnabled(value),
+          ),
+        ),
+        if (state.enabled)
+          ListItem.input(
+            title: Text(addressLabel),
+            subtitle: Text(state.address),
+            dialogTitle: addressLabel,
+            value: state.address,
+            resetValue: Preferences.defaultLocalDevLoopbackAddress,
+            maxLength: 15,
+            validator: (value) {
+              final text = value?.trim() ?? '';
+              final parsed = InternetAddress.tryParse(text);
+              if (parsed == null || parsed.type != InternetAddressType.IPv4) {
+                return isZh
+                    ? '请输入有效的 IPv4 地址（例如 10.7.0.1）'
+                    : 'Enter a valid IPv4 address (e.g. 10.7.0.1)';
+              }
+              return null;
+            },
+            onChanged: (value) {
+              if (value == null) {
+                return;
+              }
+              unawaited(
+                ref.read(localDevLoopbackProvider.notifier).setAddress(value),
+              );
+            },
+          ),
+      ],
+      footer: isZh
+          ? '为 SideStore / StikDebug / LiveContainer 提供与 LocalDevVPN 相同的本地回环，可与代理及去广告同时使用。更改后需重新连接 VPN 生效。'
+          : 'Provides LocalDevVPN-compatible loopback for SideStore / StikDebug / LiveContainer alongside proxy and MITM. Reconnect VPN to apply changes.',
+    );
+  }
+}
+
 class NetworkListView extends StatelessWidget {
   const NetworkListView({super.key});
 
@@ -572,6 +692,7 @@ class NetworkListView extends StatelessWidget {
           isLinux: system.isLinux,
           isWindows: system.isWindows,
         ),
+        if (system.isIOS) const LocalDevLoopbackSection(),
         generateSection(
           title: context.appLocalizations.outbound,
           items: outboundItems(

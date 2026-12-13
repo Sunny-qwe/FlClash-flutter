@@ -192,6 +192,37 @@ class Preferences {
     await sharedPreferencesIns?.setString(bootRecordKey, json.encode(record));
   }
 
+  static const defaultLocalDevLoopbackAddress = '10.7.0.1';
+  static const _localDevLoopbackEnabledKey = 'ios_local_dev_loopback_enabled';
+  static const _localDevLoopbackAddressKey = 'ios_local_dev_loopback_address';
+
+  Future<bool> getLocalDevLoopbackEnabled() async {
+    final sharedPreferencesIns = await _store.value;
+    return sharedPreferencesIns?.getBool(_localDevLoopbackEnabledKey) ?? false;
+  }
+
+  Future<void> setLocalDevLoopbackEnabled(bool enabled) async {
+    final sharedPreferencesIns = await _store.value;
+    await sharedPreferencesIns?.setBool(_localDevLoopbackEnabledKey, enabled);
+  }
+
+  Future<String> getLocalDevLoopbackAddress() async {
+    final sharedPreferencesIns = await _store.value;
+    final raw =
+        sharedPreferencesIns?.getString(_localDevLoopbackAddressKey)?.trim() ??
+        '';
+    return raw.isEmpty ? defaultLocalDevLoopbackAddress : raw;
+  }
+
+  Future<void> setLocalDevLoopbackAddress(String address) async {
+    final sharedPreferencesIns = await _store.value;
+    final trimmed = address.trim();
+    await sharedPreferencesIns?.setString(
+      _localDevLoopbackAddressKey,
+      trimmed.isEmpty ? defaultLocalDevLoopbackAddress : trimmed,
+    );
+  }
+
   Future<void> clearPreferences() async {
     final sharedPreferencesIns = await _store.value;
     await sharedPreferencesIns?.clear();

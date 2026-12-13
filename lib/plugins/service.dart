@@ -182,8 +182,26 @@ class Service {
   /// never serializes its base (see models/core.dart), so the plain
   /// [syncState] encoding cannot carry it, and the Runner needs the
   /// base path to forward the profile in the tunnel start options.
-  Future<String> syncStateJson(String json) async {
-    return await methodChannel.invokeMethod<String>('syncState', json) ?? '';
+  Future<String> syncStateJson(String rawJson) async {
+    var payload = rawJson;
+    if (system.isIOS) {
+      try {
+        final decoded = json.decode(rawJson);
+        if (decoded is Map<String, dynamic> &&
+            decoded['vpnOptions'] is Map<String, dynamic>) {
+          final vpnOptions = Map<String, dynamic>.from(
+            decoded['vpnOptions'] as Map<String, dynamic>,
+          );
+          vpnOptions['localDevLoopback'] = await preferences
+              .getLocalDevLoopbackEnabled();
+          vpnOptions['localDevLoopbackAddress'] = await preferences
+              .getLocalDevLoopbackAddress();
+          decoded['vpnOptions'] = vpnOptions;
+          payload = json.encode(decoded);
+        }
+      } catch (_) {}
+    }
+    return await methodChannel.invokeMethod<String>('syncState', payload) ?? '';
   }
 
   /// Writes the MITM module files the extension Core reads out of the
