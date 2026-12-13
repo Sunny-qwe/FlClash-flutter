@@ -12,7 +12,7 @@ name: Flutter iOS
 
 on:
   push:
-    branches: [main, 'fix/ios-egress-control-transport']
+    branches: [main, 'fix/ios-egress-control-transport', 'fix/script-profile-overlay']
   pull_request:
     branches: [main]
   workflow_dispatch:
