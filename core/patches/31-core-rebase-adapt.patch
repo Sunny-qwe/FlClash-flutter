@@ -20,7 +20,7 @@ index 47b62983..6b8d7d3c 100644
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
 -const CORE_PIN: &str = "b7828ab3";
 -const PATCHES: &str = "01-29";
-+const CORE_PIN: &str = "c975b379";
++const CORE_PIN: &str = "e101dffb";
 +const PATCHES: &str = "01-31";
  
  /// What the process that embeds the core knows and the core cannot find out.
