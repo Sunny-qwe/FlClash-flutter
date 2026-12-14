@@ -343,6 +343,10 @@ final class RpcCoreApi implements CoreApi {
       _command('provider.update', params: {'name': name});
 
   @override
+  Future<void> healthCheckProvider(String name) =>
+      _command('provider.healthCheck', params: {'name': name});
+
+  @override
   Future<void> sideLoadProvider(String name, String data) =>
       _command('provider.sideLoad', params: {'name': name, 'data': data});
 
@@ -360,6 +364,13 @@ final class RpcCoreApi implements CoreApi {
   @override
   Future<RuleSetInfoDto> compileRuleSet(String name, {String? url}) => _call(
     'ruleSet.compile',
+    (r) => RuleSetInfoDto.fromJson(_object(r)),
+    params: {'name': name, 'url': ?url},
+  );
+
+  @override
+  Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url}) => _call(
+    'ruleSet.inspect',
     (r) => RuleSetInfoDto.fromJson(_object(r)),
     params: {'name': name, 'url': ?url},
   );
@@ -445,6 +456,17 @@ final class RpcCoreApi implements CoreApi {
 
   @override
   Future<void> clearDnsCache() => _command('dns.clearCache');
+
+  @override
+  Future<void> flushFakeIp() => _command('dns.flushFakeIp');
+
+  @override
+  Future<DnsQueryResultDto> queryDns(String name, {String? qtype}) => _call(
+    'dns.query',
+    (r) => DnsQueryResultDto.fromJson(_object(r)),
+    params: {'name': name, 'qtype': ?qtype},
+    timeout: const Duration(seconds: 10),
+  );
 
   @override
   Stream<List<LogEntry>> watchLogs({LogLevel level = LogLevel.debug}) {

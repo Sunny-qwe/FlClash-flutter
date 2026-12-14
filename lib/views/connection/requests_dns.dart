@@ -103,6 +103,28 @@ class DnsSegmentController {
     );
   }
 
+  Future<void> flushFakeIp({required bool isZh}) async {
+    var flushed = false;
+    try {
+      await _core.api.flushFakeIp();
+      flushed = true;
+    } catch (error) {
+      commonPrint.log(
+        'flushFakeIp error: $error',
+        logLevel: coreFailureLogLevel(error),
+      );
+    }
+    if (!_isMounted()) {
+      return;
+    }
+    dialogs.showBanner(
+      flushed
+          ? (isZh ? 'Fake-IP 缓存已清除' : 'Fake-IP cache flushed')
+          : (isZh ? '清除 Fake-IP 缓存失败' : 'Failed to flush Fake-IP cache'),
+      level: flushed ? BannerLevel.success : BannerLevel.error,
+    );
+  }
+
   void dispose() {
     throttler.cancel(_refreshTag);
     _queriesSubscription?.close();

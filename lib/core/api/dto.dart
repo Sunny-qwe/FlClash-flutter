@@ -587,6 +587,65 @@ class CoreStats {
 }
 
 @immutable
+class DnsRecordDto {
+  final String name;
+  final int rtype;
+  final int ttl;
+  final String data;
+
+  const DnsRecordDto({
+    required this.name,
+    required this.rtype,
+    required this.ttl,
+    required this.data,
+  });
+
+  factory DnsRecordDto.fromJson(JsonMap json) {
+    return DnsRecordDto(
+      name: json['name'] as String? ?? '',
+      rtype: _optNonNegInt(json['rtype']) ?? 0,
+      ttl: _optNonNegInt(json['ttl']) ?? 0,
+      data: json['data'] as String? ?? '',
+    );
+  }
+}
+
+@immutable
+class DnsQueryResultDto {
+  final int rcode;
+  final bool truncated;
+  final List<DnsRecordDto> answers;
+  final List<DnsRecordDto> authorities;
+  final List<DnsRecordDto> additionals;
+
+  const DnsQueryResultDto({
+    required this.rcode,
+    required this.truncated,
+    required this.answers,
+    required this.authorities,
+    required this.additionals,
+  });
+
+  static List<DnsRecordDto> _records(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?>) DnsRecordDto.fromJson(item),
+    ];
+  }
+
+  factory DnsQueryResultDto.fromJson(JsonMap json) {
+    return DnsQueryResultDto(
+      rcode: _optNonNegInt(json['rcode']) ?? 0,
+      truncated: json['truncated'] as bool? ?? false,
+      answers: _records(json['answers']),
+      authorities: _records(json['authorities']),
+      additionals: _records(json['additionals']),
+    );
+  }
+}
+
+@immutable
 class CapabilitiesInfo {
   final String implementation;
   final String version;

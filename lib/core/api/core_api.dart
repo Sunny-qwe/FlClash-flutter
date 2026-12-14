@@ -273,6 +273,8 @@ abstract interface class CoreApi {
 
   Future<void> updateProvider(String name);
 
+  Future<void> healthCheckProvider(String name);
+
   Future<void> sideLoadProvider(String name, String data);
 
   Future<TextOutput> dumpRuleSet(String profilePath, {String? outputFile});
@@ -280,6 +282,8 @@ abstract interface class CoreApi {
   Future<Object?> ruleList();
 
   Future<RuleSetInfoDto> compileRuleSet(String name, {String? url});
+
+  Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url});
 
   Future<void> updateGeo(String kind);
 
@@ -318,6 +322,10 @@ abstract interface class CoreApi {
   });
 
   Future<void> clearDnsCache();
+
+  Future<void> flushFakeIp();
+
+  Future<DnsQueryResultDto> queryDns(String name, {String? qtype});
 
   Stream<List<LogEntry>> watchLogs({LogLevel level = LogLevel.debug});
 

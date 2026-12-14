@@ -2992,15 +2992,37 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 64), so it is small; there is no separate "clear capture" RPC.
     private func startMemoryPressureWatch() {
         let source = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.warning, .critical], queue: coreQueue)
+            eventMask: [.normal, .warning, .critical], queue: coreQueue)
         source.setEventHandler { [weak self, weak source] in
             guard let self, let source else { return }
-            Self.log.error("memory pressure event (data \(source.data)); releasing core memory and dropping log/dns/event buffers")
-            self.logBuffer.removeAll()
-            self.dnsBuffer.removeAll()
-            self.eventBuffer.removeAll()
+            let data = source.data
+            let level: Int
+            if data.contains(.critical) {
+                level = 3
+            } else if data.contains(.warning) {
+                level = 2
+            } else {
+                level = 0
+            }
+            if level > 0 {
+                Self.log.error("memory pressure event (level \(level), data \(data.rawValue)); notifying core.setPressure, releasing memory, and dropping buffers")
+                self.logBuffer.removeAll()
+                self.dnsBuffer.removeAll()
+                self.eventBuffer.removeAll()
+            } else {
+                Self.log.info("memory pressure returned to normal; notifying core.setPressure(0)")
+            }
             Task { [weak self] in
                 guard let self else { return }
+                do {
+                    _ = try await self.sendCoreRequest(
+                        method: "core.setPressure",
+                        params: ["level": level]
+                    )
+                } catch {
+                    Self.log.error("core.setPressure(\(level)) failed: \(error.localizedDescription, privacy: .public)")
+                }
+                guard level > 0 else { return }
                 do {
                     _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:])
                     Self.log.info("core.releaseMemory done after memory pressure")

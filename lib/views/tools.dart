@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'config/advanced.dart';
 import 'developer.dart';
 import 'disclaimer.dart';
+import 'dns_diagnostics.dart';
 import 'theme.dart';
 
 class ToolsView extends ConsumerStatefulWidget {
@@ -53,6 +54,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     return generateSection(
       title: context.appLocalizations.other,
       items: [
+        const _DnsDiagnosticsItem(),
         const _DisclaimerItem(),
         if (enableDeveloperMode) const _DeveloperItem(),
         const _InfoItem(),
@@ -155,6 +157,20 @@ class _ThemeItem extends StatelessWidget {
       leading: const GlyphIcon(AppGlyphs.paintbrush),
       title: Text(context.appLocalizations.theme),
       widget: const ThemeView(),
+    );
+  }
+}
+
+class _DnsDiagnosticsItem extends StatelessWidget {
+  const _DnsDiagnosticsItem();
+
+  @override
+  Widget build(BuildContext context) {
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    return ListItem.open(
+      leading: const GlyphIcon(AppGlyphs.dns),
+      title: Text(isZh ? 'DNS 诊断与缓存' : 'DNS Diagnostics'),
+      widget: const DnsDiagnosticsView(),
     );
   }
 }

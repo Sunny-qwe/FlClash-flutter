@@ -310,6 +310,15 @@ class _RequestsViewState extends ConsumerState<RequestsView>
             section: section,
             onPressed: () => _dns.clearCache(appLocalizations),
           ),
+          PopupMenuItem(
+            label: Localizations.localeOf(context).languageCode == 'zh'
+                ? '清除 Fake-IP 缓存'
+                : 'Flush Fake-IP cache',
+            section: section,
+            onPressed: () => _dns.flushFakeIp(
+              isZh: Localizations.localeOf(context).languageCode == 'zh',
+            ),
+          ),
         ],
       },
     ];
