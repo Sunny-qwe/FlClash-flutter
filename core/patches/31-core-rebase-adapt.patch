@@ -211,3 +211,47 @@ index 70ad2445..568ce470 100644
 -- 
 2.43.0
 
+From 5ed62295abf6a5c8c5f5009be09ed07a6f633c88 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:31:00 +0000
+Subject: [PATCH] fix FetchRequest import and duplicate tun stats
+
+---
+ crates/engine/src/engine/mitm/fetch.rs | 2 +-
+ crates/engine/src/engine/tun.rs        | 7 -------
+ 2 files changed, 1 insertion(+), 8 deletions(-)
+
+diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
+index d78c1c8d..a9c954b8 100644
+--- a/crates/engine/src/engine/mitm/fetch.rs
++++ b/crates/engine/src/engine/mitm/fetch.rs
+@@ -18,7 +18,7 @@ use super::super::disk;
+ use super::super::index::{FetchFailure, Index, managed_path, staging_dir};
+ use super::{Applied, ModuleRefresh, Profile, Refetch, ResourceStore, StoreState};
+ use crate::error::Failure;
+-use concord_group::FetchRequest;
++use concord_download::FetchRequest;
+ 
+ use crate::resources::{digest_open_stream, download_spilled_ok, rule_set_request};
+ 
+diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
+index fb4b4f1d..21e142b4 100644
+--- a/crates/engine/src/engine/tun.rs
++++ b/crates/engine/src/engine/tun.rs
+@@ -38,13 +38,6 @@ impl TunSlot {
+             .is_some_and(|runner| !runner.is_finished())
+     }
+ 
+-    /// Packet counters of the running TUN stack, if any. Used by the
+-    /// lock-free `core.stats` probe (`Engine::tun_stats`): it only holds
+-    /// a `try_lock` on the slot, so this must not await or lock.
+-    pub(crate) fn stats(&self) -> Option<StatsSnapshot> {
+-        self.runner.as_ref().map(|runner| runner.stats().snapshot())
+-    }
+-
+     pub(crate) async fn close(&mut self) {
+         if let Some(runner) = self.runner.take() {
+             runner.stop().await;
+-- 
+2.43.0
+
