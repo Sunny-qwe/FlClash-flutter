@@ -405,3 +405,37 @@ index f0db7f43..a78613dd 100644
 -- 
 2.43.0
 
+From 4c1aa6b818a189a53a2ae193ca1287b9c329c860 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 09:23:24 +0000
+Subject: [PATCH] fix state_changes general unwrap
+
+---
+ crates/engine/tests/state_changes.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
+index f0e83142..6f4b6e0d 100644
+--- a/crates/engine/tests/state_changes.rs
++++ b/crates/engine/tests/state_changes.rs
+@@ -405,7 +405,7 @@ async fn every_setting_a_patch_moves_is_a_change_carrying_the_settings_in_force(
+     let rig = Rig::new(SELECT).await;
+     let mut seq = rig.wait_taken(1).await[0].seq;
+     for (name, request) in patches() {
+-        let before = rig.engine.general().await.unwrap();
++        let before = rig.engine.general().await.unwrap().unwrap();
+         let answered = rig
+             .engine
+             .update_as(Origin::Controller, request)
+@@ -413,7 +413,7 @@ async fn every_setting_a_patch_moves_is_a_change_carrying_the_settings_in_force(
+             .unwrap();
+         seq += 1;
+         assert_eq!(answered, seq, "{name} moved nothing");
+-        let after = rig.engine.general().await.unwrap();
++        let after = rig.engine.general().await.unwrap().unwrap();
+         assert_ne!(before, after, "{name}");
+         assert_eq!(
+             rig.wait_taken(1).await,
+-- 
+2.43.0
+
