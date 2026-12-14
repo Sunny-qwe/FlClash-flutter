@@ -1930,7 +1930,7 @@ void main() {
         for (final item in tester.widgetList<PopupMenu>(find.byType(PopupMenu)))
           for (final entry in item.items) entry.label,
       ],
-      ['Clear DNS cache'],
+      ['Clear DNS cache', 'Flush Fake-IP cache'],
     );
 
     await teardownView(tester);

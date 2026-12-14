@@ -2995,17 +2995,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             eventMask: [.normal, .warning, .critical], queue: coreQueue)
         source.setEventHandler { [weak self, weak source] in
             guard let self, let source else { return }
-            let data = source.data
+            let rawData = source.data
+            let event = DispatchSource.MemoryPressureEvent(rawValue: rawData)
             let level: Int
-            if data.contains(.critical) {
+            if event.contains(.critical) {
                 level = 3
-            } else if data.contains(.warning) {
+            } else if event.contains(.warning) {
                 level = 2
             } else {
                 level = 0
             }
             if level > 0 {
-                Self.log.error("memory pressure event (level \(level), data \(data.rawValue)); notifying core.setPressure, releasing memory, and dropping buffers")
+                Self.log.error("memory pressure event (level \(level), data \(rawData)); notifying core.setPressure, releasing memory, and dropping buffers")
                 self.logBuffer.removeAll()
                 self.dnsBuffer.removeAll()
                 self.eventBuffer.removeAll()
