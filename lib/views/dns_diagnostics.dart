@@ -149,7 +149,6 @@ class _DnsDiagnosticsViewState extends ConsumerState<DnsDiagnosticsView> {
                 value: _qtype,
                 textBuilder: (v) => v,
                 onChanged: (v) {
-                  if (v == null) return;
                   setState(() => _qtype = v);
                 },
               ),
