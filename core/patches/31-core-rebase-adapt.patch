@@ -255,3 +255,93 @@ index fb4b4f1d..21e142b4 100644
 -- 
 2.43.0
 
+From a391ac77df88103a83bd12450b579d6d24145ae6 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:41:15 +0000
+Subject: [PATCH] fix CoreStats tun_rx_packets init
+
+---
+ Cargo.lock                      | 28 ++++++++++++++++++++++++++--
+ crates/api/src/convert/stats.rs |  1 +
+ 2 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 5dba21ba..7143c994 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -966,6 +966,7 @@ dependencies = [
+  "concord-platform",
+  "concord-proto",
+  "concord-test-support",
++ "concord-tun",
+  "futures-util",
+  "serde",
+  "serde_json",
+@@ -1033,11 +1034,14 @@ dependencies = [
+  "hyper",
+  "hyper-util",
+  "percent-encoding",
++ "rcgen",
++ "rustls",
+  "serde",
+  "serde_json",
+  "tempfile",
+  "time",
+  "tokio",
++ "tokio-rustls",
+  "tokio-tungstenite",
+  "tokio-util",
+  "tracing",
+@@ -1237,6 +1241,28 @@ dependencies = [
+  "tracing",
+ ]
+ 
++[[package]]
++name = "concord-ios"
++version = "0.1.0"
++dependencies = [
++ "arc-swap",
++ "async-trait",
++ "concord-api",
++ "concord-common",
++ "concord-controller",
++ "concord-engine",
++ "concord-ffi",
++ "concord-platform",
++ "concord-rpc",
++ "libc",
++ "log",
++ "serde_json",
++ "tokio",
++ "tokio-util",
++ "tracing",
++ "tracing-subscriber",
++]
++
+ [[package]]
+ name = "concord-ipc"
+ version = "0.1.0"
+@@ -3673,8 +3699,6 @@ dependencies = [
+ [[package]]
+ name = "nix"
+ version = "0.31.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+ dependencies = [
+  "bitflags 2.13.2",
+  "cfg-if",
+diff --git a/crates/api/src/convert/stats.rs b/crates/api/src/convert/stats.rs
+index 3e5c70fe..9428de39 100644
+--- a/crates/api/src/convert/stats.rs
++++ b/crates/api/src/convert/stats.rs
+@@ -14,6 +14,7 @@ pub fn core_stats(stats: MemoryStats) -> CoreStats {
+     let providers = detail.and_then(|d| d.providers);
+     CoreStats {
+         rss: stats.rss,
++        tun_rx_packets: 0,
+         process: detail.and_then(|d| d.process).map(|p| ProcessStats {
+             rss_anon_bytes: p.rss_anon_bytes,
+             rss_file_bytes: p.rss_file_bytes,
+-- 
+2.43.0
+
