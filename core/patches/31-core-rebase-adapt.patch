@@ -187,3 +187,27 @@ index a3ae9e91..5c48efe4 100644
 -- 
 2.43.0
 
+From 2141a5d701aaacd97e02b06426298d63f0f38633 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:26:54 +0000
+Subject: [PATCH] fix views sample_memory brace
+
+---
+ crates/engine/src/engine/views.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
+index 70ad2445..568ce470 100644
+--- a/crates/engine/src/engine/views.rs
++++ b/crates/engine/src/engine/views.rs
+@@ -78,6 +78,7 @@ impl Engine {
+                 }
+             }),
+         }
++    }
+ 
+     /// TUN stack packet counters, if a runner is up. Lock-free: a
+     /// `try_lock` on the runner slot, so a reconcile holding the slot
+-- 
+2.43.0
+
