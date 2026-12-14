@@ -1,7 +1,7 @@
-From 9e5f45abb8ec1edbdc70d428e87e11a10917fecb Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:28:04 +0000
-Subject: [PATCH] patch 02
+From e6cd30e4b6201ac16dddab40a1c93e61096df157 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:25 +0000
+Subject: [PATCH 02/31] 02-packet-channel.patch
 
 ---
  crates/api/Cargo.toml           |   1 +
@@ -23,12 +23,12 @@ Subject: [PATCH] patch 02
  create mode 100644 crates/tun/src/channel.rs
 
 diff --git a/crates/api/Cargo.toml b/crates/api/Cargo.toml
-index cc439a6a..f20155f2 100644
+index f4796add..778fc859 100644
 --- a/crates/api/Cargo.toml
 +++ b/crates/api/Cargo.toml
 @@ -19,6 +19,7 @@ debug = []
  concord-common = { workspace = true, features = ["io"] }
- concord-engine = { workspace = true, features = ["mitm"] }
+ concord-engine = { workspace = true }
  concord-proto = { workspace = true }
 +concord-tun = { workspace = true }
  tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
@@ -189,7 +189,7 @@ index a5b93f5f..60676011 100644
          self.refresh();
          Ok(Empty {})
 diff --git a/crates/api/src/lib.rs b/crates/api/src/lib.rs
-index 23306fc7..7a676786 100644
+index 757a5c7a..c336da1d 100644
 --- a/crates/api/src/lib.rs
 +++ b/crates/api/src/lib.rs
 @@ -2,6 +2,7 @@
@@ -209,7 +209,7 @@ index 23306fc7..7a676786 100644
  pub use concord_engine::{
      ControllerCors, DelayTarget, IpCidr, RuleView, StatusRanges, TunPatch as ConfigTunUpdate,
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index 5e2675d8..2122b2cb 100644
+index ce57ee13..6db36415 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
@@ -222,7 +222,7 @@ index 5e2675d8..2122b2cb 100644
  };
  use tokio::task::JoinError;
  
-@@ -147,6 +148,43 @@ impl Engine {
+@@ -153,6 +154,43 @@ impl Engine {
              .unwrap_or_else(|_| Err(refused(Failure::core("engine task aborted"))))
      }
  
@@ -387,10 +387,10 @@ index fdaabde4..4c87a42b 100644
  pub use callback::{Deliver, Release};
  pub use hub::{Hub, Receiver, hub, install, set_notice};
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 49b4b667..9e4acbca 100644
+index 604be552..6eb64a01 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
-@@ -464,8 +464,8 @@ pub enum EngineState {
+@@ -469,8 +469,8 @@ pub enum EngineState {
      Failed,
  }
  
@@ -401,7 +401,7 @@ index 49b4b667..9e4acbca 100644
  #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
  #[serde(tag = "kind", rename_all = "snake_case")]
  pub enum TunSource {
-@@ -476,6 +476,14 @@ pub enum TunSource {
+@@ -481,6 +481,14 @@ pub enum TunSource {
      Inherited {
          handle: u64,
      },
@@ -698,10 +698,10 @@ index dc2f3c66..314e8e3f 100644
      bring_up(options, device, keeper, platform, deps, dns).await
  }
 diff --git a/schema/api.json b/schema/api.json
-index 580a6013..492591c7 100644
+index 30e572f3..954bb4ee 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -4808,9 +4808,28 @@
+@@ -5341,9 +5341,28 @@
              "kind",
              "handle"
            ]

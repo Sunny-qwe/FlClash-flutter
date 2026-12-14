@@ -1,17 +1,17 @@
-From 65886e41dcdfffbf2137fe1d7bdd59d826422982 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Sat, 5 Dec 2026 00:33:49 +0000
-Subject: [PATCH] ios: enable rquickjs bindgen for iOS
+From 2a6679e899caae83c16e90f1f53a370d779496e8 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:26 +0000
+Subject: [PATCH 05/31] 05-rquickjs-ios-fix.patch
 
 ---
  crates/mitm/Cargo.toml | 11 +++++++++++
  1 file changed, 11 insertions(+)
 
 diff --git a/crates/mitm/Cargo.toml b/crates/mitm/Cargo.toml
-index 60b5173..16aa6bb 100644
+index de8a5b52..b41f9a7d 100644
 --- a/crates/mitm/Cargo.toml
 +++ b/crates/mitm/Cargo.toml
-@@ -61,6 +61,17 @@ rquickjs = { workspace = true, optional = true }
+@@ -63,6 +63,17 @@ rquickjs = { workspace = true, optional = true }
  [target.'cfg(target_os = "android")'.dependencies]
  rquickjs = { workspace = true, optional = true, features = ["bindgen"] }
  

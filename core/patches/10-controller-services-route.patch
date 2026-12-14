@@ -1,14 +1,14 @@
-From beb713aa9d7daa2d0a96aec613eb3329915b31fd Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Sat, 5 Dec 2026 00:33:51 +0000
-Subject: [PATCH] ios: controller services route
+From 3204e60c3f8db0bd9e51104e5f6d957d0ffebe57 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:27 +0000
+Subject: [PATCH 10/31] 10-controller-services-route.patch
 
 ---
  crates/controller/src/routes.rs | 48 ++++++++++++++++++++++++++++++---
  1 file changed, 44 insertions(+), 4 deletions(-)
 
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index b7c34aa..c22275e 100644
+index 8bc6b926..0fa8f574 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -5,9 +5,10 @@ use std::time::Duration;

@@ -1,3 +1,14 @@
+From 50c00b4695db7ccc52746cce645058b115aa0f29 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:30 +0000
+Subject: [PATCH 27/31] 27-mitm-address-sni-backfill.patch
+
+---
+ crates/api/src/control.rs       |  2 +-
+ crates/mitm/src/engine.rs       | 41 +++++++++++++-----
+ crates/mitm/src/engine_tests.rs | 76 +++++++++++++++++++++++++++++++++
+ 3 files changed, 108 insertions(+), 11 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index 18ccdd0e..cd3c79e2 100644
 --- a/crates/api/src/control.rs
@@ -12,7 +23,7 @@ index 18ccdd0e..cd3c79e2 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 22c5fb6b..220d8adb 100644
+index 84593f49..98ed9569 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
 @@ -127,6 +127,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
@@ -46,7 +57,7 @@ index 22c5fb6b..220d8adb 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -443,20 +467,17 @@ impl MitmEngine {
+@@ -442,20 +466,17 @@ impl MitmEngine {
              return declined(peeker);
          };
          let mut flow = flow.clone();
@@ -75,7 +86,7 @@ index 22c5fb6b..220d8adb 100644
              );
              return declined(peeker);
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 570efb7a..004a0048 100644
+index fcb9b597..fdd60316 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
@@ -168,3 +179,6 @@ index 570efb7a..004a0048 100644
  #[tokio::test]
  async fn marks_and_keeps_what_decrypting_a_client_refused() {
      let (_server, rig) = decrypting_rig().await;
+-- 
+2.43.0
+

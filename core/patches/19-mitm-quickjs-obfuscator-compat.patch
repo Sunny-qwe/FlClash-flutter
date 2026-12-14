@@ -1,3 +1,16 @@
+From 8e51ef5fa303fcf83587e915e542a2790cf4f629 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:29 +0000
+Subject: [PATCH 19/31] 19-mitm-quickjs-obfuscator-compat.patch
+
+---
+ crates/mitm/src/quickjs/bytecode.rs | 29 +++++++++++++++++
+ crates/mitm/src/quickjs/mod.rs      | 15 +++++++--
+ crates/mitm/src/quickjs/prelude.js  | 18 +++++++++++
+ crates/mitm/src/quickjs/run.rs      | 18 ++++++++++-
+ crates/mitm/src/quickjs/tests.rs    | 50 +++++++++++++++++++++++++++++
+ 5 files changed, 126 insertions(+), 4 deletions(-)
+
 diff --git a/crates/mitm/src/quickjs/bytecode.rs b/crates/mitm/src/quickjs/bytecode.rs
 index 07b4a9be..c20d97d1 100644
 --- a/crates/mitm/src/quickjs/bytecode.rs
@@ -204,3 +217,6 @@ index f8558d99..56de2819 100644
  #[test]
  fn bytes_copied_out_of_the_engine_are_those_of_the_view_alone() {
      let runtime = rquickjs::Runtime::new().unwrap();
+-- 
+2.43.0
+

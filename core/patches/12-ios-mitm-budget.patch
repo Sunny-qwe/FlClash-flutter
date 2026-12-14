@@ -1,5 +1,16 @@
+From 05d8d7b39582539f20d8890043f956843723cc2e Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:27 +0000
+Subject: [PATCH 12/31] 12-ios-mitm-budget.patch
+
+---
+ crates/mitm/src/limits.rs       | 37 +++++++++++++++++++++++++++++++++
+ crates/mitm/src/limits_tests.rs | 13 ++++++++++++
+ crates/mitm/src/session.rs      |  8 +++++++
+ 3 files changed, 58 insertions(+)
+
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 87c4debd..8ceab47f 100644
+index 1c9ee230..6bbf060a 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
 @@ -8,7 +8,12 @@ pub(crate) const DEFAULT_SCRIPT_CONCURRENCY: i64 = 4;
@@ -113,3 +124,6 @@ index 2541a9d3..3720a500 100644
  const MAX_IDLE_PER_HOST: usize = 2;
  
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-- 
+2.43.0
+

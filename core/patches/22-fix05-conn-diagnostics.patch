@@ -1,3 +1,27 @@
+From 65d42a64e56b605f22d6678bd15f6d4bcff0494c Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:29 +0000
+Subject: [PATCH 22/31] 22-fix05-conn-diagnostics.patch
+
+---
+ crates/api/src/control.rs      |  11 ++
+ crates/api/src/convert.rs      |  73 +++++++++++--
+ crates/common/src/conn.rs      |  61 ++++++++++-
+ crates/common/src/lib.rs       |   4 +-
+ crates/common/src/timing.rs    |  27 +++++
+ crates/net/src/relay.rs        |  95 +++++++++++++----
+ crates/net/src/relay/tests.rs  | 187 ++++++++++++++++++++++++---------
+ crates/proto/src/types/live.rs |  59 +++++++++++
+ crates/rpc/src/session.rs      |   2 +
+ crates/rpc/tests/rpc.rs        |   2 +
+ crates/tunnel/src/flow.rs      |   6 ++
+ crates/tunnel/src/smart.rs     |  10 ++
+ crates/tunnel/src/table.rs     |  34 ++++++
+ crates/tunnel/src/tcp.rs       |  84 ++++++++++++++-
+ crates/tunnel/src/udp/recv.rs  |   1 +
+ schema/api.json                | 128 ++++++++++++++++++++++
+ 16 files changed, 700 insertions(+), 84 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index aaa066bd..6314cc14 100644
 --- a/crates/api/src/control.rs
@@ -35,42 +59,43 @@ index aaa066bd..6314cc14 100644
      }
  
 diff --git a/crates/api/src/convert.rs b/crates/api/src/convert.rs
-index c35288c8..bca989bf 100644
+index 050d7ef2..b17cae13 100644
 --- a/crates/api/src/convert.rs
 +++ b/crates/api/src/convert.rs
-@@ -3,8 +3,9 @@ use std::sync::atomic::Ordering;
+@@ -3,9 +3,9 @@ use std::sync::atomic::Ordering;
  use std::time::{SystemTime, UNIX_EPOCH};
  
  use concord_common::{
 -    Change, ConnEnd, ConnFailure, ConnRecord, ConnStep, ConnTiming, DnsRecord, EndReason,
--    FailureKind, GeneralChange as EngineChange, LogLevel as EngineLevel, Origin, StateChange,
+-    FailureKind, FindProcessMode as EngineLookup, LogLevel as EngineLevel, Origin, StateChange,
+-    TunnelMode as EngineMode,
 +    Change, ConnEnd, ConnFailure, ConnRecord, ConnStep, ConnTiming, DiagDirection, DiagStage,
-+    DnsRecord, EndReason, FailureKind, GeneralChange as EngineChange, LogLevel as EngineLevel,
-+    Origin, StateChange,
++    DnsRecord, EndReason, FailureKind, FindProcessMode as EngineLookup, LogLevel as EngineLevel,
++    Origin, StateChange, TunnelMode as EngineMode,
  };
  use concord_engine::{
      DelayRecord as EngineDelay, Failure, GeneralView, GroupView, NodeStateView, NodeView,
-@@ -12,12 +13,13 @@ use concord_engine::{
+@@ -13,12 +13,13 @@ use concord_engine::{
  };
  use concord_proto::ApiError;
  use concord_proto::types::{
 -    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndReason, ConnectionFailure,
 -    ConnectionFailureKind, ConnectionInfo, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry,
 -    DnsQueryResult, DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features,
--    GeneralChange, GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo,
--    ProviderKind, ProxyState, ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth,
--    UsageBatch, UsageEntry, Warning, WarningSubject,
+-    FindProcessMode, GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo,
+-    ProviderKind, ProxyState, ServiceFault, StateChangeKind, SubscriptionInfo, TunState,
+-    TunnelMode, UrlHealth, UsageBatch, UsageEntry, Warning, WarningSubject,
 +    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndDirection, ConnectionEndReason,
 +    ConnectionEndStage, ConnectionFailure, ConnectionFailureKind, ConnectionInfo,
 +    ConnectionStageBytes, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry, DnsQueryResult,
-+    DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features, GeneralChange,
++    DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features, FindProcessMode,
 +    GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo, ProviderKind, ProxyState,
-+    ServiceFault, StateChangeKind, SubscriptionInfo, TunState, UrlHealth, UsageBatch, UsageEntry,
-+    Warning, WarningSubject,
++    ServiceFault, StateChangeKind, SubscriptionInfo, TunState, TunnelMode, UrlHealth, UsageBatch,
++    UsageEntry, Warning, WarningSubject,
  };
  use serde_json::Value;
  use time::OffsetDateTime;
-@@ -229,12 +231,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
+@@ -288,12 +289,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
          rule_index: record.rule_index,
          upload: record.upload.load(Ordering::Relaxed),
          download: record.download.load(Ordering::Relaxed),
@@ -126,7 +151,7 @@ index c35288c8..bca989bf 100644
  fn connection_timing(timing: &ConnTiming) -> Option<ConnectionTiming> {
      Some(ConnectionTiming {
          accepted: unix_millis(timing.accepted()?),
-@@ -265,6 +310,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
+@@ -324,6 +368,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
          },
          ended_at: unix_millis(end.at),
          message: end.message.clone(),
@@ -257,10 +282,10 @@ index 028ac07c..f63ed2bd 100644
          self.closed.load(Ordering::Relaxed)
      }
 diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
-index 2eeb8b67..8e0261af 100644
+index c08cdb96..d3b73f82 100644
 --- a/crates/common/src/lib.rs
 +++ b/crates/common/src/lib.rs
-@@ -84,7 +84,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
+@@ -86,7 +86,9 @@ pub use pressure::{MemoryPressure, under_memory_pressure};
  pub use timing::{ConnStep, ConnTiming};
  
  #[cfg(feature = "io")]
@@ -1162,7 +1187,7 @@ index 422cdd9a..dc9783d1 100644
                  debug: false,
              }
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index 575b1121..d22fa90f 100644
+index 73cf2767..eaaabc92 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
 @@ -113,6 +113,8 @@ impl ControlService for Mock {
@@ -1199,10 +1224,10 @@ index 65d303e5..b70dbc50 100644
              timing: ConnTiming::start(),
              dns_queries: Vec::new(),
 diff --git a/crates/tunnel/src/smart.rs b/crates/tunnel/src/smart.rs
-index 96f08f0e..c3cfe51e 100644
+index 2832ef68..bbc998fe 100644
 --- a/crates/tunnel/src/smart.rs
 +++ b/crates/tunnel/src/smart.rs
-@@ -32,8 +32,17 @@ impl Meter for SmartMeter<'_> {
+@@ -33,8 +33,17 @@ impl Meter for SmartMeter<'_> {
  
      fn on_download(&self, bytes: u64) {
          self.tracked.downloaded(bytes);
@@ -1220,7 +1245,7 @@ index 96f08f0e..c3cfe51e 100644
  }
  
  pub(crate) fn flow_end(outcome: &RelayOutcome) -> FlowEnd {
-@@ -244,6 +253,7 @@ mod tests {
+@@ -260,6 +269,7 @@ mod tests {
              download: 20,
              end,
              first_finished,
@@ -1281,7 +1306,7 @@ index 1c311045..3a01f1b4 100644
          if self.listed.load(Ordering::Acquire)
              && self.table.events.wants_connection_counters()
 diff --git a/crates/tunnel/src/tcp.rs b/crates/tunnel/src/tcp.rs
-index ca81e664..6bc9c35d 100644
+index 76e2a2ed..f261cf26 100644
 --- a/crates/tunnel/src/tcp.rs
 +++ b/crates/tunnel/src/tcp.rs
 @@ -12,7 +12,7 @@ use concord_common::stream::PeekedStream;
@@ -1309,7 +1334,7 @@ index ca81e664..6bc9c35d 100644
      }
  }
  
-@@ -107,7 +116,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
+@@ -109,7 +118,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
              None => EndReason::Finished,
          }),
          RelayEnd::Cancelled => ConnEnd::new(EndReason::Core),
@@ -1354,17 +1379,17 @@ index ca81e664..6bc9c35d 100644
      }
  }
  
-@@ -310,6 +355,9 @@ pub(crate) async fn dial_decided(
+@@ -317,6 +362,9 @@ pub(crate) async fn dial_decided(
      decision: Decision,
  ) -> Result<(BoxStream, Decision), FailedDial> {
      let dst = stream_target(runtime, flow, &decision);
 +    // The record is built after the dial, so the target it was dialed for is kept
 +    // on the flow until then.
 +    flow.dial_target = Some(dst.clone());
-     dial_to(inner, runtime, flow, decision, dst).await
+     dial_to(inner, runtime, flow, decision, dst, None).await
  }
  
-@@ -409,9 +457,31 @@ pub(crate) fn failed_record(
+@@ -416,9 +464,31 @@ pub(crate) fn failed_record(
      let destination = server_host(&decision.leaf.info().addr);
      let record = new_record(flow, decision, destination, None);
      let _ = record.failure.set(ConnFailure::of(error));
@@ -1396,7 +1421,7 @@ index ca81e664..6bc9c35d 100644
  pub(crate) fn new_record(
      flow: &FlowState,
      decision: &Decision,
-@@ -438,6 +508,9 @@ pub(crate) fn new_record(
+@@ -445,6 +515,9 @@ pub(crate) fn new_record(
      record.rule_index = decision.rule.as_ref().and_then(|rule| rule.index);
      record.timing = flow.timing.clone();
      record.dns_queries = flow.dns_queries.clone().into();
@@ -1406,7 +1431,7 @@ index ca81e664..6bc9c35d 100644
      Arc::new(record)
  }
  
-@@ -530,6 +603,7 @@ pub(crate) async fn associate_inner(
+@@ -539,6 +612,7 @@ pub(crate) async fn associate_inner(
      let deadline = Instant::now() + DIAL_TIMEOUT;
      flow.timing.mark(ConnStep::DialStart);
      let routed = decision.aim(&flow);
@@ -1414,7 +1439,7 @@ index ca81e664..6bc9c35d 100644
      let attempt = async {
          let prepared = prepare(runtime, &flow, &mut decision, routed).await?;
          let cx = prepared.dial_cx(&flow, &decision, deadline)?;
-@@ -584,6 +658,7 @@ impl PacketSession for MeteredSession {
+@@ -597,6 +671,7 @@ impl PacketSession for MeteredSession {
          let received = ready!(self.inner.poll_recv(cx, buf));
          if received.is_ok() {
              self.registration.tracked().downloaded(buf.len() as u64);
@@ -1422,7 +1447,7 @@ index ca81e664..6bc9c35d 100644
          }
          Poll::Ready(received)
      }
-@@ -641,6 +716,7 @@ impl AsyncRead for MeteredStream {
+@@ -654,6 +729,7 @@ impl AsyncRead for MeteredStream {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);
@@ -1430,7 +1455,7 @@ index ca81e664..6bc9c35d 100644
          }
          Poll::Ready(Ok(()))
      }
-@@ -683,6 +759,9 @@ impl Stream for MeteredStream {
+@@ -696,6 +772,9 @@ impl Stream for MeteredStream {
          let buffer = ready!(self.inner.poll_read_buffer(cx, options))?;
          if !buffer.is_empty() {
              self.registration.tracked().downloaded(buffer.len() as u64);
@@ -1440,7 +1465,7 @@ index ca81e664..6bc9c35d 100644
          }
          Poll::Ready(Ok(buffer))
      }
-@@ -750,6 +829,7 @@ impl AsyncRead for MeteredRead {
+@@ -763,6 +842,7 @@ impl AsyncRead for MeteredRead {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);
@@ -1449,10 +1474,10 @@ index ca81e664..6bc9c35d 100644
          Poll::Ready(Ok(()))
      }
 diff --git a/crates/tunnel/src/udp/recv.rs b/crates/tunnel/src/udp/recv.rs
-index 6354f406..766da7a3 100644
+index 8225e4b0..4985547a 100644
 --- a/crates/tunnel/src/udp/recv.rs
 +++ b/crates/tunnel/src/udp/recv.rs
-@@ -147,6 +147,7 @@ pub(super) fn arrived(
+@@ -140,6 +140,7 @@ pub(super) fn arrived(
  fn note_received(session: &Session, tracked: &Arc<Tracked>, now: u32, bytes: u64) {
      session.last_active.store(now, Ordering::Relaxed);
      tracked.downloaded(bytes);
@@ -1461,10 +1486,10 @@ index 6354f406..766da7a3 100644
  
  /// The address to answer the client from, keeping the flow it answers alive.
 diff --git a/schema/api.json b/schema/api.json
-index 35dea2dc..58111450 100644
+index 03b2aeee..341218c3 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -1236,6 +1236,20 @@
+@@ -1225,6 +1225,20 @@
              "$ref": "#/$defs/ServiceFault"
            },
            "description": "Requested services that did not start, as of the last apply, patch, start or stop."
@@ -1485,7 +1510,7 @@ index 35dea2dc..58111450 100644
          }
        },
        "required": [
-@@ -3690,6 +3704,47 @@
+@@ -4266,6 +4280,47 @@
            "format": "uint64",
            "minimum": 0
          },
@@ -1533,7 +1558,7 @@ index 35dea2dc..58111450 100644
          "failure": {
            "anyOf": [
              {
-@@ -3742,6 +3797,38 @@
+@@ -4318,6 +4373,38 @@
          "udp"
        ]
      },
@@ -1572,7 +1597,7 @@ index 35dea2dc..58111450 100644
      "ConnectionFailure": {
        "type": "object",
        "properties": {
-@@ -3940,6 +4027,28 @@
+@@ -4516,6 +4603,28 @@
          "message": {
            "type": "string",
            "description": "The error's text for `timeout`, `reset` and `error`, for display only."
@@ -1601,7 +1626,7 @@ index 35dea2dc..58111450 100644
          }
        },
        "required": [
-@@ -3963,6 +4072,25 @@
+@@ -4539,6 +4648,25 @@
        ],
        "description": "Why a connection ended. `local`, `remote`: that side finished first. `finished`: both\ndid and nothing tells which first. `core`: the core closed it (`connection.close`, a\nconfig change, a full UDP table, a stop). `failed`: its dial failed, as `failure` says."
      },
@@ -1627,3 +1652,6 @@ index 35dea2dc..58111450 100644
      "ConnectionCloseParams": {
        "type": "object",
        "properties": {
+-- 
+2.43.0
+

@@ -1,3 +1,17 @@
+From 921c7607a60b017cbdb83b7a5aa6fa972351a009 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:30 +0000
+Subject: [PATCH 26/31] 26-mitm-body-budget-accounting.patch
+
+---
+ crates/api/src/control.rs        |  2 +-
+ crates/mitm/src/body_pool.rs     | 62 ++++++++++++++++++++++++++++++--
+ crates/mitm/src/clienthello.rs   | 46 ++++++++++++++++++++----
+ crates/mitm/src/engine.rs        |  5 ++-
+ crates/mitm/src/forward.rs       | 24 +++++++++----
+ crates/mitm/src/forward_tests.rs | 24 +++++++++++++
+ 6 files changed, 146 insertions(+), 17 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index 260daa00..18ccdd0e 100644
 --- a/crates/api/src/control.rs
@@ -12,7 +26,7 @@ index 260daa00..18ccdd0e 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/body_pool.rs b/crates/mitm/src/body_pool.rs
-index ed2b1625..fc52d145 100644
+index bb8c711a..498c666e 100644
 --- a/crates/mitm/src/body_pool.rs
 +++ b/crates/mitm/src/body_pool.rs
 @@ -81,6 +81,9 @@ impl Drop for BodyPermit {
@@ -72,7 +86,7 @@ index ed2b1625..fc52d145 100644
              return false;
          };
          self.add_permit(acquired);
-@@ -205,6 +230,13 @@ impl BodyPool {
+@@ -210,6 +235,13 @@ impl BodyPool {
          self.try_take_locked(&mut lock(&self.state), bytes)
      }
  
@@ -86,7 +100,7 @@ index ed2b1625..fc52d145 100644
      /// Waits its turn for `bytes`, for a caller that holds none: more than the limit is refused,
      /// here and by `set_limit`.
      pub(crate) async fn acquire(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
-@@ -337,6 +369,32 @@ mod tests {
+@@ -353,6 +385,32 @@ mod tests {
          assert_eq!(pool.used(), 0);
      }
  
@@ -219,10 +233,10 @@ index f1a3722e..cdd866aa 100644
      async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
          let pool = crate::body_pool::BodyPool::new(1 << 16);
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index cae3c3cc..22c5fb6b 100644
+index 3544ab1e..84593f49 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -659,7 +659,10 @@ impl ConnInterceptor for MitmEngine {
+@@ -662,7 +662,10 @@ impl ConnInterceptor for MitmEngine {
              let head = head.into();
              return Offer::Declined { stream, head };
          }
@@ -235,7 +249,7 @@ index cae3c3cc..22c5fb6b 100644
          match sniff(&mut peeker).await {
              Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
 diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
-index 5636dc92..86155583 100644
+index c8833055..060635ef 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
 @@ -32,6 +32,23 @@ use crate::session::{PoolKey, Routed, Sender, Session};
@@ -277,10 +291,10 @@ index 5636dc92..86155583 100644
              // Queueing while holding some can leave the head of the queue waiting for us.
              lease.ensure(target)
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index 80bf2121..2c35c530 100644
+index 49b7bdff..7a9346f3 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -729,3 +729,27 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+@@ -727,3 +727,27 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
          "a tree larger than the whole quota runs alone"
      );
  }
@@ -308,3 +322,6 @@ index 80bf2121..2c35c530 100644
 +    );
 +    assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
 +}
+-- 
+2.43.0
+

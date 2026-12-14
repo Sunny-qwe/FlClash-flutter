@@ -1,7 +1,7 @@
-From 48478f3efe5bbefc9c7995fb38eb760b23b1fd02 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:07:49 +0000
-Subject: [PATCH] ios: add bins/ios staticlib crate
+From ace040930df4019fc3bad8a5f6481a053270d89a Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:25 +0000
+Subject: [PATCH 01/31] 01-bins-ios.patch
 
 ---
  Cargo.toml               |   1 +
@@ -26,10 +26,10 @@ Subject: [PATCH] ios: add bins/ios staticlib crate
  create mode 100644 bins/ios/src/platform.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 6db8193b..8f7d5483 100644
+index 3b625f80..a683e7ad 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -29,6 +29,7 @@ members = [
+@@ -30,6 +30,7 @@ members = [
      "crates/test-support",
      "bins/desktop",
      "bins/android",
@@ -39,7 +39,7 @@ index 6db8193b..8f7d5483 100644
      "xtask",
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
 new file mode 100644
-index 00000000..aeec34c8
+index 00000000..886c94ad
 --- /dev/null
 +++ b/bins/ios/Cargo.toml
 @@ -0,0 +1,38 @@
@@ -83,7 +83,7 @@ index 00000000..aeec34c8
 +workspace = true
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
-index 00000000..af20f837
+index 00000000..f0460ce0
 --- /dev/null
 +++ b/bins/ios/README.md
 @@ -0,0 +1,50 @@

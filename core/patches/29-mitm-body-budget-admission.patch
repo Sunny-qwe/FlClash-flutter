@@ -1,3 +1,21 @@
+From dba27c37afa58f2422dd1c726b468f1346e677eb Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:30 +0000
+Subject: [PATCH 29/31] 29-mitm-body-budget-admission.patch
+
+---
+ crates/api/src/control.rs        |   2 +-
+ crates/mitm/src/body.rs          |  10 ++-
+ crates/mitm/src/body_pool.rs     | 147 +++++++++++++++++++++++++++++--
+ crates/mitm/src/body_tests.rs    |  22 ++---
+ crates/mitm/src/clienthello.rs   |   4 +
+ crates/mitm/src/engine.rs        |  20 ++++-
+ crates/mitm/src/engine_tests.rs  |   2 +-
+ crates/mitm/src/forward.rs       |  26 +++---
+ crates/mitm/src/forward_tests.rs |  28 +++---
+ crates/mitm/src/script_tests.rs  |   2 +-
+ 10 files changed, 214 insertions(+), 49 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index 6b9ce4bf..47b62983 100644
 --- a/crates/api/src/control.rs
@@ -53,7 +71,7 @@ index 416ff126..17a78690 100644
          wire: freeze(wire),
          decoded,
 diff --git a/crates/mitm/src/body_pool.rs b/crates/mitm/src/body_pool.rs
-index fc52d145..fb613681 100644
+index 498c666e..5591cd2b 100644
 --- a/crates/mitm/src/body_pool.rs
 +++ b/crates/mitm/src/body_pool.rs
 @@ -32,6 +32,9 @@ struct Waiter {
@@ -145,7 +163,7 @@ index fc52d145..fb613681 100644
  }
  
  struct CancelWaiter<'a>(&'a Arc<BodyPool>, u64);
-@@ -182,6 +234,7 @@ impl BodyPool {
+@@ -187,6 +239,7 @@ impl BodyPool {
              state: Mutex::new(State {
                  used: 0,
                  limit: limit.max(1),
@@ -153,7 +171,7 @@ index fc52d145..fb613681 100644
                  next_id: 0,
                  waiters: VecDeque::new(),
              }),
-@@ -201,7 +254,7 @@ impl BodyPool {
+@@ -206,7 +259,7 @@ impl BodyPool {
      /// leaves through its [`CancelWaiter`].
      fn grant_waiters_locked(self: &Arc<Self>, state: &mut State) {
          while let Some(front) = state.waiters.front() {
@@ -162,7 +180,7 @@ index fc52d145..fb613681 100644
                  break;
              }
              let waiter = state.waiters.pop_front().expect("checked front");
-@@ -214,7 +267,7 @@ impl BodyPool {
+@@ -219,7 +272,7 @@ impl BodyPool {
      }
  
      fn try_take_locked(self: &Arc<Self>, state: &mut State, bytes: usize) -> Option<BodyPermit> {
@@ -171,7 +189,7 @@ index fc52d145..fb613681 100644
          (bytes == 0 || next).then(|| self.take_locked(state, bytes))
      }
  
-@@ -222,7 +275,9 @@ impl BodyPool {
+@@ -227,7 +280,9 @@ impl BodyPool {
          let mut state = lock(&self.state);
          let limit = limit.max(1);
          state.limit = limit;
@@ -182,7 +200,7 @@ index fc52d145..fb613681 100644
          self.grant_waiters_locked(&mut state);
      }
  
-@@ -231,18 +286,45 @@ impl BodyPool {
+@@ -236,18 +291,45 @@ impl BodyPool {
      }
  
      /// Like [`Self::try_acquire`], but ahead of queued first reservations.
@@ -230,7 +248,7 @@ index fc52d145..fb613681 100644
                  return None;
              }
              if let Some(permit) = self.try_take_locked(&mut state, bytes) {
-@@ -395,6 +477,59 @@ mod tests {
+@@ -411,6 +493,59 @@ mod tests {
          assert_eq!(granted.bytes, 80);
      }
  
@@ -371,13 +389,13 @@ index cdd866aa..06ee7e1d 100644
          let ahead = if self.lease.accounted() == 0 {
              Bytes::from(self.buf)
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 78a04c2d..17a14a06 100644
+index c6c1234c..9516b4a1 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -422,9 +422,20 @@ impl MitmEngine {
+@@ -421,9 +421,20 @@ impl MitmEngine {
              .script_pool
              .configure(limits.script_memory as usize, limits.script_concurrency);
-         shared.jq.slots.set_slots(limits.script_concurrency);
+         shared.jq.slots.set_limit(limits.script_concurrency);
 -        shared
 -            .bodies
 -            .set_limit(usize::try_from(limits.body_buffer).unwrap_or(1));
@@ -398,7 +416,7 @@ index 78a04c2d..17a14a06 100644
          let core = Arc::new(Core {
              section: Section::of(config.decrypt_tls, &config.ca_fingerprint),
              config,
-@@ -640,8 +651,9 @@ async fn read_hello(
+@@ -643,8 +654,9 @@ async fn read_hello(
      match timeout_at(deadline, peek_client_hello(peeker, served)).await {
          Ok(Ok(hello)) => Some(hello),
          Ok(Err(err)) => {
@@ -410,7 +428,7 @@ index 78a04c2d..17a14a06 100644
                  flow.port,
                  flow.meta.src
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index dc7ea47e..0610e84a 100644
+index 85f4b0c1..d5db54a1 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -2084,7 +2084,7 @@ async fn a_body_holding_budget_does_not_queue_for_more() {
@@ -423,7 +441,7 @@ index dc7ea47e..0610e84a 100644
          core,
          crate::session::Scheme::Http,
 diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
-index 86155583..e7304fc8 100644
+index 060635ef..e196cb45 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
 @@ -33,19 +33,20 @@ use crate::target::TargetUrl;
@@ -470,10 +488,10 @@ index 86155583..e7304fc8 100644
          }
          granted
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index 2c35c530..5ba6414d 100644
+index 7a9346f3..084a2507 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -432,13 +432,13 @@ async fn rewrite_body_retains_raw_permit_on_overflow_and_timeout_until_permits_d
+@@ -430,13 +430,13 @@ async fn rewrite_body_retains_raw_permit_on_overflow_and_timeout_until_permits_d
      .expect("timed-out jq thread exited");
      assert_eq!(
          tpool.used(),
@@ -490,7 +508,7 @@ index 2c35c530..5ba6414d 100644
      drop(sent);
      assert_eq!(
          tpool.used(),
-@@ -599,7 +599,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
+@@ -597,7 +597,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
      };
      let data = data.clone();
      assert_eq!(&data[..], b"alpha BETA gamma");
@@ -503,7 +521,7 @@ index 2c35c530..5ba6414d 100644
      let collected = exchange
          .into_body(&HeaderMap::new())
          .collect()
-@@ -732,16 +736,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+@@ -730,16 +734,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
  
  #[test]
  fn upfront_reservation_never_takes_half_the_ios_pool() {
@@ -527,7 +545,7 @@ index 2c35c530..5ba6414d 100644
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -749,7 +753,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
+@@ -747,7 +751,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),
@@ -537,7 +555,7 @@ index 2c35c530..5ba6414d 100644
      assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
  }
 diff --git a/crates/mitm/src/script_tests.rs b/crates/mitm/src/script_tests.rs
-index 9dce3f13..1ba0113d 100644
+index 5e7d9cf3..759adbc7 100644
 --- a/crates/mitm/src/script_tests.rs
 +++ b/crates/mitm/src/script_tests.rs
 @@ -857,7 +857,7 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
@@ -549,3 +567,6 @@ index 9dce3f13..1ba0113d 100644
      let started = std::time::Instant::now();
      untouched(client.get("/p").await);
      assert!(
+-- 
+2.43.0
+

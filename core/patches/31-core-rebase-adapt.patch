@@ -1,0 +1,164 @@
+From 429ce12455003e64736499f002161281e6d400a6 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:17:02 +0000
+Subject: [PATCH 31/31] adapt: route.check removal, recorder removal, core pin
+
+---
+ crates/api/src/control.rs              |  4 +-
+ crates/controller/src/routes.rs        | 13 +------
+ crates/controller/tests/routes.rs      | 51 +-------------------------
+ crates/engine/src/probe/outbound_ip.rs |  1 -
+ 4 files changed, 5 insertions(+), 64 deletions(-)
+
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 47b62983..6b8d7d3c 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -36,8 +36,8 @@ pub use config::Reload;
+ /// that made it: the pinned upstream commit and the patch set applied on top.
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+-const CORE_PIN: &str = "b7828ab3";
+-const PATCHES: &str = "01-29";
++const CORE_PIN: &str = "c975b379";
++const PATCHES: &str = "01-31";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
+index 067aeb4c..47a23974 100644
+--- a/crates/controller/src/routes.rs
++++ b/crates/controller/src/routes.rs
+@@ -8,7 +8,7 @@ use concord_proto::types::{
+     ConfigPatchParams, ConnectionCloseParams, CoreEvent, DelayRunEvent, DelayRunParams,
+     DelayTestParams, DnsQueryParams, Empty, EventsWatchParams, GeoUpdateParams, ProviderKind,
+     OutboundIpParams, ProviderNameParams, ProxySelectParams, ProxyStatesParams, ResourceKind,
+-    ResourcePhase, RouteCheckParams, ServicesParams, TunPatch,
++    ResourcePhase, ServicesParams, TunPatch,
+ };
+ use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
+ use futures_util::StreamExt;
+@@ -57,7 +57,6 @@ impl Routes {
+             (&Method::GET, ["logs"]) => self.logs(request).await,
+             (&Method::GET, ["services"]) => self.services(&request).await,
+             (&Method::POST, ["probe", "outbound-ip"]) => self.outbound_ip(request).await,
+-            (&Method::POST, ["route", "check"]) => self.route_check(request).await,
+             (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
+             (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
+             (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
+@@ -176,16 +175,6 @@ impl Routes {
+         }
+     }
+ 
+-    async fn route_check(&self, request: Request<Incoming>) -> Response<Body> {
+-        let Some(params): Option<RouteCheckParams> = read_json(request).await else {
+-            return bad_request();
+-        };
+-        match self.control.route_check(params).await {
+-            Ok(result) => json(&result),
+-            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
+-        }
+-    }
+-
+     async fn catalog(&self) -> Option<Catalog> {
+         let groups = self.control.proxy_groups(Empty {}).await.ok()?;
+         let states = self
+diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
+index d3469a6e..f0db7f43 100644
+--- a/crates/controller/tests/routes.rs
++++ b/crates/controller/tests/routes.rs
+@@ -2110,9 +2110,9 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
+ }
+ 
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+-async fn ip_probe_and_route_check_require_auth_post_and_valid_dtos() {
++async fn ip_probe_requires_auth_post_and_valid_dtos() {
+     let rig = Rig::new(false).await;
+-    for path in ["/probe/outbound-ip", "/route/check"] {
++    for path in ["/probe/outbound-ip"] {
+         assert_eq!(
+             raw(rig.port, "POST", path, &[], Some(json!({})))
+                 .await
+@@ -2155,18 +2155,6 @@ async fn ip_probe_and_route_check_require_auth_post_and_valid_dtos() {
+             400
+         );
+     }
+-    assert_eq!(
+-        rig.call("POST", "/route/check", Some(json!({"routes": "oops"})))
+-            .await
+-            .status,
+-        400
+-    );
+-    assert_eq!(
+-        rig.call("POST", "/route/check", Some(json!({"routes": [[]]})))
+-            .await
+-            .json()["held"],
+-        json!([false])
+-    );
+     rig.control.shutdown().await;
+ }
+ 
+@@ -2223,30 +2211,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+         results.push(answer);
+     }
+     assert_ne!(results[2]["hits"][0]["exit"], results[1]["hits"][0]["exit"]);
+-    let pinned = results[0]["hits"].clone();
+-    let routed = results[1]["hits"].clone();
+-    let body = json!({"routes": [pinned, routed, []]});
+-    let held = rig.call("POST", "/route/check", Some(body.clone())).await;
+-    assert_eq!(held.status, 200);
+-    assert_eq!(held.json()["held"], json!([true, true, false]));
+-    rig.control
+-        .proxy_select(ProxySelectParams {
+-            group: "G".into(),
+-            proxy: "DIRECT".into(),
+-        })
+-        .await
+-        .unwrap();
+-    let changed = rig
+-        .call("POST", "/route/check", Some(body.clone()))
+-        .await
+-        .json();
+-    assert_eq!(changed["held"], json!([true, false, false]));
+-    let native = rig
+-        .control
+-        .route_check(serde_json::from_value(body).unwrap())
+-        .await
+-        .unwrap();
+-    assert_eq!(changed, serde_json::to_value(native).unwrap());
+     rig.control.shutdown().await;
+ }
+ 
+@@ -2359,17 +2323,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+         })
+         .await
+         .unwrap();
+-    let checked = rig
+-        .call(
+-            "POST",
+-            "/route/check",
+-            Some(json!({
+-                "routes": [answers[0]["hits"], answers[1]["hits"]],
+-            })),
+-        )
+-        .await
+-        .json();
+-    assert_eq!(checked["held"], json!([true, false]));
+     let refreshed = rig
+         .call(
+             "POST",
+diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
+index 826b57ac..9b8eb678 100644
+--- a/crates/engine/src/probe/outbound_ip.rs
++++ b/crates/engine/src/probe/outbound_ip.rs
+@@ -148,7 +148,6 @@ impl Prober {
+         // Echo sources are allowlisted by the controller. Do not let a source
+         // redirect this privileged request to another (possibly local) host.
+         request.no_redirect = true;
+-        request.recorder = Some(hits.clone());
+         let result = self.run_probe(ctx, request).await?;
+         if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
+             return None;
+-- 
+2.43.0
+

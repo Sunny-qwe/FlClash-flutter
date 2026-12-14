@@ -1,7 +1,7 @@
-From ba576d45080843e9bbe1aba4fb41993778b9cc60 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:28:23 +0000
-Subject: [PATCH] patch 04
+From 27c2fc2137dcbe49538bf2ce3b7dc6f60f9de991 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:26 +0000
+Subject: [PATCH 04/31] 04-nix-ios-fix.patch
 
 ---
  Cargo.toml                                    |    7 +-
@@ -262,10 +262,10 @@ Subject: [PATCH] patch 04
  create mode 100644 vendor/nix-0.31.3-ios/test/test_unistd.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index c7d786ab..4c347360 100644
+index a683e7ad..432e0e6c 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -34,7 +34,7 @@ members = [
+@@ -35,7 +35,7 @@ members = [
      "tools/bench",
      "xtask",
  ]
@@ -274,7 +274,7 @@ index c7d786ab..4c347360 100644
  
  [workspace.package]
  version = "0.1.0"
-@@ -336,5 +336,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -341,5 +341,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -286,7 +286,7 @@ index c7d786ab..4c347360 100644
  
  rustls = { path = "vendor/rustls" }
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 2e6e1b0d..cf3d8f6f 100644
+index 2e9f8968..d9ddcb4b 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
 @@ -63,6 +63,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
@@ -297,7 +297,7 @@ index 2e6e1b0d..cf3d8f6f 100644
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -536,6 +537,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
+@@ -540,6 +541,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
@@ -54019,3 +54019,6 @@ index 00000000..305fc779
 +    assert_eq!(group.gid, group_id);
 +    assert_eq!(group.name, "wheel");
 +}
+-- 
+2.43.0
+

@@ -1,17 +1,17 @@
-From 44b9219e1371f99b6d96fa0cf74c19b5e8657ce2 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:45 +0000
-Subject: [PATCH] ios: gate TunDevice::create off iOS with Unsupported stub
+From dbb10bb1bcdd959810184a3283514f01a5d73fef Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:26 +0000
+Subject: [PATCH 06/31] 06-tun-devicebuilder-ios-fix.patch
 
 ---
  crates/tun/src/device/mod.rs | 21 +++++++++++++++++++--
  1 file changed, 19 insertions(+), 2 deletions(-)
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index 1d9484ab..8975e2a1 100644
+index c386ef32..73181e18 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
-@@ -234,7 +234,13 @@ impl TunDevice {
+@@ -243,7 +243,13 @@ impl TunDevice {
      /// `:112`). On Linux an address already there is skipped (`tun_linux.go:185`, `:194`). A
      /// failure drops the device, and the interface with the addresses already added
      /// goes with it.
@@ -26,7 +26,7 @@ index 1d9484ab..8975e2a1 100644
      pub fn create(options: &TunOptions) -> io::Result<Self> {
          #[cfg(target_os = "linux")]
          match Self::build(options, true) {
-@@ -246,7 +252,7 @@ impl TunDevice {
+@@ -255,7 +261,7 @@ impl TunDevice {
          Self::build(options, false)
      }
  
@@ -35,7 +35,7 @@ index 1d9484ab..8975e2a1 100644
      #[cfg_attr(
          not(target_os = "linux"),
          allow(unused_variables, reason = "offload is Linux-only")
-@@ -338,6 +344,17 @@ impl TunDevice {
+@@ -358,6 +364,17 @@ impl TunDevice {
          ))
      }
  

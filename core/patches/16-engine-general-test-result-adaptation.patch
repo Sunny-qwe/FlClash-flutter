@@ -1,7 +1,7 @@
-From 8a95a1b3c3e1f2f9ccc7d3c3f868b0b63ec1b5ab Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:30:21 +0000
-Subject: [PATCH] patch 16
+From dd1d8a54ee8b8751973b8329e2579887f517938d Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:28 +0000
+Subject: [PATCH 16/31] 16-engine-general-test-result-adaptation.patch
 
 ---
  crates/engine/src/engine/commit_tests.rs | 2 +-
@@ -9,7 +9,7 @@ Subject: [PATCH] patch 16
  2 files changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine/commit_tests.rs
-index b713b5d9..9da40417 100644
+index d1b05854..f1066003 100644
 --- a/crates/engine/src/engine/commit_tests.rs
 +++ b/crates/engine/src/engine/commit_tests.rs
 @@ -124,7 +124,7 @@ async fn a_setup_ticketed_before_a_restart_is_refused_after_it() {
@@ -22,7 +22,7 @@ index b713b5d9..9da40417 100644
      );
      engine.shutdown().await;
 diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
-index ccf4907f..20ce94b3 100644
+index 4cd80e61..c47b4453 100644
 --- a/crates/engine/src/engine/tests.rs
 +++ b/crates/engine/src/engine/tests.rs
 @@ -459,7 +459,7 @@ async fn a_core_that_owns_its_profile_keeps_running_the_one_a_rejected_profile_w
@@ -34,7 +34,7 @@ index ccf4907f..20ce94b3 100644
          port,
          "the rejected profile replaced the running one"
      );
-@@ -1574,7 +1574,7 @@ async fn an_empty_profile_file_changes_nothing() {
+@@ -1573,7 +1573,7 @@ async fn an_empty_profile_file_changes_nothing() {
          })
          .await;
      assert!(matches!(refused, Err(Failure::Config(_))), "{refused:?}");
@@ -43,7 +43,7 @@ index ccf4907f..20ce94b3 100644
      engine.shutdown().await;
  }
  
-@@ -1604,7 +1604,7 @@ async fn a_profile_read_before_the_home_switched_is_refused() {
+@@ -1603,7 +1603,7 @@ async fn a_profile_read_before_the_home_switched_is_refused() {
          matches!(&refused, Err(failure) if failure.to_string().contains("the home changed")),
          "{refused:?}"
      );

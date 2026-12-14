@@ -1,5 +1,22 @@
+From cf0ccf16109a71e9035f515f10de9a6c625258a9 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:30 +0000
+Subject: [PATCH 30/31] 30-ios-tun-loopback.patch
+
+---
+ crates/api/src/control/tun.rs           |  2 +
+ crates/api/tests/behaviour.rs           |  2 +
+ crates/engine/src/engine/tun_tests.rs   |  1 +
+ crates/engine/src/tun.rs                | 16 +++++
+ crates/proto/src/types/live.rs          |  2 +
+ crates/tun/src/options.rs               |  3 +
+ crates/tun/src/runner.rs                |  1 +
+ crates/tun/src/stack/driver/dispatch.rs | 96 +++++++++++++++++++++++++
+ crates/tun/src/stack/mod.rs             |  2 +
+ 9 files changed, 125 insertions(+)
+
 diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
-index 5bbba3f0..dcb0802f 100644
+index 60676011..1be68d65 100644
 --- a/crates/api/src/control/tun.rs
 +++ b/crates/api/src/control/tun.rs
 @@ -45,6 +45,7 @@ impl Control {
@@ -19,7 +36,7 @@ index 5bbba3f0..dcb0802f 100644
                          )
                          .await
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index 1f0249f9..98aa9740 100644
+index 8fcd8bb7..c3e9fd55 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
 @@ -2782,6 +2782,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
@@ -51,10 +68,10 @@ index 611e63ca..e9fca503 100644
  }
  
 diff --git a/crates/engine/src/tun.rs b/crates/engine/src/tun.rs
-index 3af8a08d..7ef65e92 100644
+index 87e75822..dfde380a 100644
 --- a/crates/engine/src/tun.rs
 +++ b/crates/engine/src/tun.rs
-@@ -230,6 +230,17 @@ pub(crate) fn vpn_options(
+@@ -213,6 +213,17 @@ pub(crate) fn vpn_options(
              .dns_hijack
              .push(std::net::SocketAddr::new(ip, 53).to_string());
      }
@@ -72,7 +89,7 @@ index 3af8a08d..7ef65e92 100644
      let congestion = congestion_of(tun.congestion_controller.as_deref().unwrap_or_default());
      Ok((options, congestion))
  }
-@@ -320,6 +331,7 @@ pub struct InheritedTun {
+@@ -303,6 +314,7 @@ pub struct InheritedTun {
      pub address: Vec<String>,
      pub dns: Vec<String>,
      pub congestion_controller: Option<String>,
@@ -80,7 +97,7 @@ index 3af8a08d..7ef65e92 100644
  }
  
  impl Engine {
-@@ -433,8 +445,10 @@ mod tests {
+@@ -416,8 +428,10 @@ mod tests {
              address: vec!["172.19.0.1/30".into(), " fdfe:dcba:9876::1/126".into()],
              dns: vec!["172.19.0.2".into()],
              congestion_controller: Some("bbr".into()),
@@ -91,7 +108,7 @@ index 3af8a08d..7ef65e92 100644
          assert_eq!(options.mtu, 1480);
          assert_eq!(
              options.inet4_address,
-@@ -456,6 +470,7 @@ mod tests {
+@@ -439,6 +453,7 @@ mod tests {
                  address: vec![address.into()],
                  dns: vec![dns.into()],
                  congestion_controller: None,
@@ -99,7 +116,7 @@ index 3af8a08d..7ef65e92 100644
              })
              .is_err()
          };
-@@ -473,6 +488,7 @@ mod tests {
+@@ -456,6 +471,7 @@ mod tests {
                  address: Vec::new(),
                  dns: Vec::new(),
                  congestion_controller: None,
@@ -108,7 +125,7 @@ index 3af8a08d..7ef65e92 100644
              assert_eq!(vpn_options(&tun).unwrap().0.mtu, DEFAULT_MTU);
          }
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 4c7ff7db..f8d77e42 100644
+index a7abccc4..d98ad3ea 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
 @@ -433,6 +433,8 @@ dto! {
@@ -142,7 +159,7 @@ index a89b68c6..bbebc9dc 100644
      }
  }
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index 60f449eb..892debd0 100644
+index 314e8e3f..86d92dad 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
 @@ -347,6 +347,7 @@ async fn bring_up<D: Device>(
@@ -286,3 +303,6 @@ index e5178ab2..2d16732d 100644
              udp_timeout: crate::options::UDP_TIMEOUT,
              disable_icmp_forwarding: false,
              congestion: Congestion::Cubic,
+-- 
+2.43.0
+

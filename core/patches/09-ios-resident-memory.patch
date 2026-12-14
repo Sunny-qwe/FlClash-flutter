@@ -1,17 +1,17 @@
-From 9f870299f37d91f624d8a67ad4d5cfc8bae45fdb Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:09:00 +0000
-Subject: [PATCH] ios: resident memory via mach task_info
+From e67821630582513ea76c90393e700413c3730b1d Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:27 +0000
+Subject: [PATCH 09/31] 09-ios-resident-memory.patch
 
 ---
  crates/platform/src/mem.rs | 23 +++++++++++++++++++++++
  1 file changed, 23 insertions(+)
 
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index 254606f1..82fd5a3c 100644
+index dc483bce..10bd09ef 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
-@@ -32,6 +32,28 @@ pub fn resident_memory() -> u64 {
+@@ -122,6 +122,28 @@ pub fn resident_memory() -> u64 {
      }
  }
  
@@ -40,7 +40,7 @@ index 254606f1..82fd5a3c 100644
  #[cfg(windows)]
  fn windows_working_set_bytes() -> Option<u64> {
      use windows_sys::Win32::System::ProcessStatus::{
-@@ -57,6 +79,7 @@ pub fn resident_memory() -> u64 {
+@@ -147,6 +169,7 @@ pub fn resident_memory() -> u64 {
      target_os = "linux",
      target_os = "android",
      target_os = "macos",

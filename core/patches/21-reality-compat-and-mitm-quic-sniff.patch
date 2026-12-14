@@ -1,7 +1,7 @@
-From 08aab4be941c5ab683f6612cd2966d0bd5385405 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Tue, 8 Dec 2026 09:31:04 +0000
-Subject: [PATCH] patch 21
+From 474806cb2e9ffbba684fe49cbc49425f79ecc754 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:29 +0000
+Subject: [PATCH 21/31] 21-reality-compat-and-mitm-quic-sniff.patch
 
 ---
  crates/config/src/mitm/module/surge.rs | 73 +++++++++++++++++++++-
@@ -120,10 +120,10 @@ index 2cfc7cbe..78e9bc1a 100644
 +    }
 +}
 diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
-index e1485ef6..ce6d7d68 100644
+index e3f16a68..95028d99 100644
 --- a/crates/config/src/proxy/parse.rs
 +++ b/crates/config/src/proxy/parse.rs
-@@ -245,7 +245,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
+@@ -261,7 +261,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
      let uuid = f.req_string("uuid")?;
      let cipher = f.req_string("cipher")?;
      let mut tls = tls_opts(f, "servername", caps)?;
@@ -136,9 +136,9 @@ index e1485ef6..ce6d7d68 100644
 +            .is_some_and(|r| !r.public_key.is_empty())
 +    };
      let network = f.string("network")?;
-     let transport = transport(f, &network, caps)?;
-     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
-@@ -269,7 +275,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
+     // Templates may keep these VMess options when a different network is selected.
+     f.has("mekya-opts");
+@@ -288,7 +294,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
      let (server, port) = server_port(f)?;
      let uuid = f.req_string("uuid")?;
      let mut tls = tls_opts(f, "servername", caps)?;
@@ -310,7 +310,7 @@ index c5cc538d..62169d97 100644
 +    assert_eq!(peek_initial_sni(b"not-quic"), None);
 +}
 diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index baa7d29e..5cf3f809 100644
+index 834b39ca..84f24d10 100644
 --- a/crates/tunnel/src/udp/mod.rs
 +++ b/crates/tunnel/src/udp/mod.rs
 @@ -39,7 +39,7 @@ use self::sweep::start_scanner;
@@ -323,10 +323,10 @@ index baa7d29e..5cf3f809 100644
  use crate::target::datagram_target;
  use crate::tcp::{failed_record, new_record, server_host};
 diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
-index fea1ae98..4c6c62a7 100644
+index 4053fd7c..cf749b11 100644
 --- a/crates/tunnel/src/udp/nat.rs
 +++ b/crates/tunnel/src/udp/nat.rs
-@@ -270,6 +270,7 @@ fn prepare_flow_state(
+@@ -297,6 +297,7 @@ fn prepare_flow_state(
      inner: &Inner,
      runtime: &Runtime,
      meta: FlowMeta,
@@ -334,7 +334,7 @@ index fea1ae98..4c6c62a7 100644
  ) -> Option<(FlowState, Option<QuicPlan>)> {
      let mut state = FlowState::new(meta);
      if !state.valid() {
-@@ -285,10 +286,19 @@ fn prepare_flow_state(
+@@ -312,10 +313,19 @@ fn prepare_flow_state(
          tracing::debug!("[Metadata PreHandle] error: {err}");
          return None;
      }
@@ -358,7 +358,7 @@ index fea1ae98..4c6c62a7 100644
      }
  
      let plan = runtime
-@@ -321,7 +331,7 @@ fn start_flow(
+@@ -348,7 +358,7 @@ fn start_flow(
      payload: UdpPayload<'_>,
      reply: Arc<dyn UdpReply>,
  ) {
@@ -367,7 +367,7 @@ index fea1ae98..4c6c62a7 100644
          return;
      };
      let epoch = CloseEpoch::capture(inner);
-@@ -359,6 +369,14 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
+@@ -386,6 +396,14 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
              return Ok(());
          }
          let _ = pre_handle(&mut init.state, &init.runtime.dns);

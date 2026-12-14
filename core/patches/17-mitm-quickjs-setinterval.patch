@@ -1,8 +1,18 @@
+From 24523853745c98c8fed6b0e70d6d8b003f28dbbc Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:28 +0000
+Subject: [PATCH 17/31] 17-mitm-quickjs-setinterval.patch
+
+---
+ crates/mitm/src/quickjs/prelude.js | 24 ++++++++++++++++++------
+ crates/mitm/src/quickjs/tests.rs   | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 46 insertions(+), 6 deletions(-)
+
 diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
-index 23fce50b..1c47eafe 100644
+index 625542e6..a7609247 100644
 --- a/crates/mitm/src/quickjs/prelude.js
 +++ b/crates/mitm/src/quickjs/prelude.js
-@@ -276,21 +276,33 @@
+@@ -282,21 +282,33 @@
  
    const timers = new Map();
    let nextTimer = 0;
@@ -43,10 +53,10 @@ index 23fce50b..1c47eafe 100644
    };
  
 diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
-index eef2f6cb..6ad76295 100644
+index 715d3989..f8558d99 100644
 --- a/crates/mitm/src/quickjs/tests.rs
 +++ b/crates/mitm/src/quickjs/tests.rs
-@@ -1950,6 +1950,34 @@ async fn http_client_turns_only_a_post_into_a_get_on_301_and_302() {
+@@ -2054,6 +2054,34 @@ async fn http_client_turns_only_a_post_into_a_get_on_301_and_302() {
      }
  }
  
@@ -81,3 +91,6 @@ index eef2f6cb..6ad76295 100644
  #[test]
  fn bytes_copied_out_of_the_engine_are_those_of_the_view_alone() {
      let runtime = rquickjs::Runtime::new().unwrap();
+-- 
+2.43.0
+

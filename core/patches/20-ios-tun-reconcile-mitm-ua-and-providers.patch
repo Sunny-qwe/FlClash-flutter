@@ -1,20 +1,20 @@
-From 12388d113acb0d4bc8d0c9e1f407ff39b6679917 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Wed, 09 Dec 2026 10:20:47 +0000
-Subject: [PATCH] patch 20
+From 414b7765663b69c6d5d092ccd434f7804ed54fc9 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:29 +0000
+Subject: [PATCH 20/31] 20-ios-tun-reconcile-mitm-ua-and-providers.patch
 
 ---
- crates/engine/src/engine.rs                        |  2 ++
- crates/engine/src/engine/mitm/fetch.rs             | 31 ++++++++++++++++++++++++++++++-
- crates/engine/src/engine/reconcile.rs              |  4 ++--
- crates/engine/src/resources/rule_providers.rs      | 39 +++++++++++++++++++++++++++++++++++++--
- 4 files changed, 71 insertions(+), 5 deletions(-)
+ crates/engine/src/engine.rs                   |  2 +
+ crates/engine/src/engine/mitm/fetch.rs        | 31 +++++++++++++-
+ crates/engine/src/engine/reconcile.rs         |  4 +-
+ crates/engine/src/resources/rule_providers.rs | 41 +++++++++++++++++--
+ 4 files changed, 72 insertions(+), 6 deletions(-)
 
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index d19c554d..fcedca33 100644
+index 6f96bf8b..8bd90c1a 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -599,6 +599,8 @@ impl Engine {
+@@ -598,6 +598,8 @@ impl Engine {
                  )
                  .await;
              engine.lifecycle_changed();
@@ -24,7 +24,7 @@ index d19c554d..fcedca33 100644
          })
          .await?;
 diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
-index a477645f..e7c680ba 100644
+index 537710c8..d78c1c8d 100644
 --- a/crates/engine/src/engine/mitm/fetch.rs
 +++ b/crates/engine/src/engine/mitm/fetch.rs
 @@ -18,8 +18,22 @@ use super::super::disk;
@@ -86,10 +86,10 @@ index a477645f..e7c680ba 100644
 +    }
 +}
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index db125bf0..e010beeb 100644
+index 90f55898..f7293821 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
-@@ -119,7 +119,7 @@ impl Engine {
+@@ -125,7 +125,7 @@ impl Engine {
                  .chain(applied.inbounds.unbuilt.iter().cloned())
                  .collect(),
          );
@@ -98,7 +98,7 @@ index db125bf0..e010beeb 100644
              self.reconcile_tun(applied).await;
          }
      }
-@@ -244,7 +244,7 @@ impl Engine {
+@@ -250,7 +250,7 @@ impl Engine {
          self.set_running(false);
          self.listeners.stop_all(&self.own).await;
          self.faults.set_listeners(Vec::new());
@@ -108,7 +108,7 @@ index db125bf0..e010beeb 100644
              self.faults.set_tun(None);
          }
 diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
-index 29ed1c1b..cb6b1cfb 100644
+index cfd2c5c0..76e29f1f 100644
 --- a/crates/engine/src/resources/rule_providers.rs
 +++ b/crates/engine/src/resources/rule_providers.rs
 @@ -30,8 +30,14 @@ use super::rule_cache;
@@ -126,7 +126,7 @@ index 29ed1c1b..cb6b1cfb 100644
  type Hash = [u8; 16];
  
  pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
-@@ -262,13 +268,23 @@ impl RuleProviders {
+@@ -287,13 +293,23 @@ impl RuleProviders {
          source: Arc<Payload>,
          compiled: Option<String>,
      ) -> Result<ParsedRuleSet, RuleLoadError> {
@@ -151,7 +151,7 @@ index 29ed1c1b..cb6b1cfb 100644
                  .with_bytes(read_limit, |bytes| {
                      let cached = compiled
                          .as_deref()
-@@ -285,7 +301,10 @@ impl RuleProviders {
+@@ -310,7 +326,10 @@ impl RuleProviders {
                      }
                  })
                  .map_err(RuleLoadError::from_io)?
@@ -163,7 +163,7 @@ index 29ed1c1b..cb6b1cfb 100644
          })
          .await?
      }
-@@ -546,6 +565,10 @@ impl RuleProviders {
+@@ -576,6 +595,10 @@ impl RuleProviders {
          tasks: &TaskTracker,
      ) {
          let loading = Arc::new(AtomicUsize::new(self.list.len()));
@@ -174,7 +174,7 @@ index 29ed1c1b..cb6b1cfb 100644
          if self.list.is_empty() {
              self.prune_compiled();
          }
-@@ -554,10 +577,19 @@ impl RuleProviders {
+@@ -584,10 +607,19 @@ impl RuleProviders {
              let stop = stop.clone();
              let answered = answered.clone();
              let loading = loading.clone();
@@ -195,7 +195,7 @@ index 29ed1c1b..cb6b1cfb 100644
                  }
              });
          }
-@@ -569,6 +601,7 @@ impl RuleProviders {
+@@ -599,6 +631,7 @@ impl RuleProviders {
          answered: &CancellationToken,
          loading: &AtomicUsize,
          stop: &CancellationToken,
@@ -203,7 +203,7 @@ index 29ed1c1b..cb6b1cfb 100644
      ) {
          let watch = match (&provider.def.source, &provider.path) {
              (RuleSource::File { .. }, Some(path)) => {
-@@ -578,6 +611,8 @@ impl RuleProviders {
+@@ -608,6 +641,8 @@ impl RuleProviders {
          };
          let report = |phase| self.report(provider, phase);
          let (fetch, initial) = {
@@ -212,3 +212,6 @@ index 29ed1c1b..cb6b1cfb 100644
              let load = self.initial(provider);
              tokio::pin!(load);
              tokio::select! {
+-- 
+2.43.0
+

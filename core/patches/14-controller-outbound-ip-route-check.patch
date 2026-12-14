@@ -1,7 +1,19 @@
+From 5de6ec3e6684142080d411f90eb0793cbaa24eb5 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:28 +0000
+Subject: [PATCH 14/31] 14-controller-outbound-ip-route-check.patch
+
+---
+ crates/controller/Cargo.toml      |   3 +
+ crates/controller/src/routes.rs   |  50 +++++-
+ crates/controller/tests/routes.rs | 277 ++++++++++++++++++++++++++++++
+ 3 files changed, 328 insertions(+), 2 deletions(-)
+
 diff --git a/crates/controller/Cargo.toml b/crates/controller/Cargo.toml
+index 2e0676e9..40d23ba5 100644
 --- a/crates/controller/Cargo.toml
 +++ b/crates/controller/Cargo.toml
-@@ -34,6 +34,9 @@
+@@ -34,6 +34,9 @@ tracing = { workspace = true }
  [dev-dependencies]
  concord-engine = { workspace = true }
  concord-test-support = { workspace = true }
@@ -12,9 +24,10 @@ diff --git a/crates/controller/Cargo.toml b/crates/controller/Cargo.toml
  tokio = { workspace = true, features = ["full", "test-util"] }
  tokio-tungstenite = { workspace = true, features = ["connect"] }
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
+index 0fa8f574..067aeb4c 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -7,8 +7,8 @@
+@@ -7,8 +7,8 @@ use concord_common::Tasks;
  use concord_proto::types::{
      ConfigPatchParams, ConnectionCloseParams, CoreEvent, DelayRunEvent, DelayRunParams,
      DelayTestParams, DnsQueryParams, Empty, EventsWatchParams, GeoUpdateParams, ProviderKind,
@@ -25,7 +38,7 @@ diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -56,6 +56,8 @@
+@@ -56,6 +56,8 @@ impl Routes {
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
              (&Method::GET, ["services"]) => self.services(&request).await,
@@ -34,7 +47,7 @@ diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -85,6 +87,8 @@
+@@ -85,6 +87,8 @@ impl Routes {
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
@@ -43,14 +56,10 @@ diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
                  | ["cache", "fakeip" | "dns", "flush"]
                  | ["dns", "query"],
              ) => method_not_allowed(),
-@@ -136,6 +140,48 @@
-         };
-         match self.control.probe_services(params).await {
-             Ok(list) => json(&list),
-+            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
-+        }
-+    }
-+
+@@ -140,6 +144,48 @@ impl Routes {
+         }
+     }
+ 
 +    // Same DTOs and ControlService calls as RPC: no host-process sockets,
 +    // guessed chains, or snapshot-derived stamps. read_json enforces MAX_MESSAGE.
 +    async fn outbound_ip(&self, request: Request<Incoming>) -> Response<Body> {
@@ -89,13 +98,18 @@ diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
 +        };
 +        match self.control.route_check(params).await {
 +            Ok(result) => json(&result),
-             Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
-         }
-     }
++            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
++        }
++    }
++
+     async fn catalog(&self) -> Option<Catalog> {
+         let groups = self.control.proxy_groups(Empty {}).await.ok()?;
+         let states = self
 diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
+index 75dd4907..d3469a6e 100644
 --- a/crates/controller/tests/routes.rs
 +++ b/crates/controller/tests/routes.rs
-@@ -2023,3 +2023,280 @@
+@@ -2108,3 +2108,280 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
      rig.stop.cancel();
      rig.served.await.unwrap();
  }
@@ -376,3 +390,6 @@ diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.
 +    assert!(refreshed["version"].as_u64().unwrap() > answers[1]["version"].as_u64().unwrap());
 +    rig.control.shutdown().await;
 +}
+-- 
+2.43.0
+

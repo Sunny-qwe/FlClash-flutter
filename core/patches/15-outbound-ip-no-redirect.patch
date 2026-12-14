@@ -1,22 +1,35 @@
+From 60db2a26a577443dd18e1611a5d89294cf635e5a Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:28 +0000
+Subject: [PATCH 15/31] 15-outbound-ip-no-redirect.patch
+
+---
+ crates/engine/src/probe/outbound_ip.rs       |  4 ++++
+ crates/engine/src/probe/tests/outbound_ip.rs | 22 ++++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
+index f4113091..826b57ac 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
-@@ -155,6 +155,9 @@
+@@ -145,6 +145,10 @@ impl Prober {
          request.headers = vec![("User-Agent".to_string(), BROWSER_USER_AGENT.to_string())];
          request.timeout = timeout;
          request.max_body = MAX_BODY;
 +        // Echo sources are allowlisted by the controller. Do not let a source
 +        // redirect this privileged request to another (possibly local) host.
 +        request.no_redirect = true;
-         request.recorder = Some(hits.clone());
++        request.recorder = Some(hits.clone());
          let result = self.run_probe(ctx, request).await?;
          if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
+             return None;
 diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
+index e6657325..49913a03 100644
 --- a/crates/engine/src/probe/tests/outbound_ip.rs
 +++ b/crates/engine/src/probe/tests/outbound_ip.rs
-@@ -272,3 +272,25 @@
-     );
-     assert_eq!(answer.hits[0].proxy, "group-x");
+@@ -249,3 +249,25 @@ async fn the_chains_name_the_node_under_a_group() {
+ 
+     assert_eq!(answer.chains, ["node-of-group-x", "group-x"]);
  }
 +
 +#[tokio::test]
@@ -40,3 +53,6 @@ diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/pr
 +    assert_eq!(answer.url, good.url(""));
 +    assert!(concord_common::sync::lock(&internal.requests).is_empty());
 +}
+-- 
+2.43.0
+

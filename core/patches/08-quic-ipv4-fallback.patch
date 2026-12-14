@@ -1,7 +1,7 @@
-From 2fea906233d157c37a29ab47d51de5b4bdc1f308 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:52 +0000
-Subject: [PATCH] ios: quic ipv4 fallback
+From 7ac9d28dd15b689c6c7b8f224781a88c70d7b56b Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:27 +0000
+Subject: [PATCH 08/31] 08-quic-ipv4-fallback.patch
 
 ---
  crates/dns/src/dialer.rs | 16 ++++++++--------
@@ -10,10 +10,10 @@ Subject: [PATCH] ios: quic ipv4 fallback
  3 files changed, 44 insertions(+), 16 deletions(-)
 
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index 438c4ec8..d2918d73 100644
+index bb8144c9..26e89eef 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
-@@ -286,17 +286,17 @@ impl Connector {
+@@ -401,17 +401,17 @@ impl Connector {
          Err(last)
      }
  
@@ -37,10 +37,10 @@ index 438c4ec8..d2918d73 100644
 -        let ips = self.resolve(host, cx).await?;
 -        let peer = SocketAddr::new(first_ip(&ips)?, port);
          if let Some((dialer, name)) = self.tunnel(&dialer, Some(peer))? {
-             let session = passing(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
-             let socket: Arc<dyn AsyncUdpSocket> =
+             let session =
+                 via_outbound(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
-index 6faafff8..f32a32b8 100644
+index 7d2bcd1d..1024be2a 100644
 --- a/crates/dns/src/doh3.rs
 +++ b/crates/dns/src/doh3.rs
 @@ -1,4 +1,5 @@
@@ -49,7 +49,7 @@ index 6faafff8..f32a32b8 100644
  use std::sync::{Arc, Mutex};
  
  use async_trait::async_trait;
-@@ -62,11 +63,24 @@ impl Doh3Client {
+@@ -54,11 +55,24 @@ impl Doh3Client {
          })
      }
  
@@ -79,7 +79,7 @@ index 6faafff8..f32a32b8 100644
              quinn::EndpointConfig::default(),
              None,
 diff --git a/crates/dns/src/doq.rs b/crates/dns/src/doq.rs
-index 3ba5cbc2..dac06ec6 100644
+index fe140809..fa704fce 100644
 --- a/crates/dns/src/doq.rs
 +++ b/crates/dns/src/doq.rs
 @@ -1,4 +1,5 @@
@@ -88,7 +88,7 @@ index 3ba5cbc2..dac06ec6 100644
  use std::sync::Arc;
  
  use async_trait::async_trait;
-@@ -53,11 +54,24 @@ impl DoqClient {
+@@ -47,11 +48,24 @@ impl DoqClient {
          })
      }
  

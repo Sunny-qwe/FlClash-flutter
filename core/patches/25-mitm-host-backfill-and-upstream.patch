@@ -1,3 +1,18 @@
+From c98e006ce77e7d8d581c7e3aec8b765b0390adda Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:29 +0000
+Subject: [PATCH 25/31] 25-mitm-host-backfill-and-upstream.patch
+
+---
+ crates/api/src/control.rs     |  2 +-
+ crates/dns/src/engine.rs      | 28 ++++++++++++++++++++++++
+ crates/dns/src/enhance.rs     |  2 +-
+ crates/dns/src/tests/mod.rs   | 26 ++++++++++++++++++++++
+ crates/mitm/src/engine.rs     |  5 +++++
+ crates/tunnel/src/flow.rs     | 41 +++++++++++++++++++++++++++++++++++
+ crates/tunnel/src/upstream.rs | 16 +++++++++++++-
+ 7 files changed, 117 insertions(+), 3 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index 6314cc14..260daa00 100644
 --- a/crates/api/src/control.rs
@@ -12,13 +27,13 @@ index 6314cc14..260daa00 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 31f4a218..9cb03f27 100644
+index 6cf0f381..a3ae9e91 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -297,6 +297,34 @@ impl Resolver {
+@@ -359,6 +359,34 @@ impl Resolver {
          version: IpVersion,
          initiator: Initiator,
-         view: View,
+         view: &Scope,
 +    ) -> io::Result<LookupIps> {
 +        let found = self.lookup_with_inner(host, version, initiator, view).await;
 +        if let Ok(found) = &found
@@ -51,10 +66,10 @@ index 31f4a218..9cb03f27 100644
          if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
              return Err(CoreError::Ipv6Disabled.into());
 diff --git a/crates/dns/src/enhance.rs b/crates/dns/src/enhance.rs
-index 4db7ae79..964719df 100644
+index e07f2eb6..ba3eb677 100644
 --- a/crates/dns/src/enhance.rs
 +++ b/crates/dns/src/enhance.rs
-@@ -61,7 +61,7 @@ impl Enhancer {
+@@ -63,7 +63,7 @@ impl Enhancer {
          self.insert_mappings([ip], host, query);
      }
  
@@ -64,7 +79,7 @@ index 4db7ae79..964719df 100644
          ips: impl IntoIterator<Item = IpAddr>,
          host: &str,
 diff --git a/crates/dns/src/tests/mod.rs b/crates/dns/src/tests/mod.rs
-index 34c58e4a..fa4c3fd7 100644
+index f24b2513..45c7b628 100644
 --- a/crates/dns/src/tests/mod.rs
 +++ b/crates/dns/src/tests/mod.rs
 @@ -1190,6 +1190,32 @@ async fn redir_host_remembers_answers_and_hosts_answer_the_server_path() {
@@ -101,10 +116,10 @@ index 34c58e4a..fa4c3fd7 100644
  async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
      let big: Handler = Arc::new(|req: &Message| {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index edb97392..cae3c3cc 100644
+index 0b38716b..3544ab1e 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -520,6 +520,11 @@ impl MitmEngine {
+@@ -519,6 +519,11 @@ impl MitmEngine {
          match accepted {
              Ok(Ok(tls)) => {
                  session.decrypted();
@@ -114,8 +129,8 @@ index edb97392..cae3c3cc 100644
 +                    flow.meta.src
 +                );
                  let h2 = tls.get_ref().1.alpn_protocol() == Some(ALPN_H2.as_bytes());
-                 session.serve_until_retired(tls, h2, ca.retired()).await;
-             }
+                 let retired = ca.retired().clone();
+                 return Offer::Serve(Box::pin(async move {
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
 index b70dbc50..ebd2b6d2 100644
 --- a/crates/tunnel/src/flow.rs
@@ -209,3 +224,6 @@ index 68419eca..2b6dd04f 100644
          tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
          let record = record_of(&flow, &decision, &remote);
          let all_closed = || DialFailure {
+-- 
+2.43.0
+

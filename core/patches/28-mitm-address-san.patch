@@ -1,3 +1,15 @@
+From ad92d289a4a1572c87d4cacd245d1a771c3b2dd7 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:15:30 +0000
+Subject: [PATCH 28/31] 28-mitm-address-san.patch
+
+---
+ crates/api/src/control.rs       |   2 +-
+ crates/mitm/src/ca.rs           | 167 +++++++++++++++++++++++---------
+ crates/mitm/src/engine.rs       |  46 +++++++--
+ crates/mitm/src/engine_tests.rs |  37 ++++++-
+ 4 files changed, 189 insertions(+), 63 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index cd3c79e2..6b9ce4bf 100644
 --- a/crates/api/src/control.rs
@@ -12,10 +24,10 @@ index cd3c79e2..6b9ce4bf 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 94065b95..e1826b98 100644
+index 66c09df8..746066c8 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
-@@ -85,17 +85,21 @@ struct Leaf {
+@@ -82,18 +82,22 @@ struct Leaf {
      configs: Mutex<Vec<Arc<ServerConfig>>>,
  }
  
@@ -25,6 +37,7 @@ index 94065b95..e1826b98 100644
 +
  #[derive(Default)]
  struct LeafCache {
+     der_bytes: usize,
 -    leaves: HashMap<String, (Arc<Leaf>, u64)>,
 +    leaves: HashMap<LeafCacheKey, (Arc<Leaf>, u64)>,
      tick: u64,
@@ -40,29 +53,34 @@ index 94065b95..e1826b98 100644
          let age = now - leaf.issued;
          if age.is_negative() || age >= LEAF_RENEWAL || now >= leaf.expires {
              return None;
-@@ -104,17 +108,17 @@ impl LeafCache {
+@@ -102,10 +106,10 @@ impl LeafCache {
          Some(leaf.clone())
      }
  
 -    fn insert(&mut self, host: String, leaf: Arc<Leaf>, size: usize) {
 +    fn insert(&mut self, key: LeafCacheKey, leaf: Arc<Leaf>, size: usize) {
          self.tick += 1;
--        self.leaves.insert(host, (leaf, self.tick));
-+        self.leaves.insert(key, (leaf, self.tick));
-         while self.leaves.len() > size.max(1) {
-             let oldest = self
+         let bytes = leaf.der.len();
+-        if let Some((old, _)) = self.leaves.insert(host, (leaf, self.tick)) {
++        if let Some((old, _)) = self.leaves.insert(key, (leaf, self.tick)) {
+             self.der_bytes -= old.der.len();
+         }
+         self.der_bytes += bytes;
+@@ -114,10 +118,10 @@ impl LeafCache {
                  .leaves
                  .iter()
                  .min_by_key(|(_, (_, used))| *used)
 -                .map(|(host, _)| host.clone());
 +                .map(|(key, _)| key.clone());
              match oldest {
--                Some(host) => self.leaves.remove(&host),
-+                Some(key) => self.leaves.remove(&key),
-                 None => break,
-             };
-         }
-@@ -130,12 +134,12 @@ type LeafOutcome = Result<Arc<Leaf>, Arc<str>>;
+-                Some(host) => {
+-                    if let Some((old, _)) = self.leaves.remove(&host) {
++                Some(key) => {
++                    if let Some((old, _)) = self.leaves.remove(&key) {
+                         self.der_bytes -= old.der.len();
+                     }
+                 }
+@@ -136,12 +140,12 @@ type LeafOutcome = Result<Arc<Leaf>, Arc<str>>;
  
  struct InflightGuard {
      ca: Arc<Ca>,
@@ -77,7 +95,7 @@ index 94065b95..e1826b98 100644
      }
  }
  
-@@ -156,7 +160,7 @@ pub struct Ca {
+@@ -162,7 +166,7 @@ pub struct Ca {
      not_after: OffsetDateTime,
      leaf_key: LeafKey,
      leaves: Mutex<LeafCache>,
@@ -86,7 +104,7 @@ index 94065b95..e1826b98 100644
      cache_size: AtomicUsize,
      retired: CancellationToken,
      sessions: Sessions,
-@@ -229,10 +233,11 @@ impl Ca {
+@@ -235,10 +239,11 @@ impl Ca {
      pub(crate) async fn server_config_async(
          self: &Arc<Self>,
          host: &str,
@@ -99,7 +117,7 @@ index 94065b95..e1826b98 100644
          self.server_config(&leaf, alpn)
      }
  
-@@ -269,56 +274,71 @@ impl Ca {
+@@ -275,56 +280,71 @@ impl Ca {
          Ok(self.leaf(host)?.der.clone())
      }
  
@@ -182,7 +200,7 @@ index 94065b95..e1826b98 100644
                  drop(guard);
                  let _ = tx.send(Some(outcome));
              });
-@@ -335,7 +355,12 @@ impl Ca {
+@@ -341,7 +361,12 @@ impl Ca {
          }
      }
  
@@ -196,7 +214,7 @@ index 94065b95..e1826b98 100644
          let number = self.next_leaf.fetch_add(1, Ordering::SeqCst);
          let mut params = CertificateParams::default();
          params.serial_number = Some(random_serial());
-@@ -356,6 +381,9 @@ impl Ca {
+@@ -362,6 +387,9 @@ impl Ca {
                      CaError::invalid(format!("{host} cannot be a certificate name"))
                  })?),
              }];
@@ -206,7 +224,7 @@ index 94065b95..e1826b98 100644
          let certificate = params
              .signed_by(&self.leaf_key.pair, &self.issuer)
              .map_err(|err| CaError::invalid(err.to_string()))?;
-@@ -887,6 +915,30 @@ mod tests {
+@@ -899,6 +927,30 @@ mod tests {
          }
      }
  
@@ -237,7 +255,7 @@ index 94065b95..e1826b98 100644
      #[test]
      fn a_leaf_names_the_ca_subject_byte_for_byte_as_its_issuer() {
          let (_dir, home) = home();
-@@ -939,7 +991,7 @@ mod tests {
+@@ -973,7 +1025,7 @@ mod tests {
          assert!(Arc::ptr_eq(&a, &ca.leaf("a.test").unwrap()));
          let cache = lock(&ca.leaves);
          assert_eq!(cache.leaves.len(), 2);
@@ -246,7 +264,7 @@ index 94065b95..e1826b98 100644
      }
  
      #[test]
-@@ -1021,7 +1073,9 @@ mod tests {
+@@ -1055,7 +1107,9 @@ mod tests {
              let own = own.clone();
              tasks.push(tokio::spawn(async move {
                  barrier.wait().await;
@@ -257,7 +275,7 @@ index 94065b95..e1826b98 100644
              }));
          }
          let mut results = Vec::new();
-@@ -1048,7 +1102,9 @@ mod tests {
+@@ -1082,7 +1136,9 @@ mod tests {
              handles.push(tokio::spawn(async move {
                  (
                      host,
@@ -268,7 +286,7 @@ index 94065b95..e1826b98 100644
                  )
              }));
          }
-@@ -1058,7 +1114,7 @@ mod tests {
+@@ -1092,7 +1148,7 @@ mod tests {
              verifies(&ca, host);
          }
          let both = ca
@@ -277,7 +295,7 @@ index 94065b95..e1826b98 100644
              .await
              .unwrap();
          assert_eq!(
-@@ -1067,7 +1123,7 @@ mod tests {
+@@ -1101,7 +1157,7 @@ mod tests {
          );
  
          assert!(matches!(
@@ -286,7 +304,7 @@ index 94065b95..e1826b98 100644
              Err(CaError::Invalid(_))
          ));
          assert!(lock(&ca.inflight).is_empty());
-@@ -1080,19 +1136,22 @@ mod tests {
+@@ -1114,19 +1170,22 @@ mod tests {
              number: 0,
              configs: Mutex::default(),
          });
@@ -313,7 +331,7 @@ index 94065b95..e1826b98 100644
          };
          leader.abort();
          let got = follower.await.unwrap().unwrap();
-@@ -1159,15 +1218,15 @@ mod tests {
+@@ -1193,15 +1252,15 @@ mod tests {
          let client = crate::testing::client_config(&ca.cert_der, alpn);
  
          let due = OffsetDateTime::now_utc() - LEAF_RENEWAL;
@@ -332,7 +350,7 @@ index 94065b95..e1826b98 100644
              .await
              .unwrap();
          assert_eq!(handshake(&client, renewed.clone()).await, Full);
-@@ -1188,7 +1247,7 @@ mod tests {
+@@ -1222,7 +1281,7 @@ mod tests {
          let issued = ca.next_leaf.load(Ordering::SeqCst);
          ca.forget_sessions();
          let after = ca
@@ -341,7 +359,7 @@ index 94065b95..e1826b98 100644
              .await
              .unwrap();
          assert!(!Arc::ptr_eq(&renewed, &after));
-@@ -1217,11 +1276,11 @@ mod tests {
+@@ -1251,11 +1310,11 @@ mod tests {
          );
          let served = |leaf: &Leaf| ca.server_config(leaf, &[]).unwrap();
  
@@ -355,7 +373,7 @@ index 94065b95..e1826b98 100644
          assert_eq!(handshake(&client, served(&reissued)).await, Full);
      }
  
-@@ -1230,19 +1289,30 @@ mod tests {
+@@ -1264,19 +1323,30 @@ mod tests {
          let (_dir, home) = home();
          let ca = generate_ca(&home).unwrap();
          let base = OffsetDateTime::now_utc();
@@ -391,7 +409,7 @@ index 94065b95..e1826b98 100644
      }
  
      /// Chromium takes a CA in Android's system store for a public root and refuses a leaf of it
-@@ -1336,10 +1406,11 @@ mod tests {
+@@ -1370,10 +1440,11 @@ mod tests {
                  tokio_util::sync::CancellationToken::new(),
              );
              let ca_task = ca.clone();
@@ -408,7 +426,7 @@ index 94065b95..e1826b98 100644
              assert_eq!(
                  tracker.len(),
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 220d8adb..78a04c2d 100644
+index 98ed9569..c6c1234c 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
 @@ -127,11 +127,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
@@ -456,7 +474,7 @@ index 220d8adb..78a04c2d 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -468,6 +489,7 @@ impl MitmEngine {
+@@ -467,6 +488,7 @@ impl MitmEngine {
          };
          let mut flow = flow.clone();
          let server_name = effective_server_name(&hello.server_name, &flow);
@@ -464,7 +482,7 @@ index 220d8adb..78a04c2d 100644
          if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
              flow.host = Some(hello.server_name.as_str().into());
              flow.sniffed = true;
-@@ -510,7 +532,8 @@ impl MitmEngine {
+@@ -509,7 +531,8 @@ impl MitmEngine {
          let ca = &authorized.ca;
          let deadline = Instant::now() + ACCEPT_TIMEOUT;
          let handshake = async {
@@ -474,7 +492,7 @@ index 220d8adb..78a04c2d 100644
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
-@@ -559,15 +582,18 @@ impl MitmEngine {
+@@ -562,15 +585,18 @@ impl MitmEngine {
              }
              Ok(Err(err)) => {
                  tracing::info!(
@@ -498,7 +516,7 @@ index 220d8adb..78a04c2d 100644
                  session.release();
              }
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 004a0048..dc7ea47e 100644
+index fdd60316..85f4b0c1 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
@@ -566,3 +584,6 @@ index 004a0048..dc7ea47e 100644
      let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
      let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
          .await
+-- 
+2.43.0
+
