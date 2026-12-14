@@ -162,3 +162,28 @@ index 826b57ac..9b8eb678 100644
 -- 
 2.43.0
 
+From 845db85c76c48bef4a4701f92ddd4bc2e6444d7a Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 08:23:02 +0000
+Subject: [PATCH] fix dns lookup_with_inner scope type
+
+---
+ crates/dns/src/engine.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
+index a3ae9e91..5c48efe4 100644
+--- a/crates/dns/src/engine.rs
++++ b/crates/dns/src/engine.rs
+@@ -386,7 +386,7 @@ impl Resolver {
+         host: &str,
+         version: IpVersion,
+         initiator: Initiator,
+-        view: View,
++        view: &Scope,
+     ) -> io::Result<LookupIps> {
+         if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
+             return Err(CoreError::Ipv6Disabled.into());
+-- 
+2.43.0
+
