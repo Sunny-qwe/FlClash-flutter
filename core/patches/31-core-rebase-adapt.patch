@@ -439,3 +439,30 @@ index f0e83142..6f4b6e0d 100644
 -- 
 2.43.0
 
+From a7c68b2de261980efa7a8421bd026d284dd6ce1f Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 09:39:46 +0000
+Subject: [PATCH] fix ca test issue signature
+
+---
+ crates/mitm/src/ca.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
+index 746066c8..11a3a47a 100644
+--- a/crates/mitm/src/ca.rs
++++ b/crates/mitm/src/ca.rs
+@@ -1001,8 +1001,8 @@ mod tests {
+         let ca = authority.renew().unwrap();
+         assert_eq!(authority.leaf_memory(), Some((0, 0)));
+         ca.leaf("a.test").unwrap();
+-        let replacement = Arc::new(ca.issue("a.test", OffsetDateTime::now_utc()).unwrap());
+-        ca.cache_leaf("a.test".into(), replacement.clone());
++        let replacement = Arc::new(ca.issue("a.test", None, OffsetDateTime::now_utc()).unwrap());
++        ca.cache_leaf(("a.test".into(), None), replacement.clone());
+         assert_eq!(authority.leaf_memory(), Some((1, replacement.der.len())));
+         let b = ca.leaf("longer.test").unwrap();
+         assert_eq!(authority.leaf_memory(), Some((1, b.der.len())));
+-- 
+2.43.0
+
