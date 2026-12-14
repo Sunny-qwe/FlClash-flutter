@@ -627,16 +627,21 @@ mixin RoutedProbe<K, V>
     _verifying = true;
     _reverify = false;
     RouteCheck? check;
-    try {
-      check = await checkRoutes([
-        for (final stamp in stamps.values) stamp.hits,
-      ]);
-    } catch (error) {
-      commonPrint.log(
-        'route check failed: $error',
-        logLevel: coreFailureLogLevel(error),
-      );
-    } finally {
+    final hasRouteHits = stamps.values.any((stamp) => stamp.hits.isNotEmpty);
+    if (hasRouteHits) {
+      try {
+        check = await checkRoutes([
+          for (final stamp in stamps.values) stamp.hits,
+        ]);
+      } catch (error) {
+        commonPrint.log(
+          'route check failed: $error',
+          logLevel: coreFailureLogLevel(error),
+        );
+      } finally {
+        _verifying = false;
+      }
+    } else {
       _verifying = false;
     }
     if (!ref.mounted) {

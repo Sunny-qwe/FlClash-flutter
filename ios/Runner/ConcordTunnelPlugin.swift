@@ -1233,7 +1233,15 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     // Unary: core.stats — rss from the extension's resident memory
     // (vpn-diagnostics.json memoryMB, refreshed at tunnel-up and every
     // 30 s). The router stamps hostProcess "tunnel".
+    // When Dart asks for an on-demand memory view ("summary" / "detail"),
+    // fall through to the live extension Core so the full component
+    // breakdown reaches the Memory Detail sheet.
     if method == "core.stats" {
+      if let params = object["params"] as? [String: Any],
+         let view = params["view"] as? String,
+         !view.isEmpty {
+        return false
+      }
       guard let container = appGroupContainer(),
             let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
             let diagnostics = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

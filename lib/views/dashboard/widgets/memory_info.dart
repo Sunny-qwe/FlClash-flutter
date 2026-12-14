@@ -24,6 +24,7 @@ class MemorySnapshot {
     this.app = 0,
     this.coreTotal = 0,
     this.core,
+    this.coreStats,
     this.coreInProcess = false,
     this.coreUnavailable = false,
   });
@@ -31,6 +32,7 @@ class MemorySnapshot {
   final int app;
   final int coreTotal;
   final CoreMemoryStats? core;
+  final CoreStats? coreStats;
   final bool coreInProcess;
 
   /// A connected Core whose sample failed is unknown, not a measured 0 B.
@@ -46,11 +48,13 @@ class MemorySnapshot {
     required int rss,
     required CoreMemoryStats? core,
     required bool coreInProcess,
+    CoreStats? coreStats,
     bool coreUnavailable = false,
   }) {
     if (core == null) {
       return MemorySnapshot(
         app: rss,
+        coreStats: coreStats,
         coreInProcess: coreInProcess,
         coreUnavailable: coreUnavailable,
       );
@@ -61,10 +65,16 @@ class MemorySnapshot {
         app: max(0, rss - runtime),
         coreTotal: runtime,
         core: core,
+        coreStats: coreStats,
         coreInProcess: true,
       );
     }
-    return MemorySnapshot(app: rss, coreTotal: core.rss, core: core);
+    return MemorySnapshot(
+      app: rss,
+      coreTotal: core.rss,
+      core: core,
+      coreStats: coreStats,
+    );
   }
 }
 
@@ -81,9 +91,13 @@ void _traceMemorySample(String state, String detail, {bool unavailable = false})
   );
 }
 
-Future<MemorySnapshot?> _readMemory(WidgetRef ref, MemoryReader? reader) async {
+Future<MemorySnapshot?> _readMemory(
+  WidgetRef ref,
+  MemoryReader? reader, {
+  CoreStatsView? view,
+}) async {
   try {
-    return reader != null ? await reader() : await _readSnapshot(ref);
+    return reader != null ? await reader() : await _readSnapshot(ref, view: view);
   } catch (error) {
     commonPrint.log(
       'updateMemory error: $error',
@@ -93,24 +107,30 @@ Future<MemorySnapshot?> _readMemory(WidgetRef ref, MemoryReader? reader) async {
   }
 }
 
-Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
+Future<MemorySnapshot> _readSnapshot(
+  WidgetRef ref, {
+  CoreStatsView? view,
+}) async {
   final rss = ProcessInfo.currentRss;
   final coreConnected = ref.read(coreStatusProvider) == CoreStatus.connected;
   CoreMemoryStats? core;
+  CoreStats? coreStats;
   var coreInProcess = system.isAndroid;
   var coreUnavailable = false;
   if (coreConnected) {
     try {
       // Read the DTO before mapping: the iOS host identifies the actual
       // answering process. Equal RSS values do not imply a shared process.
-      final stats = await ref.read(coreHandlerProvider).api.stats();
+      final stats = await ref.read(coreHandlerProvider).api.stats(view: view);
       coreInProcess = system.isAndroid ||
           stats.hostProcess == CoreStatsProcess.app;
       core = memoryOf(stats);
+      coreStats = stats;
       if (stats.rss == 0 ||
           (system.isIOS && stats.hostProcess == CoreStatsProcess.unknown)) {
         coreUnavailable = true;
         core = null;
+        coreStats = null;
         _traceMemorySample(
           'invalid:${stats.hostProcess.name}',
           'unavailable: core.stats rss=${stats.rss} '
@@ -149,6 +169,7 @@ Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
   return MemorySnapshot.resolve(
     rss: rss,
     core: core,
+    coreStats: coreStats,
     coreInProcess: coreInProcess,
     coreUnavailable: coreUnavailable,
   );
@@ -382,7 +403,11 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
 
   @override
   Future<void> poll(PollGuard isCurrent) async {
-    final memory = await _readMemory(ref, widget.memoryReader);
+    final memory = await _readMemory(
+      ref,
+      widget.memoryReader,
+      view: CoreStatsView.detail,
+    );
     if (memory == null || !isCurrent()) {
       return;
     }
@@ -396,7 +421,11 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
     if (!mounted) {
       return 0;
     }
-    final memory = await _readMemory(ref, widget.memoryReader);
+    final memory = await _readMemory(
+      ref,
+      widget.memoryReader,
+      view: CoreStatsView.detail,
+    );
     if (memory == null || !mounted) {
       return 0;
     }
@@ -487,6 +516,8 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final coreItems = _coreItems(appLocalizations, _snapshot);
+    final detailStats = _snapshot.coreStats;
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
     return Scaffold(
       title: appLocalizations.memoryInfo,
       actions: [
@@ -521,9 +552,288 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
               contentKey: ValueKey(_snapshot.core != null),
               items: coreItems,
             ),
+          if (detailStats != null && detailStats.hasDetail)
+            ..._buildDetailSections(detailStats, isZh: isZh),
         ],
       ),
     );
+  }
+
+  List<Widget> _buildDetailSections(CoreStats stats, {required bool isZh}) {
+    final sections = <Widget>[];
+    String budgetBytes(CoreBudget b) =>
+        '${b.used.traffic.show} / ${b.limit.traffic.show}';
+    String budgetCount(CoreBudget b) => '${b.used} / ${b.limit}';
+
+    final process = stats.process;
+    if (process != null) {
+      final rows = <Widget>[
+        if (process.physicalFootprintBytes != null)
+          _DetailRow(
+            label: isZh
+                ? (system.isIOS ? '物理占用 (Jetsam 50 MB 上限)' : '物理占用')
+                : (system.isIOS
+                      ? 'Physical footprint (50 MB cap)'
+                      : 'Physical footprint'),
+            value: process.physicalFootprintBytes!.traffic.show,
+          ),
+        if (process.nativeHeapInUseBytes != null)
+          _DetailRow(
+            label: isZh ? '原生堆已用' : 'Native heap in use',
+            value: process.nativeHeapInUseBytes!.traffic.show,
+          ),
+        if (process.nativeHeapReservedBytes != null)
+          _DetailRow(
+            label: isZh ? '原生堆保留' : 'Native heap reserved',
+            value: process.nativeHeapReservedBytes!.traffic.show,
+          ),
+        if (process.rssAnonBytes != null)
+          _DetailRow(
+            label: isZh ? '匿名 RSS' : 'Anonymous RSS',
+            value: process.rssAnonBytes!.traffic.show,
+          ),
+        if (process.rssFileBytes != null)
+          _DetailRow(
+            label: isZh ? '文件映射 RSS' : 'File RSS',
+            value: process.rssFileBytes!.traffic.show,
+          ),
+        if (process.privateCommitBytes != null)
+          _DetailRow(
+            label: isZh ? '私有提交' : 'Private commit',
+            value: process.privateCommitBytes!.traffic.show,
+          ),
+      ];
+      if (rows.isNotEmpty) {
+        sections.add(
+          _DetailSection(
+            title: isZh ? '核心进程内存' : 'Core process memory',
+            items: rows,
+          ),
+        );
+      }
+    }
+
+    final componentRows = <Widget>[];
+    final rules = stats.rules;
+    if (rules != null) {
+      componentRows.add(
+        _DetailRow(
+          label: isZh
+              ? '主规则表${rules.mainCount != null ? ' (${rules.mainCount})' : ''}'
+              : 'Rules table${rules.mainCount != null ? ' (${rules.mainCount})' : ''}',
+          value: rules.mainTableBytes.traffic.show,
+        ),
+      );
+      if (rules.providerEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh
+                ? '规则集${rules.providerCount != null ? ' (${rules.providerCount})' : ''}'
+                : 'Rule providers${rules.providerCount != null ? ' (${rules.providerCount})' : ''}',
+            value: rules.providerEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+      if (rules.programEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? '规则程序估算' : 'Rule program',
+            value: rules.programEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+    }
+    final geo = stats.geo;
+    if (geo != null) {
+      if (geo.ipSourceBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: 'GeoIP',
+            value: geo.ipSourceBytes!.traffic.show,
+          ),
+        );
+      }
+      if (geo.asnSourceBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: 'GeoASN',
+            value: geo.asnSourceBytes!.traffic.show,
+          ),
+        );
+      }
+      if (geo.siteEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label:
+                'GeoSite${geo.siteCount != null ? ' (${geo.siteCount})' : ''}',
+            value: geo.siteEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+    }
+    final mitm = stats.mitm;
+    if (mitm != null) {
+      if (mitm.bodyBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'MITM 正文池' : 'MITM body pool',
+            value: budgetBytes(mitm.bodyBytes!),
+          ),
+        );
+      }
+      if (mitm.captureBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'MITM 抓包池' : 'MITM capture pool',
+            value: budgetBytes(mitm.captureBytes!),
+          ),
+        );
+      }
+      if (mitm.cachedLeafDerBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh
+                ? 'MITM 证书缓存${mitm.cachedLeafCount != null ? ' (${mitm.cachedLeafCount})' : ''}'
+                : 'MITM cert cache${mitm.cachedLeafCount != null ? ' (${mitm.cachedLeafCount})' : ''}',
+            value: mitm.cachedLeafDerBytes!.traffic.show,
+          ),
+        );
+      }
+    }
+    final scripts = stats.scripts;
+    if (scripts != null) {
+      if (scripts.quickJsBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'QuickJS 内存' : 'QuickJS memory',
+            value: budgetBytes(scripts.quickJsBytes!),
+          ),
+        );
+      }
+      if (scripts.quickJsSlots != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'QuickJS 槽位' : 'QuickJS slots',
+            value: budgetCount(scripts.quickJsSlots!),
+          ),
+        );
+      }
+      if (scripts.jqTreeBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'jq 解析树' : 'jq tree',
+            value: budgetBytes(scripts.jqTreeBytes!),
+          ),
+        );
+      }
+    }
+    final dns = stats.dns;
+    if (dns != null) {
+      if (dns.cacheStorageEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh
+                ? 'DNS 缓存${dns.cacheEntries != null ? ' (${dns.cacheEntries})' : ''}'
+                : 'DNS cache${dns.cacheEntries != null ? ' (${dns.cacheEntries})' : ''}',
+            value: dns.cacheStorageEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+      if (dns.fakeIpStorageEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'Fake-IP 映射' : 'Fake-IP table',
+            value: dns.fakeIpStorageEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+    }
+    final conns = stats.connections;
+    if (conns != null) {
+      if (conns.recordEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? '连接记录估算' : 'Connection records',
+            value: conns.recordEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+      if (conns.udpStateEstimatedBytes != null) {
+        componentRows.add(
+          _DetailRow(
+            label: isZh ? 'UDP NAT 状态' : 'UDP NAT state',
+            value: conns.udpStateEstimatedBytes!.traffic.show,
+          ),
+        );
+      }
+    }
+    if (stats.sharedIdleBytes != null) {
+      componentRows.add(
+        _DetailRow(
+          label: isZh ? '共享空闲缓冲' : 'Shared idle buffers',
+          value: stats.sharedIdleBytes!.traffic.show,
+        ),
+      );
+    }
+    if (stats.tailscale != null) {
+      componentRows.add(
+        _DetailRow(
+          label: 'Tailscale (Go)',
+          value: stats.tailscale!.goBytes.traffic.show,
+        ),
+      );
+    }
+    if (componentRows.isNotEmpty) {
+      sections.add(
+        _DetailSection(
+          title: isZh ? '核心组件内存' : 'Core components',
+          items: componentRows,
+        ),
+      );
+    }
+
+    final runtimeRows = <Widget>[];
+    if (conns != null) {
+      runtimeRows.add(
+        _DetailRow(
+          label: isZh ? '连接 / UDP 流 / NAT' : 'Open / UDP / NAT',
+          value: '${conns.open} / ${conns.udpFlows} / ${conns.natSlots}',
+        ),
+      );
+    }
+    final runtime = stats.runtime;
+    if (runtime != null) {
+      runtimeRows.add(
+        _DetailRow(
+          label: isZh ? '工作线程 / 活跃任务' : 'Workers / Tasks',
+          value: '${runtime.workers} / ${runtime.aliveTasks}',
+        ),
+      );
+    }
+    final tun = stats.tun;
+    if (tun != null) {
+      runtimeRows.add(
+        _DetailRow(
+          label: isZh ? 'TUN TCP 活跃 / 接受 / 拒绝' : 'TUN TCP active / ok / ref',
+          value: '${tun.tcpActive} / ${tun.tcpAccepted} / ${tun.tcpRefused}',
+        ),
+      );
+      runtimeRows.add(
+        _DetailRow(
+          label: isZh ? 'TUN 收包 / 丢包 / DNS 劫持' : 'TUN rx / drop / dns',
+          value: '${tun.rxPackets} / ${tun.rxDropped} / ${tun.dnsHijacked}',
+        ),
+      );
+    }
+    if (runtimeRows.isNotEmpty) {
+      sections.add(
+        _DetailSection(
+          title: isZh ? '运行时与 TUN 状态' : 'Runtime & TUN',
+          items: runtimeRows,
+        ),
+      );
+    }
+    return sections;
   }
 }
 
@@ -664,6 +974,50 @@ class _MemoryRow extends StatelessWidget {
             style: AppTextStyle.subheadline
                 .of(context)
                 .copyWith(color: context.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailSection extends StatelessWidget {
+  const _DetailSection({required this.title, required this.items});
+
+  final String title;
+  final List<Widget> items;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        ListHeader(title: title),
+        generateGroup(items),
+      ],
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListItem(
+      title: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 16,
+        children: [
+          Flexible(child: Text(label)),
+          Text(
+            value,
+            style: AppTextStyle.subheadline
+                .of(context)
+                .copyWith(color: context.colorScheme.onSurfaceVariant)
+                .toTabular,
           ),
         ],
       ),

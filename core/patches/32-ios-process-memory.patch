@@ -1,0 +1,35 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 6d80da00..98c98482 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -37,7 +37,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "e101dffb";
+-const PATCHES: &str = "01-31";
++const PATCHES: &str = "01-32";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
+index 10bd09ef..036f5fe9 100644
+--- a/crates/platform/src/mem.rs
++++ b/crates/platform/src/mem.rs
+@@ -36,7 +36,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
+         };
+         (rss, details)
+     }
+-    #[cfg(target_os = "macos")]
++    #[cfg(target_vendor = "apple")]
+     {
+         // SAFETY: A null zone requests all zones. The output contains only integer fields.
+         let heap = unsafe {
+@@ -82,7 +82,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
+         (resident_memory(), ProcessMemory::default())
+     }
+     #[cfg(not(any(
+-        target_os = "macos",
++        target_vendor = "apple",
+         target_os = "linux",
+         target_os = "android",
+         windows

@@ -174,7 +174,7 @@ abstract interface class CoreApi {
 
   Future<void> releaseMemory();
 
-  Future<CoreStats> stats();
+  Future<CoreStats> stats({CoreStatsView? view});
 
   Future<CapabilitiesInfo> capabilities();
 

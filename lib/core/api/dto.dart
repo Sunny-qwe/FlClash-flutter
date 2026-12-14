@@ -195,15 +195,367 @@ class HelloResult {
 /// RSS alone cannot identify a process: two processes can use the same bytes.
 enum CoreStatsProcess { app, tunnel, unknown }
 
+enum CoreStatsView { summary, detail }
+
+int? _optNonNegInt(Object? raw) => raw is int && raw >= 0 ? raw : null;
+
+JsonMap? _optMap(Object? raw) => raw is Map<String, Object?> ? raw : null;
+
+@immutable
+class CoreBudget {
+  final int used;
+  final int limit;
+
+  const CoreBudget({required this.used, required this.limit});
+
+  static CoreBudget? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    final used = _optNonNegInt(map['used']);
+    final limit = _optNonNegInt(map['limit']);
+    if (used == null || limit == null) return null;
+    return CoreBudget(used: used, limit: limit);
+  }
+}
+
+@immutable
+class CoreProcessStats {
+  final int? rssAnonBytes;
+  final int? rssFileBytes;
+  final int? rssShmemBytes;
+  final int? physicalFootprintBytes;
+  final int? privateCommitBytes;
+  final int? nativeHeapInUseBytes;
+  final int? nativeHeapReservedBytes;
+
+  const CoreProcessStats({
+    this.rssAnonBytes,
+    this.rssFileBytes,
+    this.rssShmemBytes,
+    this.physicalFootprintBytes,
+    this.privateCommitBytes,
+    this.nativeHeapInUseBytes,
+    this.nativeHeapReservedBytes,
+  });
+
+  static CoreProcessStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreProcessStats(
+      rssAnonBytes: _optNonNegInt(map['rssAnonBytes']),
+      rssFileBytes: _optNonNegInt(map['rssFileBytes']),
+      rssShmemBytes: _optNonNegInt(map['rssShmemBytes']),
+      physicalFootprintBytes: _optNonNegInt(map['physicalFootprintBytes']),
+      privateCommitBytes: _optNonNegInt(map['privateCommitBytes']),
+      nativeHeapInUseBytes: _optNonNegInt(map['nativeHeapInUseBytes']),
+      nativeHeapReservedBytes: _optNonNegInt(map['nativeHeapReservedBytes']),
+    );
+  }
+}
+
+@immutable
+class CoreGeoStats {
+  final int? ipSourceBytes;
+  final int? asnSourceBytes;
+  final int? siteEstimatedBytes;
+  final int? siteCount;
+
+  const CoreGeoStats({
+    this.ipSourceBytes,
+    this.asnSourceBytes,
+    this.siteEstimatedBytes,
+    this.siteCount,
+  });
+
+  static CoreGeoStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreGeoStats(
+      ipSourceBytes: _optNonNegInt(map['ipSourceBytes']),
+      asnSourceBytes: _optNonNegInt(map['asnSourceBytes']),
+      siteEstimatedBytes: _optNonNegInt(map['siteEstimatedBytes']),
+      siteCount: _optNonNegInt(map['siteCount']),
+    );
+  }
+}
+
+@immutable
+class CoreMitmStats {
+  final CoreBudget? captureBytes;
+  final CoreBudget? bodyBytes;
+  final int? cachedLeafCount;
+  final int? cachedLeafDerBytes;
+
+  const CoreMitmStats({
+    this.captureBytes,
+    this.bodyBytes,
+    this.cachedLeafCount,
+    this.cachedLeafDerBytes,
+  });
+
+  static CoreMitmStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreMitmStats(
+      captureBytes: CoreBudget.tryFromJson(map['captureBytes']),
+      bodyBytes: CoreBudget.tryFromJson(map['bodyBytes']),
+      cachedLeafCount: _optNonNegInt(map['cachedLeafCount']),
+      cachedLeafDerBytes: _optNonNegInt(map['cachedLeafDerBytes']),
+    );
+  }
+}
+
+@immutable
+class CoreScriptStats {
+  final CoreBudget? quickJsSlots;
+  final CoreBudget? quickJsBytes;
+  final CoreBudget? jqSlots;
+  final CoreBudget? jqTreeBytes;
+
+  const CoreScriptStats({
+    this.quickJsSlots,
+    this.quickJsBytes,
+    this.jqSlots,
+    this.jqTreeBytes,
+  });
+
+  static CoreScriptStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreScriptStats(
+      quickJsSlots: CoreBudget.tryFromJson(map['quickJsSlots']),
+      quickJsBytes: CoreBudget.tryFromJson(map['quickJsBytes']),
+      jqSlots: CoreBudget.tryFromJson(map['jqSlots']),
+      jqTreeBytes: CoreBudget.tryFromJson(map['jqTreeBytes']),
+    );
+  }
+}
+
+@immutable
+class CoreConnectionStats {
+  final int open;
+  final int udpFlows;
+  final int natSlots;
+  final int? recordEstimatedBytes;
+  final int? udpStateEstimatedBytes;
+
+  const CoreConnectionStats({
+    required this.open,
+    required this.udpFlows,
+    required this.natSlots,
+    this.recordEstimatedBytes,
+    this.udpStateEstimatedBytes,
+  });
+
+  static CoreConnectionStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreConnectionStats(
+      open: _optNonNegInt(map['open']) ?? 0,
+      udpFlows: _optNonNegInt(map['udpFlows']) ?? 0,
+      natSlots: _optNonNegInt(map['natSlots']) ?? 0,
+      recordEstimatedBytes: _optNonNegInt(map['recordEstimatedBytes']),
+      udpStateEstimatedBytes: _optNonNegInt(map['udpStateEstimatedBytes']),
+    );
+  }
+}
+
+@immutable
+class CoreDnsStats {
+  final CoreBudget? mainCache;
+  final int? cacheEntries;
+  final int? cacheStorageEstimatedBytes;
+  final CoreBudget? fakeIpV4;
+  final CoreBudget? fakeIpV6;
+  final int? fakeIpStorageEstimatedBytes;
+
+  const CoreDnsStats({
+    this.mainCache,
+    this.cacheEntries,
+    this.cacheStorageEstimatedBytes,
+    this.fakeIpV4,
+    this.fakeIpV6,
+    this.fakeIpStorageEstimatedBytes,
+  });
+
+  static CoreDnsStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreDnsStats(
+      mainCache: CoreBudget.tryFromJson(map['mainCache']),
+      cacheEntries: _optNonNegInt(map['cacheEntries']),
+      cacheStorageEstimatedBytes: _optNonNegInt(
+        map['cacheStorageEstimatedBytes'],
+      ),
+      fakeIpV4: CoreBudget.tryFromJson(map['fakeIpV4']),
+      fakeIpV6: CoreBudget.tryFromJson(map['fakeIpV6']),
+      fakeIpStorageEstimatedBytes: _optNonNegInt(
+        map['fakeIpStorageEstimatedBytes'],
+      ),
+    );
+  }
+}
+
+@immutable
+class CoreRuleStats {
+  final int mainTableBytes;
+  final int? mainCount;
+  final int? programEstimatedBytes;
+  final int? providerEstimatedBytes;
+  final int? providerCount;
+
+  const CoreRuleStats({
+    required this.mainTableBytes,
+    this.mainCount,
+    this.programEstimatedBytes,
+    this.providerEstimatedBytes,
+    this.providerCount,
+  });
+
+  static CoreRuleStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreRuleStats(
+      mainTableBytes: _optNonNegInt(map['mainTableBytes']) ?? 0,
+      mainCount: _optNonNegInt(map['mainCount']),
+      programEstimatedBytes: _optNonNegInt(map['programEstimatedBytes']),
+      providerEstimatedBytes: _optNonNegInt(map['providerEstimatedBytes']),
+      providerCount: _optNonNegInt(map['providerCount']),
+    );
+  }
+}
+
+@immutable
+class CoreTailscaleStats {
+  final int goBytes;
+
+  const CoreTailscaleStats({required this.goBytes});
+
+  static CoreTailscaleStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    final goBytes = _optNonNegInt(map['goBytes']);
+    return goBytes == null ? null : CoreTailscaleStats(goBytes: goBytes);
+  }
+}
+
+@immutable
+class CoreTunStats {
+  final int rxPackets;
+  final int rxDropped;
+  final int txErrors;
+  final int tcpAccepted;
+  final int tcpRefused;
+  final int tcpActive;
+  final int udpPackets;
+  final int udpReplies;
+  final int udpOversize;
+  final int udpSessions;
+  final int dnsHijacked;
+  final int icmpEcho;
+
+  const CoreTunStats({
+    required this.rxPackets,
+    required this.rxDropped,
+    required this.txErrors,
+    required this.tcpAccepted,
+    required this.tcpRefused,
+    required this.tcpActive,
+    required this.udpPackets,
+    required this.udpReplies,
+    required this.udpOversize,
+    required this.udpSessions,
+    required this.dnsHijacked,
+    required this.icmpEcho,
+  });
+
+  static CoreTunStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreTunStats(
+      rxPackets: _optNonNegInt(map['rxPackets']) ?? 0,
+      rxDropped: _optNonNegInt(map['rxDropped']) ?? 0,
+      txErrors: _optNonNegInt(map['txErrors']) ?? 0,
+      tcpAccepted: _optNonNegInt(map['tcpAccepted']) ?? 0,
+      tcpRefused: _optNonNegInt(map['tcpRefused']) ?? 0,
+      tcpActive: _optNonNegInt(map['tcpActive']) ?? 0,
+      udpPackets: _optNonNegInt(map['udpPackets']) ?? 0,
+      udpReplies: _optNonNegInt(map['udpReplies']) ?? 0,
+      udpOversize: _optNonNegInt(map['udpOversize']) ?? 0,
+      udpSessions: _optNonNegInt(map['udpSessions']) ?? 0,
+      dnsHijacked: _optNonNegInt(map['dnsHijacked']) ?? 0,
+      icmpEcho: _optNonNegInt(map['icmpEcho']) ?? 0,
+    );
+  }
+}
+
+@immutable
+class CoreRuntimeStats {
+  final int workers;
+  final int aliveTasks;
+  final int globalQueueDepth;
+
+  const CoreRuntimeStats({
+    required this.workers,
+    required this.aliveTasks,
+    required this.globalQueueDepth,
+  });
+
+  static CoreRuntimeStats? tryFromJson(Object? raw) {
+    final map = _optMap(raw);
+    if (map == null) return null;
+    return CoreRuntimeStats(
+      workers: _optNonNegInt(map['workers']) ?? 0,
+      aliveTasks: _optNonNegInt(map['aliveTasks']) ?? 0,
+      globalQueueDepth: _optNonNegInt(map['globalQueueDepth']) ?? 0,
+    );
+  }
+}
+
 @immutable
 class CoreStats {
   final int rss;
   final CoreStatsProcess hostProcess;
+  final CoreProcessStats? process;
+  final CoreGeoStats? geo;
+  final CoreMitmStats? mitm;
+  final CoreScriptStats? scripts;
+  final CoreConnectionStats? connections;
+  final CoreDnsStats? dns;
+  final CoreRuleStats? rules;
+  final int? sharedIdleBytes;
+  final CoreTailscaleStats? tailscale;
+  final CoreTunStats? tun;
+  final CoreRuntimeStats? runtime;
 
   const CoreStats({
     required this.rss,
     this.hostProcess = CoreStatsProcess.unknown,
+    this.process,
+    this.geo,
+    this.mitm,
+    this.scripts,
+    this.connections,
+    this.dns,
+    this.rules,
+    this.sharedIdleBytes,
+    this.tailscale,
+    this.tun,
+    this.runtime,
   });
+
+  bool get hasDetail =>
+      process != null ||
+      geo != null ||
+      mitm != null ||
+      scripts != null ||
+      connections != null ||
+      dns != null ||
+      rules != null ||
+      sharedIdleBytes != null ||
+      tailscale != null ||
+      tun != null ||
+      runtime != null;
 
   factory CoreStats.fromJson(JsonMap json) {
     final rss = json['rss'];
@@ -219,6 +571,17 @@ class CoreStats {
         json['hostProcess'],
         CoreStatsProcess.unknown,
       ),
+      process: CoreProcessStats.tryFromJson(json['process']),
+      geo: CoreGeoStats.tryFromJson(json['geo']),
+      mitm: CoreMitmStats.tryFromJson(json['mitm']),
+      scripts: CoreScriptStats.tryFromJson(json['scripts']),
+      connections: CoreConnectionStats.tryFromJson(json['connections']),
+      dns: CoreDnsStats.tryFromJson(json['dns']),
+      rules: CoreRuleStats.tryFromJson(json['rules']),
+      sharedIdleBytes: _optNonNegInt(json['sharedIdleBytes']),
+      tailscale: CoreTailscaleStats.tryFromJson(json['tailscale']),
+      tun: CoreTunStats.tryFromJson(json['tun']),
+      runtime: CoreRuntimeStats.tryFromJson(json['runtime']),
     );
   }
 }

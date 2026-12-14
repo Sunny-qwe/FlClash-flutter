@@ -67,9 +67,10 @@ final class RpcCoreApi implements CoreApi {
   Future<void> releaseMemory() => _command('core.releaseMemory');
 
   @override
-  Future<CoreStats> stats() => _call(
+  Future<CoreStats> stats({CoreStatsView? view}) => _call(
     'core.stats',
     (r) => CoreStats.fromJson(_object(r)),
+    params: view == null ? null : {'view': view.name},
     // A dashboard read must not inherit the three-minute mutation timeout.
     // CoreClient cancels the pending request when this deadline expires.
     timeout: const Duration(seconds: 5),
