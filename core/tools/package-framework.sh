@@ -29,7 +29,7 @@ cat > "$OUT/Info.plist" <<EOF
 	<key>CFBundleExecutable</key>
 	<string>ConcordCore</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.lumen.ios.ConcordCore</string>
+	<string>com.flclash.ios.sunny.ConcordCore</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

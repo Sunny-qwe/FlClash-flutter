@@ -41,8 +41,8 @@ import NetworkExtension
 /// switch is on. The Dart-side preference is the single source of
 /// truth; the manager only ever holds the installed copy.
 enum OnDemandManager {
-  static let providerBundleID = "com.lumen.ios.PacketTunnel"
-  static let serverAddress = "Lumen"
+  static let providerBundleID = "com.flclash.ios.sunny.PacketTunnel"
+  static let serverAddress = "FlClash"
 
   /// Handles `setOnDemand` on the `com.follow.clash/service` channel.
   /// Arguments: `{"enabled": Bool, "rules": [{"kind": "disconnect" |

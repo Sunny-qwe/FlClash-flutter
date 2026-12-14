@@ -27,7 +27,7 @@ set -euo pipefail
 
 APP="${1:?usage: adhoc-sign.sh <path-to-Runner.app>}"
 TEAM="UNKNOWN000"
-APP_ID="com.lumen.ios"
+APP_ID="com.flclash.ios.sunny"
 TUNNEL_ID="${APP_ID}.PacketTunnel"
 
 # Expand one target's entitlements: read the repo's .entitlements file,

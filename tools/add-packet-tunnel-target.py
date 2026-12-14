@@ -18,7 +18,7 @@ Adds, modelled on the SwiftUI project's pbxproj (ConcordiOS.xcodeproj):
   concord_* symbols resolve at Runner link time.
 - A PacketTunnel group, a PBXNativeTarget "PacketTunnel" (app-extension) with
   Sources + Frameworks phases and Debug/Release/Profile configs mirroring the
-  SwiftUI extension target (bundle com.lumen.ios.PacketTunnel, deployment
+  SwiftUI extension target (bundle com.flclash.ios.sunny.PacketTunnel, deployment
   target 17.0, bridging header PacketTunnel/ConcordFFI.h).
 - "Embed App Extensions" on the Runner target with PacketTunnel.appex, and
   the framework build file into the existing "Embed Frameworks" phase.
@@ -523,7 +523,7 @@ def main() -> int:
         "LIBRARY_SEARCH_PATHS = (\"$(inherited)\", \"$(SRCROOT)/../rust/concord-ios-ffi/target/aarch64-apple-ios/release\"); "
         "MARKETING_VERSION = \"$(FLUTTER_BUILD_NAME)\"; "
         "OTHER_LDFLAGS = (\"$(inherited)\", \"-lconcord_ios_ffi\", \"-lc++\"); "
-        "PRODUCT_BUNDLE_IDENTIFIER = com.lumen.ios.PacketTunnel; "
+        "PRODUCT_BUNDLE_IDENTIFIER = com.flclash.ios.sunny.PacketTunnel; "
         "PRODUCT_NAME = \"$(TARGET_NAME)\"; "
         "SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/ConcordFFI.h; "
         "SWIFT_VERSION = 5.0; "

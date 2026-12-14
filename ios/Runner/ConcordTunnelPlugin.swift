@@ -44,8 +44,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private static let appChannelName = "com.follow.clash/app"
   private static let mitmCheckHost = "mitm-check.flclash.invalid"
   private static let appGroupID = "group.434fff4c253add77.1"
-  private static let providerBundleID = "com.lumen.ios.PacketTunnel"
-  private static let serverAddress = "Lumen"
+  private static let providerBundleID = "com.flclash.ios.sunny.PacketTunnel"
+  private static let serverAddress = "FlClash"
 
   private let serviceChannel: FlutterMethodChannel
   private var manager: NETunnelProviderManager?
@@ -77,7 +77,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private var appCoreSession: UInt64 = 0
   private var appCoreStarted = false
   private var appCoreHome: String?
-  private let mailboxWorkQueue = DispatchQueue(label: "com.lumen.ios.rpc-staging")
+  private let mailboxWorkQueue = DispatchQueue(label: "com.flclash.ios.sunny.rpc-staging")
   private lazy var rpcMailbox: CoreRPCMailbox.Client? = appGroupContainer().map {
     CoreRPCMailbox.Client(container: $0)
   }

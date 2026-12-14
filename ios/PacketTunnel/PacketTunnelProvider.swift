@@ -174,7 +174,7 @@ import os
 final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private static let log = Logger(
-        subsystem: "com.lumen.ios", category: "PacketTunnel")
+        subsystem: "com.flclash.ios.sunny", category: "PacketTunnel")
 
     // App Group shared container (must match the entitlements + ExportOptions).
     private let appGroupID = "group.434fff4c253add77.1"
@@ -213,7 +213,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// All core state is mutated only on this queue. The Deliver
     /// callback runs on a core thread and hops onto it.
-    private let coreQueue = DispatchQueue(label: "com.lumen.ios.core")
+    private let coreQueue = DispatchQueue(label: "com.flclash.ios.sunny.core")
     private var rpcMailbox: CoreRPCMailbox.Server?
     // A mailbox control notification can beat the Task that admits its
     // request to coreQueue. Remember cancellation until that admission.
