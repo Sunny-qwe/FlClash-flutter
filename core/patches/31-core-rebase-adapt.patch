@@ -345,3 +345,63 @@ index 3e5c70fe..9428de39 100644
 -- 
 2.43.0
 
+From 14926954c007faed688cf409d7c37d9fd72845d2 Mon Sep 17 00:00:00 2001
+From: t <a@b.c>
+Date: Mon, 14 Dec 2026 09:05:54 +0000
+Subject: [PATCH] adapt controller tests to upstream hits removal
+
+---
+ crates/controller/tests/routes.rs | 9 +--------
+ 1 file changed, 1 insertion(+), 8 deletions(-)
+
+diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
+index f0db7f43..a78613dd 100644
+--- a/crates/controller/tests/routes.rs
++++ b/crates/controller/tests/routes.rs
+@@ -2188,7 +2188,7 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+             .await;
+         assert_eq!(reply.status, 200, "{}", reply.body);
+         let answer = reply.json();
+-        for key in ["url", "body", "error", "chains", "epoch", "version", "hits"] {
++        for key in ["url", "body", "error", "chains", "epoch", "version"] {
+             assert_eq!(answer[key], native[key], "{proxy:?}: {key}");
+         }
+         assert_eq!(answer["error"], "failed");
+@@ -2197,8 +2197,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+             json!([]),
+             "never fabricate [proxy] on a failed dial"
+         );
+-        assert!(!answer["hits"].as_array().unwrap().is_empty());
+-        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
+         let snapshot = rig
+             .control
+             .route_watch(RouteWatchParams::default())
+@@ -2210,7 +2208,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+         assert_eq!(answer["version"], snapshot.version);
+         results.push(answer);
+     }
+-    assert_ne!(results[2]["hits"][0]["exit"], results[1]["hits"][0]["exit"]);
+     rig.control.shutdown().await;
+ }
+ 
+@@ -2296,9 +2293,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+         assert!(answer.get("error").is_none(), "{answer}");
+         assert!(answer["body"].as_str().unwrap().contains(ip), "{answer}");
+         assert_eq!(answer["chains"][0], node);
+-        assert_eq!(answer["hits"][0]["host"], "www.cloudflare.com:443");
+-        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
+-        assert!(!answer["hits"][0]["exit"].as_str().unwrap().is_empty());
+         let snapshot = rig
+             .control
+             .route_watch(RouteWatchParams::default())
+@@ -2310,7 +2304,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+         assert_eq!(answer["version"], snapshot.version);
+         if proxy.is_empty() {
+             assert!(answer["chains"].as_array().unwrap().contains(&json!("G")));
+-            assert_eq!(answer["nodeHits"][0]["proxy"], "B");
+         }
+         answers.push(answer);
+     }
+-- 
+2.43.0
+
