@@ -803,6 +803,16 @@ extension RulePayloadErrorExt on RulePayloadError {
   }
 }
 
+enum TailnetPhase {
+  off,
+  idle,
+  connecting,
+  needsLogin,
+  needsApproval,
+  connected,
+  failed,
+}
+
 enum RuleTarget {
   DIRECT('DIRECT'),
   REJECT('REJECT'),

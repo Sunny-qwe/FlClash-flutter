@@ -451,6 +451,12 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     };
   }
   rawConfig['rules'] = rules;
+  // The app owns mesh.tailscale: a profile's own section never survives, so
+  // the auth key only ever comes from the Tailscale settings page.
+  rawConfig.remove('mesh');
+  if (data.tailscale.enable) {
+    rawConfig['mesh'] = {'tailscale': data.tailscale.coreJson()};
+  }
   final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
   return (
     yaml: yaml,

@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:prism_ui/color.dart';
 
 import 'clash_config.dart';
+import 'config.dart';
 import 'common.dart';
 import 'core.dart';
 import 'profile.dart';
@@ -236,6 +237,7 @@ abstract class MakeRealProfileState with _$MakeRealProfileState {
     String? defaultExitTarget,
     @Default(false) bool safeMode,
     @Default([]) List<MitmModuleSource> mitmModules,
+    @Default(defaultTailscale) Tailscale tailscale,
   }) = _MakeRealProfileState;
 }
 

@@ -4291,4 +4291,129 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get usageTodayNarrow => '今';
+
+  @override
+  String get tailscale => 'Tailscale';
+
+  @override
+  String get tailnetSettings => 'Tailscale 设置';
+
+  @override
+  String get enableTailscale => '启用 Tailscale';
+
+  @override
+  String get tailnetThisDevice => '本机';
+
+  @override
+  String get deviceName => '设备名称';
+
+  @override
+  String get ephemeralDevice => '临时设备';
+
+  @override
+  String get tailnetRouting => '路由';
+
+  @override
+  String get acceptSubnetRoutes => '接受子网路由';
+
+  @override
+  String get exitNodeLanAccess => '使用出口节点时允许访问局域网';
+
+  @override
+  String get controlServer => '控制服务器';
+
+  @override
+  String get authKey => '认证密钥';
+
+  @override
+  String get tailnetBrowser => '使用浏览器登录';
+
+  @override
+  String get tailnetOfficial => 'Tailscale 官方';
+
+  @override
+  String get optionalUsesOfficialControl => '可选，留空使用官方控制服务器';
+
+  @override
+  String get tailnetOff => '未开启';
+
+  @override
+  String get tailnetIdle => '启动后连接';
+
+  @override
+  String get tailnetConnecting => '正在连接';
+
+  @override
+  String get tailnetNeedsLogin => '需要登录';
+
+  @override
+  String get tailnetNeedsApproval => '等待批准';
+
+  @override
+  String get tailnetConnected => '已连接';
+
+  @override
+  String get tailnetFailed => '出错';
+
+  @override
+  String get tailnetConnectedTitle => 'Tailscale 已连接';
+
+  @override
+  String get tailnetConnectingTitle => '正在连接 Tailscale';
+
+  @override
+  String get tailnetConnectingDesc => '正在向控制服务器获取网络信息。';
+
+  @override
+  String get tailnetSignInTitle => '需要登录 Tailscale';
+
+  @override
+  String get tailnetSignInDesc => '在浏览器中完成登录后自动连接。';
+
+  @override
+  String get tailnetSignInPending => '正在获取登录链接…';
+
+  @override
+  String get tailnetApprovalTitle => '等待管理员批准';
+
+  @override
+  String get tailnetApprovalDesc => '已登录，管理员批准此设备后自动连接。';
+
+  @override
+  String get tailnetFailedTitle => 'Tailscale 连接失败';
+
+  @override
+  String get tailnetViewStatus => '查看 Tailscale 状态';
+
+  @override
+  String get exitNode => '出口节点';
+
+  @override
+  String exitNodeNamed(String name) {
+    return '出口节点：$name';
+  }
+
+  @override
+  String get tailnetNoExit => '不使用';
+
+  @override
+  String get tailnetEmpty => '暂无其他设备';
+
+  @override
+  String get tailnetReconnectNote => '更改后请断开并重新连接 VPN 生效。';
+
+  @override
+  String get tailnetLogin => '登录';
+
+  @override
+  String get tailnetLogout => '退出登录';
+
+  @override
+  String get tailnetPeers => '设备';
+
+  @override
+  String get tailnetOnline => '在线';
+
+  @override
+  String get tailnetOffline => '离线';
 }

@@ -14,6 +14,7 @@ import 'config_warnings_status.dart';
 import 'live_status_builtin.dart';
 import 'live_status_deck.dart';
 import 'mitm_consent_status.dart';
+import 'tailnet_status.dart';
 import 'status_badge.dart';
 
 /// What is happening now and still needs the user: one card each in the deck.
@@ -120,9 +121,7 @@ const liveStatusSources = <LiveStatusSource>[
   (watch: watchUpdateStatuses, previews: updateStatusPreviews),
   (watch: watchMitmConsentStatuses, previews: mitmConsentStatusPreviews),
   (watch: watchConfigWarningStatuses, previews: configWarningStatusPreviews),
-  // No tailnet source: Tailscale is held off on this fork (upstream parses
-  // mesh.tailscale but no production host wires it up), so there is no
-  // tailnet status to show.
+  (watch: watchTailnetStatuses, previews: tailnetStatusPreviews),
 ];
 
 bool _isRunningCore(LiveStatus status) =>

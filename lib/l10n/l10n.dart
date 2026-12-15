@@ -7979,6 +7979,252 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Now'**
   String get usageTodayNarrow;
+
+  /// No description provided for @tailscale.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailscale'**
+  String get tailscale;
+
+  /// No description provided for @tailnetSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailscale Settings'**
+  String get tailnetSettings;
+
+  /// No description provided for @enableTailscale.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Tailscale'**
+  String get enableTailscale;
+
+  /// No description provided for @tailnetThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This Device'**
+  String get tailnetThisDevice;
+
+  /// No description provided for @deviceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Name'**
+  String get deviceName;
+
+  /// No description provided for @ephemeralDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Ephemeral Device'**
+  String get ephemeralDevice;
+
+  /// No description provided for @tailnetRouting.
+  ///
+  /// In en, this message translates to:
+  /// **'Routing'**
+  String get tailnetRouting;
+
+  /// No description provided for @acceptSubnetRoutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept Subnet Routes'**
+  String get acceptSubnetRoutes;
+
+  /// No description provided for @exitNodeLanAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow LAN Access With Exit Node'**
+  String get exitNodeLanAccess;
+
+  /// No description provided for @controlServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Control Server'**
+  String get controlServer;
+
+  /// No description provided for @authKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Auth Key'**
+  String get authKey;
+
+  /// No description provided for @tailnetBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with browser'**
+  String get tailnetBrowser;
+
+  /// No description provided for @tailnetOfficial.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailscale Official'**
+  String get tailnetOfficial;
+
+  /// No description provided for @optionalUsesOfficialControl.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional, empty uses the official control server'**
+  String get optionalUsesOfficialControl;
+
+  /// No description provided for @tailnetOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get tailnetOff;
+
+  /// No description provided for @tailnetIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connects on start'**
+  String get tailnetIdle;
+
+  /// No description provided for @tailnetConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting'**
+  String get tailnetConnecting;
+
+  /// No description provided for @tailnetNeedsLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in required'**
+  String get tailnetNeedsLogin;
+
+  /// No description provided for @tailnetNeedsApproval.
+  ///
+  /// In en, this message translates to:
+  /// **'Awaiting approval'**
+  String get tailnetNeedsApproval;
+
+  /// No description provided for @tailnetConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get tailnetConnected;
+
+  /// No description provided for @tailnetFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get tailnetFailed;
+
+  /// No description provided for @tailnetConnectedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailscale Connected'**
+  String get tailnetConnectedTitle;
+
+  /// No description provided for @tailnetConnectingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting to Tailscale'**
+  String get tailnetConnectingTitle;
+
+  /// No description provided for @tailnetConnectingDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetching network information from the control server.'**
+  String get tailnetConnectingDesc;
+
+  /// No description provided for @tailnetSignInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to Tailscale'**
+  String get tailnetSignInTitle;
+
+  /// No description provided for @tailnetSignInDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish signing in in the browser to connect automatically.'**
+  String get tailnetSignInDesc;
+
+  /// No description provided for @tailnetSignInPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetching sign-in link…'**
+  String get tailnetSignInPending;
+
+  /// No description provided for @tailnetApprovalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Awaiting Admin Approval'**
+  String get tailnetApprovalTitle;
+
+  /// No description provided for @tailnetApprovalDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in. This device connects once an admin approves it.'**
+  String get tailnetApprovalDesc;
+
+  /// No description provided for @tailnetFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailscale Connection Failed'**
+  String get tailnetFailedTitle;
+
+  /// No description provided for @tailnetViewStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'View Tailscale status'**
+  String get tailnetViewStatus;
+
+  /// No description provided for @exitNode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Node'**
+  String get exitNode;
+
+  /// No description provided for @exitNodeNamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit node: {name}'**
+  String exitNodeNamed(String name);
+
+  /// No description provided for @tailnetNoExit.
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get tailnetNoExit;
+
+  /// No description provided for @tailnetEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No other devices yet'**
+  String get tailnetEmpty;
+
+  /// No description provided for @tailnetReconnectNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect the VPN after changing these settings.'**
+  String get tailnetReconnectNote;
+
+  /// No description provided for @tailnetLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign In'**
+  String get tailnetLogin;
+
+  /// No description provided for @tailnetLogout.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign Out'**
+  String get tailnetLogout;
+
+  /// No description provided for @tailnetPeers.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices'**
+  String get tailnetPeers;
+
+  /// No description provided for @tailnetOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'Online'**
+  String get tailnetOnline;
+
+  /// No description provided for @tailnetOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get tailnetOffline;
 }
 
 class _AppLocalizationsDelegate

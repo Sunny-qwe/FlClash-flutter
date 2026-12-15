@@ -5,7 +5,7 @@ index 6d80da00..98c98482 100644
 @@ -37,7 +37,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "e101dffb";
+ const CORE_PIN: &str = "1a5fa602";
 -const PATCHES: &str = "01-31";
 +const PATCHES: &str = "01-32";
  

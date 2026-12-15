@@ -4414,4 +4414,134 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get usageTodayNarrow => '오늘';
+
+  @override
+  String get tailscale => 'Tailscale';
+
+  @override
+  String get tailnetSettings => 'Tailscale Settings';
+
+  @override
+  String get enableTailscale => 'Enable Tailscale';
+
+  @override
+  String get tailnetThisDevice => 'This Device';
+
+  @override
+  String get deviceName => 'Device Name';
+
+  @override
+  String get ephemeralDevice => 'Ephemeral Device';
+
+  @override
+  String get tailnetRouting => 'Routing';
+
+  @override
+  String get acceptSubnetRoutes => 'Accept Subnet Routes';
+
+  @override
+  String get exitNodeLanAccess => 'Allow LAN Access With Exit Node';
+
+  @override
+  String get controlServer => 'Control Server';
+
+  @override
+  String get authKey => 'Auth Key';
+
+  @override
+  String get tailnetBrowser => 'Sign in with browser';
+
+  @override
+  String get tailnetOfficial => 'Tailscale Official';
+
+  @override
+  String get optionalUsesOfficialControl =>
+      'Optional, empty uses the official control server';
+
+  @override
+  String get tailnetOff => 'Off';
+
+  @override
+  String get tailnetIdle => 'Connects on start';
+
+  @override
+  String get tailnetConnecting => 'Connecting';
+
+  @override
+  String get tailnetNeedsLogin => 'Sign-in required';
+
+  @override
+  String get tailnetNeedsApproval => 'Awaiting approval';
+
+  @override
+  String get tailnetConnected => 'Connected';
+
+  @override
+  String get tailnetFailed => 'Error';
+
+  @override
+  String get tailnetConnectedTitle => 'Tailscale Connected';
+
+  @override
+  String get tailnetConnectingTitle => 'Connecting to Tailscale';
+
+  @override
+  String get tailnetConnectingDesc =>
+      'Fetching network information from the control server.';
+
+  @override
+  String get tailnetSignInTitle => 'Sign in to Tailscale';
+
+  @override
+  String get tailnetSignInDesc =>
+      'Finish signing in in the browser to connect automatically.';
+
+  @override
+  String get tailnetSignInPending => 'Fetching sign-in link…';
+
+  @override
+  String get tailnetApprovalTitle => 'Awaiting Admin Approval';
+
+  @override
+  String get tailnetApprovalDesc =>
+      'Signed in. This device connects once an admin approves it.';
+
+  @override
+  String get tailnetFailedTitle => 'Tailscale Connection Failed';
+
+  @override
+  String get tailnetViewStatus => 'View Tailscale status';
+
+  @override
+  String get exitNode => 'Exit Node';
+
+  @override
+  String exitNodeNamed(String name) {
+    return 'Exit node: $name';
+  }
+
+  @override
+  String get tailnetNoExit => 'None';
+
+  @override
+  String get tailnetEmpty => 'No other devices yet';
+
+  @override
+  String get tailnetReconnectNote =>
+      'Reconnect the VPN after changing these settings.';
+
+  @override
+  String get tailnetLogin => 'Sign In';
+
+  @override
+  String get tailnetLogout => 'Sign Out';
+
+  @override
+  String get tailnetPeers => 'Devices';
+
+  @override
+  String get tailnetOnline => 'Online';
+
+  @override
+  String get tailnetOffline => 'Offline';
 }

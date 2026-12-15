@@ -7,6 +7,7 @@ typedef _SetupInputs = (
   PatchClashConfig,
   NetworkProps,
   SetupParams,
+  Tailscale,
 );
 
 typedef BuiltProfile = ({
@@ -1040,6 +1041,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
           _effectivePatchConfig(ref.read(patchClashConfigProvider)),
           ref.read(networkSettingProvider),
           _appliedParams,
+          ref.read(tailscaleSettingProvider),
         );
   }
 
@@ -1181,6 +1183,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
             : lastMatchTarget(profileBase.base.matchRules),
         safeMode: ref.read(safeModeProvider),
         mitmModules: setupState.mitmModules,
+        tailscale: ref.read(tailscaleSettingProvider),
         // Always keep the built map: a script or custom profile has no
         // base, so _setupConfig forwards this map as its overlay instead
         // of parsing the YAML back (a parse-back that fails yields an
@@ -1465,6 +1468,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         realPatchConfig,
         networkSetting,
         _appliedParams,
+        ref.read(tailscaleSettingProvider),
       ),
       _ => null,
     };

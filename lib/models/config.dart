@@ -108,6 +108,7 @@ const defaultFilters = [
 
 const defaultAppSettingProps = AppSettingProps();
 const defaultVpnProps = VpnProps();
+const defaultTailscale = Tailscale();
 const defaultAuthenticationProps = AuthenticationProps();
 const defaultNetworkProps = NetworkProps();
 const defaultProxiesStyleProps = ProxiesStyleProps();
@@ -563,6 +564,38 @@ abstract class ThemeProps with _$ThemeProps {
 }
 
 @freezed
+abstract class Tailscale with _$Tailscale {
+  const factory Tailscale({
+    @Default(false) bool enable,
+    @Default('') String hostname,
+    @Default('') String authKey,
+    @Default('') String controlUrl,
+    @Default(false) bool ephemeral,
+    @Default(false) bool acceptRoutes,
+    @Default('') String exitNode,
+    @Default(false) bool exitNodeAllowLanAccess,
+  }) = _Tailscale;
+
+  factory Tailscale.fromJson(Map<String, Object?> json) =>
+      _$TailscaleFromJson(json);
+}
+
+const tailscaleOutbound = 'TAILSCALE';
+
+extension TailscaleExt on Tailscale {
+  Map<String, Object> coreJson() => {
+    'enable': true,
+    'accept-routes': acceptRoutes,
+    'ephemeral': ephemeral,
+    'exit-node-allow-lan-access': exitNodeAllowLanAccess,
+    if (hostname.isNotEmpty) 'hostname': hostname,
+    if (authKey.isNotEmpty) 'auth-key': authKey,
+    if (controlUrl.isNotEmpty) 'control-url': controlUrl,
+    if (exitNode.isNotEmpty) 'exit-node': exitNode,
+  };
+}
+
+@freezed
 abstract class Config with _$Config {
   const factory Config({
     int? currentProfileId,
@@ -581,6 +614,7 @@ abstract class Config with _$Config {
     WindowProps windowProps,
     @Default(defaultClashConfig) PatchClashConfig patchClashConfig,
     @Default([]) List<String> excludeSSIDs,
+    @Default(defaultTailscale) Tailscale tailscale,
   }) = _Config;
 
   factory Config.fromJson(Map<String, Object?> json) =>
