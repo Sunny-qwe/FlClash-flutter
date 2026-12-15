@@ -179,9 +179,11 @@ void main() {
         'downloading',
         'consent',
         'warnings',
-        // No tailnet looks: Tailscale is held off on this fork (user
-        // decision 2026-12-08), so the tailnet live-status source is not
-        // ported and the preview holds no tailnet card.
+        'tailnet',
+        'tailnetConnecting',
+        'tailnetSignIn',
+        'tailnetApproval',
+        'tailnetFailed',
         'running',
       ],
     );
