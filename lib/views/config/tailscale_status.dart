@@ -23,7 +23,7 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
       final result = await ref
           .read(coreHandlerProvider)
           .api
-          .pingTailnet(addr, timeoutMs: 5000);
+          .pingPeer(addr, timeout: const Duration(seconds: 5));
       if (!mounted) return;
       setState(() => _pings[peer.id] = result);
     } catch (error) {
