@@ -1120,6 +1120,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     "proxy.watch": "proxies",
     "route.watch": "route",
     "engine.state": "engine",
+    "mesh.watch": "mesh",
     "log.watch": "logs",
     "dns.watch": "dns",
     "events.watch": "events",

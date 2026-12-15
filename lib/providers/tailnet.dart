@@ -118,11 +118,13 @@ class TailnetExit extends Notifier<String?> {
   @override
   String? build() => null;
 
-  Future<void> select(MeshPeer? peer) async {
+  Future<void> select(MeshPeer? peer) =>
+      selectAddress(peer?.addrs.firstOrNull ?? peer?.name ?? '');
+
+  Future<void> selectAddress(String address) async {
     if (state != null) return;
-    state = peer?.name ?? '';
+    state = address;
     try {
-      final address = peer?.addrs.firstOrNull ?? '';
       await ref.read(coreHandlerProvider).api.setExitNode(address);
       ref
           .read(tailscaleSettingProvider.notifier)

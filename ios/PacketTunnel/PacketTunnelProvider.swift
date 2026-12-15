@@ -457,7 +457,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private enum StreamKind: String {
-        case traffic, connection, log, dns, proxy, route, events, engine
+        case traffic, connection, log, dns, proxy, route, events, engine, mesh
 
         /// The JSON-RPC method name. All streams are "<kind>.watch"
         /// except engine.state, which is a stream named "engine.state"
@@ -2463,6 +2463,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // events are EngineStatus values (latest policy).
         let engine = try await sendCoreRequest(method: "engine.state", params: ["credit": 8], timeoutSeconds: 60)
         registerStream(result: engine, kind: .engine)
+        // mesh.watch snapshot is the current MeshStatus (tailscale);
+        // best-effort so a mesh error never blocks tunnel startup.
+        if let mesh = try? await sendCoreRequest(
+            method: "mesh.watch",
+            params: ["network": "tailscale", "credit": 8],
+            timeoutSeconds: 60
+        ) {
+            registerStream(result: mesh, kind: .mesh)
+        }
     }
 
     private func registerStream(result: Any, kind: StreamKind) {
@@ -2508,6 +2517,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // stateChanged events again (interface B12).
                 case .events: params = ["delays": true, "state": true, "credit": 8]
                 case .engine: params = ["credit": 8]
+                case .mesh: params = ["network": "tailscale", "credit": 8]
                 }
                 let result = try await self.sendCoreRequest(method: kind.methodName, params: params, timeoutSeconds: 60)
                 self.coreQueue.async { self.registerStream(result: result, kind: kind) }
@@ -2595,6 +2605,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // Each event is a full EngineStatus; keep the newest.
             if let last = items.last {
                 writeSnapshot(name: "engine", data: last)
+            }
+        case .mesh:
+            // Each event is a full MeshStatus; keep the newest.
+            if let last = items.last {
+                writeSnapshot(name: "mesh", data: last)
             }
         }
         // Refill one unit of credit per batch consumed; without this
@@ -2723,6 +2738,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             writeSnapshot(name: "route", data: snapshot)
         case .engine:
             writeSnapshot(name: "engine", data: snapshot)
+        case .mesh:
+            writeSnapshot(name: "mesh", data: snapshot)
         }
     }
 
