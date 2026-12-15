@@ -65,6 +65,11 @@ class SetupAction extends _$SetupAction with ServiceListener {
   var _exiting = false;
   ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
+
+  /// The Core rejected the last apply and fell back to its built-in
+  /// default, so it no longer runs the last-good config: an unchanged
+  /// config must be pushed again instead of skipped by its md5.
+  var _coreFellBack = false;
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
 
@@ -1027,6 +1032,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
 
   /// Whether the Core runs what the current profile and settings make now.
   Future<bool> inputsApplied() async {
+    if (_coreFellBack) return false;
     final applied = _appliedInputs;
     if (applied == null) {
       return false;
@@ -1514,7 +1520,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
         await _syncSharedState(clearProfile: true);
       }
     }
-    if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
+    if (!profileFailed &&
+        !_coreFellBack &&
+        yamlMd5 == globalState.lastConfigMd5 &&
+        !force) {
       _appliedInputs = inputs;
       globalState.lastConfigCounts = realProfile.counts;
       if (preloadInvoke != null) {
@@ -1530,7 +1539,6 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // and a rejected apply then left the UI with no proxies at all.
     final lastGoodInputs = _appliedInputs;
     final lastGoodMd5 = globalState.lastConfigMd5;
-    final lastGoodCounts = globalState.lastConfigCounts;
     if (system.isAndroid) {
       await ref.read(vpnOptionsProvider.future);
       await preferences.saveShareState(ref.read(sharedStateProvider));
@@ -1578,6 +1586,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
               rethrow;
             }
             await _loadConfigWarnings();
+            globalState.lastConfigCounts = configCountsOf(const {});
             await globalState.safeRun(() => onUpdated?.call());
             throw MessageException(error.message);
           } finally {
@@ -1614,9 +1623,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
     if (setupFailed || profileFailed) {
       _appliedInputs = lastGoodInputs;
       globalState.lastConfigMd5 = lastGoodMd5;
-      globalState.lastConfigCounts = lastGoodCounts;
+      _coreFellBack = true;
       return _SetupTaskResult.failed;
     }
+    _coreFellBack = false;
     // The Core's own verdict on the modules it just loaded: the YAML and
     // the file sync can both look right while the Core still refuses one.
     // Fire-and-forget: the query must never hold up the apply (in tests
