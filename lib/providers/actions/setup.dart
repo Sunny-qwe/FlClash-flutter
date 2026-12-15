@@ -962,9 +962,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
       changeMode(mode);
     }
     final mixedPort = change.mixedPort;
-    final refusedPort = mixedPort != null && !isUsableMixedPort(mixedPort);
+    final refusedPort =
+        mixedPort != null && mixedPort != 0 && !isUsableMixedPort(mixedPort);
     final keptPort = ref.read(patchClashConfigProvider).mixedPort;
-    if (mixedPort != null && !refusedPort && mixedPort != keptPort) {
+    if (mixedPort != null && mixedPort != 0 && !refusedPort && mixedPort != keptPort) {
       commonPrint.log('mixed-port $keptPort -> $mixedPort from the Core');
     }
     ref.read(patchClashConfigProvider.notifier).update((state) {
@@ -973,7 +974,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
         logLevel:
             LogLevel.values.asNameMap()[change.logLevel] ?? state.logLevel,
         allowLan: change.allowLan ?? state.allowLan,
-        mixedPort: refusedPort ? state.mixedPort : mixedPort ?? state.mixedPort,
+        mixedPort: refusedPort || mixedPort == null || mixedPort == 0
+            ? state.mixedPort
+            : mixedPort,
         findProcessMode: switch (change.findProcessMode) {
           null => state.findProcessMode,
           final name =>
@@ -1239,6 +1242,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
     };
     final usedRuleProviders = <String>{
       for (final rule in rules) ...rule.ruleSets,
+      for (final rule in setupState.addedRules) ...rule.ruleSets,
       if (setupState.profileType == ProfileType.custom)
         ...setupState.overrides.ruleSets,
     };
@@ -1521,11 +1525,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
       await _patchHostSettings(realPatchConfig);
       return _SetupTaskResult.completed;
     }
-    // Go answers a config it rejects by running its built-in default, which
-    // has no proxies, so until this push succeeds no applied config is known.
-    _appliedInputs = null;
-    globalState.lastConfigMd5 = null;
-    globalState.lastConfigCounts = null;
+    // Keep the last-good applied state until this push succeeds: clearing
+    // it here made every foreground return re-apply an unchanged config,
+    // and a rejected apply then left the UI with no proxies at all.
+    final lastGoodInputs = _appliedInputs;
+    final lastGoodMd5 = globalState.lastConfigMd5;
+    final lastGoodCounts = globalState.lastConfigCounts;
     if (system.isAndroid) {
       await ref.read(vpnOptionsProvider.future);
       await preferences.saveShareState(ref.read(sharedStateProvider));
@@ -1573,7 +1578,6 @@ class SetupAction extends _$SetupAction with ServiceListener {
               rethrow;
             }
             await _loadConfigWarnings();
-            globalState.lastConfigCounts = configCountsOf(const {});
             await globalState.safeRun(() => onUpdated?.call());
             throw MessageException(error.message);
           } finally {
@@ -1608,6 +1612,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
       Error.throwWithStackTrace(handoffFailure!.$1, handoffFailure!.$2);
     }
     if (setupFailed || profileFailed) {
+      _appliedInputs = lastGoodInputs;
+      globalState.lastConfigMd5 = lastGoodMd5;
+      globalState.lastConfigCounts = lastGoodCounts;
       return _SetupTaskResult.failed;
     }
     // The Core's own verdict on the modules it just loaded: the YAML and

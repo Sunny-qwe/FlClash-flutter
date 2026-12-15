@@ -882,8 +882,8 @@ void main() {
           .update((state) => state.copyWith(mixedPort: 7899));
     });
 
-    test('keeps the mixed port over a 0, takes the rest, and repairs the Core '
-        'once', () {
+    test('keeps the mixed port over a 0 and takes the rest, with no repair '
+        'or banner: 0 is a Core with no mixed listener, not a setting', () {
       final banners = <String>[];
       final print = debugPrint;
       debugPrint = (message, {wrapWidth}) => banners.add(message ?? '');
@@ -896,13 +896,8 @@ void main() {
       final config = scoped.read(patchClashConfigProvider);
       expect(config.mixedPort, 7899);
       expect(config.allowLan, isTrue);
-      expect(repairing.repairs, 1);
-      expect(
-        banners,
-        contains(
-          '[APP] banner: The mixed port cannot be 0, so it was set back to 7899',
-        ),
-      );
+      expect(repairing.repairs, 0);
+      expect(banners.where((b) => b.contains('mixed port')), isEmpty);
     });
 
     test('takes a usable mixed port without a repair', () {
@@ -2654,6 +2649,46 @@ void main() {
       expect(
         local['path'],
         await appPath.getProviderCachePath(localRule.fileName),
+      );
+    });
+
+    test('an added RULE-SET rule on a normal profile injects its '
+        'rule-provider, so the apply is not rejected as not found', () async {
+      final mocks = coreMocks();
+      const appRule = ClashProvider(
+        id: 21,
+        label: 'category-ads',
+        url: 'https://example.com/ads.yaml',
+        behavior: RuleProviderBehavior.domain,
+        format: RuleProviderFormat.yaml,
+      );
+      final compiled = File(await appRule.compiledPath)
+        ..createSync(recursive: true);
+      addTearDown(compiled.deleteSync);
+      final setupState = nullProfileSetupState.copyWith(
+        addedRules: [Rule.parse('RULE-SET,category-ads,AdBlock', id: 5)],
+        clashProviders: const [appRule],
+      );
+      final scoped = ProviderContainer(
+        overrides: [
+          coreHandlerProvider.overrideWithValue(mocks.controller),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+
+      final res = await scoped
+          .read(setupActionProvider.notifier)
+          .getProfile(
+            setupState: setupState,
+            patchConfig: const PatchClashConfig(),
+          );
+      final config = loadYaml(res.yaml) as YamlMap;
+
+      expect(config['rules'], contains('RULE-SET,category-ads,AdBlock'));
+      expect(
+        (config['rule-providers'] as YamlMap).containsKey('category-ads'),
+        isTrue,
       );
     });
 
