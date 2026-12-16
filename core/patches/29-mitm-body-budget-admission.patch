@@ -1,20 +1,20 @@
-From dba27c37afa58f2422dd1c726b468f1346e677eb Mon Sep 17 00:00:00 2001
+From ad0cbe1f005f4c66730a4ae95f5d673842138448 Mon Sep 17 00:00:00 2001
 From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:30 +0000
-Subject: [PATCH 29/31] 29-mitm-body-budget-admission.patch
+Date: Wed, 16 Dec 2026 04:21:54 +0000
+Subject: [PATCH] 29-mitm-body-budget-admission.patch
 
 ---
  crates/api/src/control.rs        |   2 +-
  crates/mitm/src/body.rs          |  10 ++-
  crates/mitm/src/body_pool.rs     | 147 +++++++++++++++++++++++++++++--
- crates/mitm/src/body_tests.rs    |  22 ++---
+ crates/mitm/src/body_tests.rs    |  10 +--
  crates/mitm/src/clienthello.rs   |   4 +
  crates/mitm/src/engine.rs        |  20 ++++-
  crates/mitm/src/engine_tests.rs  |   2 +-
  crates/mitm/src/forward.rs       |  26 +++---
  crates/mitm/src/forward_tests.rs |  28 +++---
  crates/mitm/src/script_tests.rs  |   2 +-
- 10 files changed, 214 insertions(+), 49 deletions(-)
+ 10 files changed, 208 insertions(+), 43 deletions(-)
 
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index 6b9ce4bf..47b62983 100644
@@ -30,10 +30,10 @@ index 6b9ce4bf..47b62983 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/body.rs b/crates/mitm/src/body.rs
-index 416ff126..17a78690 100644
+index 1e77bbe5..ed2ac39e 100644
 --- a/crates/mitm/src/body.rs
 +++ b/crates/mitm/src/body.rs
-@@ -400,6 +400,7 @@ impl ExchangeBody {
+@@ -421,6 +421,7 @@ impl ExchangeBody {
              .is_none_or(HeaderMap::is_empty)
              .then_some(data.len() as u64);
          let held = self.lease_mut();
@@ -41,7 +41,7 @@ index 416ff126..17a78690 100644
          let sibling = held.sibling();
          let lease = std::mem::replace(held, sibling);
          self.state = BodyState::Whole {
-@@ -456,6 +457,7 @@ impl BodyState {
+@@ -477,6 +478,7 @@ impl BodyState {
  /// still holds.
  fn fall_back(mut source: ResumedBody, wire: Vec<u8>) -> BodyState {
      source.head = freeze(wire);
@@ -49,7 +49,7 @@ index 416ff126..17a78690 100644
      if source.head.is_empty() {
          source.lease.release();
      }
-@@ -500,13 +502,19 @@ pub(crate) async fn collect_body(
+@@ -521,13 +523,19 @@ pub(crate) async fn collect_body(
      }
      let held = wire.capacity();
      let decoder: Box<dyn Read + Send + '_> = match coding {
@@ -309,7 +309,7 @@ index 498c666e..5591cd2b 100644
          tokio::time::timeout(std::time::Duration::from_secs(2), async {
              while lock(&pool.state).waiters.len() < expected {
 diff --git a/crates/mitm/src/body_tests.rs b/crates/mitm/src/body_tests.rs
-index 6399b043..5b1ade5a 100644
+index 073f2074..75bb3186 100644
 --- a/crates/mitm/src/body_tests.rs
 +++ b/crates/mitm/src/body_tests.rs
 @@ -508,7 +508,7 @@ async fn gzip_header_fields_multi_member_and_irregular_chunks_cap_exact() {
@@ -321,7 +321,7 @@ index 6399b043..5b1ade5a 100644
      drop((content, lease));
      assert_eq!(pool.available_permits(), 1 << 16);
  
-@@ -700,12 +700,12 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
+@@ -808,12 +808,12 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
      let mut body = resumed.into_body();
      assert_eq!(
          pool.used(),
@@ -336,20 +336,8 @@ index 6399b043..5b1ade5a 100644
 +    assert_eq!(pool.used(), 55, "permit stays held while prefix remains");
      let got3 = body.frame().await.unwrap().unwrap().into_data().unwrap();
      assert_eq!(got3, f3);
-     assert_eq!(
-@@ -732,9 +732,9 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
-         panic!("expected Rest");
-     };
-     let mut body = resumed.into_body();
--    assert_eq!(pool.used(), 60);
-+    assert_eq!(pool.used(), 55);
-     let _ = body.frame().await.unwrap().unwrap();
--    assert_eq!(pool.used(), 60);
-+    assert_eq!(pool.used(), 55);
-     drop(body);
-     assert_eq!(pool.used(), 0);
- 
-@@ -776,7 +776,7 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
+     assert_eq!(pool.used(), 60);
+@@ -881,7 +881,7 @@ async fn rest_fallback_retains_prefix_permit_until_drained_or_cancelled() {
          panic!("expected Rest on gzip decode overflow");
      };
      let body = resumed.into_body();
@@ -358,21 +346,6 @@ index 6399b043..5b1ade5a 100644
      assert_eq!(drain(body).await, gz);
      assert_eq!(pool.used(), 0);
  }
-@@ -851,10 +851,10 @@ async fn a_second_read_replays_the_prefix_then_the_frame_it_has_no_room_for() {
- 
-     let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
-     assert_eq!(first, f1);
--    assert!(
--        pool.used() >= 256,
--        "the permit is held until the poll after the prefix (used={})",
--        pool.used()
-+    assert_eq!(
-+        pool.used(),
-+        f1.len(),
-+        "the permit, shrunk to the prefix, is held until the poll after it"
-     );
- 
-     let second = body.frame().await.unwrap().unwrap().into_data().unwrap();
 diff --git a/crates/mitm/src/clienthello.rs b/crates/mitm/src/clienthello.rs
 index cdd866aa..06ee7e1d 100644
 --- a/crates/mitm/src/clienthello.rs
@@ -488,10 +461,10 @@ index 060635ef..e196cb45 100644
          }
          granted
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index 7a9346f3..084a2507 100644
+index c8225ab8..36e971a0 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -430,13 +430,13 @@ async fn rewrite_body_retains_raw_permit_on_overflow_and_timeout_until_permits_d
+@@ -435,13 +435,13 @@ async fn a_timeout_frame_keeps_its_charge_after_the_worker_and_body_end() {
      .expect("timed-out jq thread exited");
      assert_eq!(
          tpool.used(),
@@ -506,11 +479,11 @@ index 7a9346f3..084a2507 100644
 -    assert_eq!(tpool.used(), 128, "held with the last frame out");
 +    assert_eq!(tpool.used(), 2, "held with the last frame out");
      drop(sent);
-     assert_eq!(
-         tpool.used(),
-@@ -597,7 +597,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
+     assert_eq!(tpool.used(), 128);
+     drop(frame);
+@@ -618,7 +618,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
      };
-     let data = data.clone();
+     let ptr = data.as_ptr();
      assert_eq!(&data[..], b"alpha BETA gamma");
 -    assert_eq!(pool.used(), 32, "the joined input and the output");
 +    assert_eq!(
@@ -521,7 +494,7 @@ index 7a9346f3..084a2507 100644
      let collected = exchange
          .into_body(&HeaderMap::new())
          .collect()
-@@ -730,16 +734,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+@@ -754,16 +758,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
  
  #[test]
  fn upfront_reservation_never_takes_half_the_ios_pool() {
@@ -545,7 +518,7 @@ index 7a9346f3..084a2507 100644
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -747,7 +751,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
+@@ -771,7 +775,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),

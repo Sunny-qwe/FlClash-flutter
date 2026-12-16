@@ -1,7 +1,7 @@
-From 65d42a64e56b605f22d6678bd15f6d4bcff0494c Mon Sep 17 00:00:00 2001
+From e5448de6c060dc63ce1aef7838ff52ea7e399dd9 Mon Sep 17 00:00:00 2001
 From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:29 +0000
-Subject: [PATCH 22/31] 22-fix05-conn-diagnostics.patch
+Date: Wed, 16 Dec 2026 04:21:52 +0000
+Subject: [PATCH] 22-fix05-conn-diagnostics.patch
 
 ---
  crates/api/src/control.rs      |  11 ++
@@ -9,7 +9,7 @@ Subject: [PATCH 22/31] 22-fix05-conn-diagnostics.patch
  crates/common/src/conn.rs      |  61 ++++++++++-
  crates/common/src/lib.rs       |   4 +-
  crates/common/src/timing.rs    |  27 +++++
- crates/net/src/relay.rs        |  95 +++++++++++++----
+ crates/net/src/relay.rs        |  97 +++++++++++++----
  crates/net/src/relay/tests.rs  | 187 ++++++++++++++++++++++++---------
  crates/proto/src/types/live.rs |  59 +++++++++++
  crates/rpc/src/session.rs      |   2 +
@@ -20,7 +20,7 @@ Subject: [PATCH 22/31] 22-fix05-conn-diagnostics.patch
  crates/tunnel/src/tcp.rs       |  84 ++++++++++++++-
  crates/tunnel/src/udp/recv.rs  |   1 +
  schema/api.json                | 128 ++++++++++++++++++++++
- 16 files changed, 700 insertions(+), 84 deletions(-)
+ 16 files changed, 702 insertions(+), 84 deletions(-)
 
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
 index aaa066bd..6314cc14 100644
@@ -363,13 +363,13 @@ index c6d5dc37..952d560f 100644
      }
  }
 diff --git a/crates/net/src/relay.rs b/crates/net/src/relay.rs
-index 08adefb6..2b18995a 100644
+index 1de8ad33..b4eeefff 100644
 --- a/crates/net/src/relay.rs
 +++ b/crates/net/src/relay.rs
 @@ -19,10 +19,15 @@ const TCP_BATCH_BUFFERS: usize = 8;
  const ATTACHED_REPORT: Duration = Duration::from_secs(1);
  
- /// Receives every chunk as it is written; the caller adds it to an atomic counter.
+ /// Receives bytes as they are written or when an attached stack reports its totals.
 -/// Upload is the first stream's bytes going to the second.
 +/// Upload is the first stream's bytes going to the second. The `*_read` callbacks
 +/// fire where a half reads its source, so a stalled connection shows whether its
@@ -380,10 +380,10 @@ index 08adefb6..2b18995a 100644
      fn on_download(&self, bytes: u64);
 +    fn on_upload_read(&self, _bytes: u64) {}
 +    fn on_download_read(&self, _bytes: u64) {}
- }
  
- #[derive(Debug)]
-@@ -41,6 +46,8 @@ pub struct RelayOutcome {
+     /// The increase in the stack's download total. The time of the first byte is unknown.
+     fn on_reported_download(&self, bytes: u64) {
+@@ -46,6 +51,8 @@ pub struct RelayOutcome {
      /// either direction finished, or ran attached to a stack that reports only the whole
      /// connection.
      pub first_finished: Option<Direction>,
@@ -392,7 +392,7 @@ index 08adefb6..2b18995a 100644
  }
  
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -130,6 +137,34 @@ enum Phase {
+@@ -135,6 +142,34 @@ enum Phase {
      Finished,
  }
  
@@ -427,7 +427,7 @@ index 08adefb6..2b18995a 100644
  struct Half {
      buffer: Option<StreamBuffer>,
      read_queue: VecDeque<StreamBuffer>,
-@@ -178,6 +213,7 @@ impl Half {
+@@ -183,6 +218,7 @@ impl Half {
          cx: &mut Context<'_>,
          socket: &tokio::net::TcpStream,
          options: ReadBufferOptions,
@@ -435,7 +435,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<StreamBuffer>> {
          loop {
              ready!(socket.poll_read_ready(cx))?;
-@@ -205,6 +241,9 @@ impl Half {
+@@ -210,6 +246,9 @@ impl Half {
                  Ok(0) => return Poll::Ready(Ok(StreamBuffer::default())),
                  Ok(filled) => filled,
              };
@@ -445,7 +445,7 @@ index 08adefb6..2b18995a 100644
              for mut buffer in buffers.into_iter().take(slots) {
                  let capacity = buffer.spare_mut().len();
                  let take = filled.min(capacity);
-@@ -266,7 +305,7 @@ impl Half {
+@@ -271,7 +310,7 @@ impl Half {
          cx: &mut Context<'_>,
          src: &TcpStream,
          dst: &TcpStream,
@@ -454,7 +454,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<Moved>> {
          if matches!(self.bulk, Bulk::Unused) {
              self.bulk = match SplicePipe::new() {
-@@ -284,7 +323,9 @@ impl Half {
+@@ -289,7 +328,9 @@ impl Half {
                      Ok(0) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
                      Ok(moved) => {
                          self.total += moved as u64;
@@ -465,7 +465,7 @@ index 08adefb6..2b18995a 100644
                          return Poll::Ready(Ok(Moved::Some));
                      }
                      Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
-@@ -332,13 +373,15 @@ impl Half {
+@@ -337,13 +378,15 @@ impl Half {
          }
      }
  
@@ -483,7 +483,7 @@ index 08adefb6..2b18995a 100644
          DirectStep::Progress
      }
  
-@@ -347,7 +390,7 @@ impl Half {
+@@ -352,7 +395,7 @@ impl Half {
          cx: &mut Context<'_>,
          reader: &mut R,
          writer: &mut W,
@@ -492,7 +492,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<DirectStep>>
      where
          R: Stream + ?Sized,
-@@ -388,7 +431,7 @@ impl Half {
+@@ -393,7 +436,7 @@ impl Half {
      fn poll_queue_tcp(
          &mut self,
          cx: &mut Context<'_>,
@@ -501,7 +501,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<Step>> {
          // An accepted buffered write does no socket I/O, so it must charge its own budget.
          let budget = ready!(poll_proceed(cx));
-@@ -402,7 +445,7 @@ impl Half {
+@@ -407,7 +450,7 @@ impl Half {
          self.remaining = 0;
          self.total += written as u64;
          self.need_flush = true;
@@ -510,7 +510,7 @@ index 08adefb6..2b18995a 100644
          budget.made_progress();
          Poll::Ready(Ok(Step::Progress))
      }
-@@ -411,7 +454,7 @@ impl Half {
+@@ -416,7 +459,7 @@ impl Half {
          &mut self,
          cx: &mut Context<'_>,
          writer: &mut W,
@@ -519,7 +519,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<Option<Step>>> {
          if !self.queued.is_empty() {
              ready!(self.drain(cx, writer))?;
-@@ -427,7 +470,7 @@ impl Half {
+@@ -432,7 +475,7 @@ impl Half {
              .ok_or(io::ErrorKind::InvalidData)?;
          self.total += written as u64;
          self.need_flush = true;
@@ -528,7 +528,7 @@ index 08adefb6..2b18995a 100644
          if self.remaining == 0 {
              if !buffer.is_empty() {
                  return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
-@@ -455,6 +498,7 @@ impl Half {
+@@ -460,6 +503,7 @@ impl Half {
          cx: &mut Context<'_>,
          reader: &mut R,
          writer: &mut W,
@@ -536,7 +536,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<()>>
      where
          R: Stream + ?Sized,
-@@ -478,7 +522,7 @@ impl Half {
+@@ -483,7 +527,7 @@ impl Half {
          };
          let vectored = socket.is_some();
          let result = if let Some(socket) = socket {
@@ -545,7 +545,7 @@ index 08adefb6..2b18995a 100644
          } else {
              reader.poll_read_buffer(cx, options)
          };
-@@ -498,7 +542,9 @@ impl Half {
+@@ -503,7 +547,9 @@ impl Half {
              Poll::Ready(Ok(buffer)) if buffer.is_empty() => self.phase = Phase::ReadDone,
              Poll::Ready(Ok(buffer)) => {
                  if !vectored {
@@ -555,7 +555,7 @@ index 08adefb6..2b18995a 100644
                  }
                  self.remaining = buffer.len();
                  self.buffer = Some(buffer);
-@@ -512,7 +558,7 @@ impl Half {
+@@ -517,7 +563,7 @@ impl Half {
          cx: &mut Context<'_>,
          reader: &mut R,
          writer: &mut W,
@@ -564,7 +564,7 @@ index 08adefb6..2b18995a 100644
      ) -> Poll<io::Result<Step>>
      where
          R: Stream + ?Sized,
-@@ -560,7 +606,7 @@ impl Half {
+@@ -565,7 +611,7 @@ impl Half {
              if self.read_done() {
                  return self.poll_finish(cx, writer);
              }
@@ -573,7 +573,7 @@ index 08adefb6..2b18995a 100644
          }
      }
  }
-@@ -640,9 +686,12 @@ fn report(handover: &Handover, up: &mut Half, down: &mut Half, meter: &dyn Meter
+@@ -645,9 +691,14 @@ fn report(handover: &Handover, up: &mut Half, down: &mut Half, meter: &dyn Meter
          download.saturating_sub(down.total),
      );
      if new_up > 0 {
@@ -582,11 +582,13 @@ index 08adefb6..2b18995a 100644
          meter.on_upload(new_up);
      }
      if new_down > 0 {
++        // The stack moved the bytes end to end: read together, but the first
++        // byte's time is unknown, so it goes through the reported path.
 +        meter.on_download_read(new_down);
-         meter.on_download(new_down);
+         meter.on_reported_download(new_down);
      }
      up.total = upload;
-@@ -661,12 +710,13 @@ pub async fn relay(
+@@ -666,12 +717,13 @@ pub async fn relay(
      let (mut a, mut b) = (Some(a), Some(b));
      let (mut up, mut down) = (Half::new(), Half::new());
      let mut cancelled = pin!(cancel.cancelled());
@@ -602,7 +604,7 @@ index 08adefb6..2b18995a 100644
  
      let end = poll_fn(|cx| {
          if cancelled.as_mut().poll(cx).is_ready() {
-@@ -719,8 +769,11 @@ pub async fn relay(
+@@ -724,8 +776,11 @@ pub async fn relay(
              };
              let mut progressed = false;
              if !up.finished() {
@@ -616,7 +618,7 @@ index 08adefb6..2b18995a 100644
                      Poll::Ready(Ok(Step::Progress)) => progressed = true,
                      Poll::Ready(Ok(Step::Finished)) => {
                          first_finished.get_or_insert(Direction::Upload);
-@@ -729,8 +782,11 @@ pub async fn relay(
+@@ -734,8 +789,11 @@ pub async fn relay(
                  }
              }
              if !down.finished() {
@@ -630,7 +632,7 @@ index 08adefb6..2b18995a 100644
                      Poll::Ready(Ok(Step::Progress)) => progressed = true,
                      Poll::Ready(Ok(Step::Finished)) => {
                          first_finished.get_or_insert(Direction::Download);
-@@ -757,6 +813,7 @@ pub async fn relay(
+@@ -762,6 +820,7 @@ pub async fn relay(
          download: down.total,
          end,
          first_finished,
@@ -1224,15 +1226,20 @@ index 65d303e5..b70dbc50 100644
              timing: ConnTiming::start(),
              dns_queries: Vec::new(),
 diff --git a/crates/tunnel/src/smart.rs b/crates/tunnel/src/smart.rs
-index 2832ef68..bbc998fe 100644
+index 6e8ea449..bedcc7cf 100644
 --- a/crates/tunnel/src/smart.rs
 +++ b/crates/tunnel/src/smart.rs
-@@ -33,8 +33,17 @@ impl Meter for SmartMeter<'_> {
+@@ -33,6 +33,7 @@ impl Meter for SmartMeter<'_> {
  
      fn on_download(&self, bytes: u64) {
          self.tracked.downloaded(bytes);
 +        self.tracked.wrote_back(bytes);
          self.flow.on_download();
+     }
+ 
+@@ -40,6 +41,14 @@ impl Meter for SmartMeter<'_> {
+         self.tracked.downloaded(bytes);
+         self.flow.on_reported_download();
      }
 +
 +    fn on_upload_read(&self, bytes: u64) {
@@ -1245,7 +1252,7 @@ index 2832ef68..bbc998fe 100644
  }
  
  pub(crate) fn flow_end(outcome: &RelayOutcome) -> FlowEnd {
-@@ -260,6 +269,7 @@ mod tests {
+@@ -465,6 +474,7 @@ rules: ['DOMAIN,nested.org,outer', 'MATCH,s']",
              download: 20,
              end,
              first_finished,
@@ -1306,7 +1313,7 @@ index 1c311045..3a01f1b4 100644
          if self.listed.load(Ordering::Acquire)
              && self.table.events.wants_connection_counters()
 diff --git a/crates/tunnel/src/tcp.rs b/crates/tunnel/src/tcp.rs
-index 76e2a2ed..f261cf26 100644
+index d18fbb1e..18a1f427 100644
 --- a/crates/tunnel/src/tcp.rs
 +++ b/crates/tunnel/src/tcp.rs
 @@ -12,7 +12,7 @@ use concord_common::stream::PeekedStream;
@@ -1317,7 +1324,7 @@ index 76e2a2ed..f261cf26 100644
 +    DiagDirection, DiagStage, EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
  };
  use concord_dns::UpstreamLookup;
- use concord_group::Touch;
+ use concord_group::{SmartFlow, Touch};
 @@ -45,6 +45,15 @@ impl Meter for TrackedMeter<'_> {
  
      fn on_download(&self, bytes: u64) {
@@ -1334,7 +1341,7 @@ index 76e2a2ed..f261cf26 100644
      }
  }
  
-@@ -109,7 +118,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
+@@ -108,7 +117,43 @@ fn end_of(outcome: &RelayOutcome) -> ConnEnd {
              None => EndReason::Finished,
          }),
          RelayEnd::Cancelled => ConnEnd::new(EndReason::Core),
@@ -1379,9 +1386,9 @@ index 76e2a2ed..f261cf26 100644
      }
  }
  
-@@ -317,6 +362,9 @@ pub(crate) async fn dial_decided(
+@@ -316,6 +361,9 @@ pub(crate) async fn dial_decided(
      decision: Decision,
- ) -> Result<(BoxStream, Decision), FailedDial> {
+ ) -> Result<Dialed, FailedDial> {
      let dst = stream_target(runtime, flow, &decision);
 +    // The record is built after the dial, so the target it was dialed for is kept
 +    // on the flow until then.
@@ -1389,7 +1396,7 @@ index 76e2a2ed..f261cf26 100644
      dial_to(inner, runtime, flow, decision, dst, None).await
  }
  
-@@ -416,9 +464,31 @@ pub(crate) fn failed_record(
+@@ -415,9 +463,31 @@ pub(crate) fn failed_record(
      let destination = server_host(&decision.leaf.info().addr);
      let record = new_record(flow, decision, destination, None);
      let _ = record.failure.set(ConnFailure::of(error));
@@ -1421,7 +1428,7 @@ index 76e2a2ed..f261cf26 100644
  pub(crate) fn new_record(
      flow: &FlowState,
      decision: &Decision,
-@@ -445,6 +515,9 @@ pub(crate) fn new_record(
+@@ -444,6 +514,9 @@ pub(crate) fn new_record(
      record.rule_index = decision.rule.as_ref().and_then(|rule| rule.index);
      record.timing = flow.timing.clone();
      record.dns_queries = flow.dns_queries.clone().into();
@@ -1431,7 +1438,7 @@ index 76e2a2ed..f261cf26 100644
      Arc::new(record)
  }
  
-@@ -539,6 +612,7 @@ pub(crate) async fn associate_inner(
+@@ -538,6 +611,7 @@ pub(crate) async fn associate_inner(
      let deadline = Instant::now() + DIAL_TIMEOUT;
      flow.timing.mark(ConnStep::DialStart);
      let routed = decision.aim(&flow);
@@ -1439,7 +1446,7 @@ index 76e2a2ed..f261cf26 100644
      let attempt = async {
          let prepared = prepare(runtime, &flow, &mut decision, routed).await?;
          let cx = prepared.dial_cx(&flow, &decision, deadline)?;
-@@ -597,6 +671,7 @@ impl PacketSession for MeteredSession {
+@@ -596,6 +670,7 @@ impl PacketSession for MeteredSession {
          let received = ready!(self.inner.poll_recv(cx, buf));
          if received.is_ok() {
              self.registration.tracked().downloaded(buf.len() as u64);
@@ -1447,7 +1454,7 @@ index 76e2a2ed..f261cf26 100644
          }
          Poll::Ready(received)
      }
-@@ -654,6 +729,7 @@ impl AsyncRead for MeteredStream {
+@@ -653,6 +728,7 @@ impl AsyncRead for MeteredStream {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);
@@ -1455,7 +1462,7 @@ index 76e2a2ed..f261cf26 100644
          }
          Poll::Ready(Ok(()))
      }
-@@ -696,6 +772,9 @@ impl Stream for MeteredStream {
+@@ -695,6 +771,9 @@ impl Stream for MeteredStream {
          let buffer = ready!(self.inner.poll_read_buffer(cx, options))?;
          if !buffer.is_empty() {
              self.registration.tracked().downloaded(buffer.len() as u64);
@@ -1465,7 +1472,7 @@ index 76e2a2ed..f261cf26 100644
          }
          Poll::Ready(Ok(buffer))
      }
-@@ -763,6 +842,7 @@ impl AsyncRead for MeteredRead {
+@@ -762,6 +841,7 @@ impl AsyncRead for MeteredRead {
          let bytes = buf.filled().len().saturating_sub(before) as u64;
          if bytes > 0 {
              this.registration.tracked().downloaded(bytes);

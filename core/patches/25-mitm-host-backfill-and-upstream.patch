@@ -1,7 +1,7 @@
-From c98e006ce77e7d8d581c7e3aec8b765b0390adda Mon Sep 17 00:00:00 2001
+From 24afcb4c22ea361a403bfcecdd11ff59931f6d2a Mon Sep 17 00:00:00 2001
 From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:29 +0000
-Subject: [PATCH 25/31] 25-mitm-host-backfill-and-upstream.patch
+Date: Wed, 16 Dec 2026 04:21:53 +0000
+Subject: [PATCH] 25-mitm-host-backfill-and-upstream.patch
 
 ---
  crates/api/src/control.rs     |  2 +-
@@ -198,14 +198,14 @@ index b70dbc50..ebd2b6d2 100644
      fn pure_addresses_drop_the_name_only_for_mapped_entries() {
          let mut flow = state(Address::Domain(Host::const_new("a.example"), 443));
 diff --git a/crates/tunnel/src/upstream.rs b/crates/tunnel/src/upstream.rs
-index 68419eca..2b6dd04f 100644
+index e40192c3..698d9146 100644
 --- a/crates/tunnel/src/upstream.rs
 +++ b/crates/tunnel/src/upstream.rs
 @@ -117,7 +117,21 @@ impl RoutePlan for Plan {
          let inner = inner
              .upgrade()
              .ok_or_else(|| io_error("the tunnel is gone"))?;
--        let (remote, decision) = dial_decided(&inner, &runtime, &mut flow, decision).await?;
+-        let (remote, decision, _) = dial_decided(&inner, &runtime, &mut flow, decision).await?;
 +        let dialed = dial_decided(&inner, &runtime, &mut flow, decision).await;
 +        if request.hold {
 +            tracing::info!(
@@ -220,7 +220,7 @@ index 68419eca..2b6dd04f 100644
 +                dialed.is_ok()
 +            );
 +        }
-+        let (remote, decision) = dialed?;
++        let (remote, decision, _) = dialed?;
          tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
          let record = record_of(&flow, &decision, &remote);
          let all_closed = || DialFailure {
