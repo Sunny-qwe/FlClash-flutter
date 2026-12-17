@@ -12,10 +12,10 @@ index aa208402..a8761f32 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 84f82e3a..674416d3 100644
+index 833c1b4d..cb450d22 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -370,6 +370,34 @@ impl Resolver {
+@@ -355,6 +355,34 @@ impl Resolver {
          version: IpVersion,
          initiator: Initiator,
          view: &Scope,
@@ -101,10 +101,10 @@ index f24b2513..45c7b628 100644
  async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
      let big: Handler = Arc::new(|req: &Message| {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 0b38716b..3544ab1e 100644
+index f2b44196..102027f0 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -519,6 +519,11 @@ impl MitmEngine {
+@@ -523,6 +523,11 @@ impl MitmEngine {
          match accepted {
              Ok(Ok(tls)) => {
                  session.decrypted();
@@ -117,10 +117,10 @@ index 0b38716b..3544ab1e 100644
                  let retired = ca.retired().clone();
                  return Offer::Serve(Box::pin(async move {
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index 040f30e1..7d2d8d71 100644
+index 021ae233..be4c739f 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
-@@ -85,6 +85,15 @@ impl FlowState {
+@@ -87,6 +87,15 @@ impl FlowState {
          let mut state = FlowState::new(flow.meta.clone());
          if flow.sniffed {
              state.sniff_host = flow.host.clone();
@@ -136,7 +136,7 @@ index 040f30e1..7d2d8d71 100644
          } else if flow.host.is_some() {
              state.host = flow.host.clone();
          }
-@@ -337,6 +346,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
+@@ -340,6 +349,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
              } else {
                  dns.hosts().search(&host, false)
              };
@@ -146,7 +146,7 @@ index 040f30e1..7d2d8d71 100644
              flow.host = Some(host);
              if is_fake {
                  flow.dst_ip = None;
-@@ -435,6 +447,35 @@ mod tests {
+@@ -438,6 +450,35 @@ mod tests {
          assert_eq!(flow.remote_text(), "a.example:443");
      }
  

@@ -1,8 +1,8 @@
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index 676e2383..bbf8535a 100644
+index 2929e0f8..4d903980 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
-@@ -413,17 +413,17 @@ impl Connector {
+@@ -423,17 +423,17 @@ impl Connector {
          Err(last)
      }
  

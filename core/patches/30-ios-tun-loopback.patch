@@ -19,10 +19,10 @@ index 63424733..c5a69bc3 100644
                          )
                          .await
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index f09262c5..8ce8a66e 100644
+index 39e281a8..53cf0d15 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
-@@ -2857,6 +2857,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
+@@ -2901,6 +2901,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
              address: vec![],
              dns: vec![],
              congestion_controller: None,
@@ -30,7 +30,7 @@ index f09262c5..8ce8a66e 100644
          })
          .await
          .unwrap_err();
-@@ -2936,6 +2937,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
+@@ -2980,6 +2981,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
              address: vec!["nonsense".to_string()],
              dns: vec![],
              congestion_controller: None,
@@ -39,10 +39,10 @@ index f09262c5..8ce8a66e 100644
          .await
          .unwrap_err();
 diff --git a/crates/engine/src/engine/tun_tests.rs b/crates/engine/src/engine/tun_tests.rs
-index f95c8c7d..5612fcf7 100644
+index 60e083f7..8421c900 100644
 --- a/crates/engine/src/engine/tun_tests.rs
 +++ b/crates/engine/src/engine/tun_tests.rs
-@@ -125,6 +125,7 @@ fn inherited() -> InheritedTun {
+@@ -189,6 +189,7 @@ fn inherited() -> InheritedTun {
          address: vec!["172.19.0.1/30".into()],
          dns: Vec::new(),
          congestion_controller: None,
@@ -51,10 +51,10 @@ index f95c8c7d..5612fcf7 100644
  }
  
 diff --git a/crates/engine/src/tun.rs b/crates/engine/src/tun.rs
-index 4f87f659..92a0705a 100644
+index 65ce1de8..7ac68808 100644
 --- a/crates/engine/src/tun.rs
 +++ b/crates/engine/src/tun.rs
-@@ -218,6 +218,17 @@ pub(crate) fn vpn_options(
+@@ -225,6 +225,17 @@ pub(crate) fn vpn_options(
              .dns_hijack
              .push(std::net::SocketAddr::new(ip, 53).to_string());
      }
@@ -72,7 +72,7 @@ index 4f87f659..92a0705a 100644
      let congestion = congestion_of(tun.congestion_controller.as_deref().unwrap_or_default());
      Ok((options, congestion))
  }
-@@ -315,6 +326,7 @@ pub struct InheritedTun {
+@@ -322,6 +333,7 @@ pub struct InheritedTun {
      pub address: Vec<String>,
      pub dns: Vec<String>,
      pub congestion_controller: Option<String>,
@@ -80,7 +80,7 @@ index 4f87f659..92a0705a 100644
  }
  
  impl Engine {
-@@ -428,8 +440,10 @@ mod tests {
+@@ -435,8 +447,10 @@ mod tests {
              address: vec!["172.19.0.1/30".into(), " fdfe:dcba:9876::1/126".into()],
              dns: vec!["172.19.0.2".into()],
              congestion_controller: Some("bbr".into()),
@@ -91,7 +91,7 @@ index 4f87f659..92a0705a 100644
          assert_eq!(options.mtu, 1480);
          assert_eq!(
              options.inet4_address,
-@@ -451,6 +465,7 @@ mod tests {
+@@ -458,6 +472,7 @@ mod tests {
                  address: vec![address.into()],
                  dns: vec![dns.into()],
                  congestion_controller: None,
@@ -99,7 +99,7 @@ index 4f87f659..92a0705a 100644
              })
              .is_err()
          };
-@@ -468,6 +483,7 @@ mod tests {
+@@ -475,6 +490,7 @@ mod tests {
                  address: Vec::new(),
                  dns: Vec::new(),
                  congestion_controller: None,
@@ -121,10 +121,10 @@ index a7abccc4..d98ad3ea 100644
  
      pub struct NetworkUpdateParams {
 diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
-index 281ce340..f7fcb66a 100644
+index 3796e214..48bf0756 100644
 --- a/crates/tun/src/options.rs
 +++ b/crates/tun/src/options.rs
-@@ -172,6 +172,8 @@ pub struct TunOptions {
+@@ -169,6 +169,8 @@ pub struct TunOptions {
      pub max_tcp_flows: usize,
      /// Absolute path of `wintun.dll`; the default is the copy compiled into the core.
      pub wintun_path: Option<PathBuf>,
@@ -133,8 +133,8 @@ index 281ce340..f7fcb66a 100644
  }
  
  /// On iOS NetworkExtension (~50 MiB jetsam cap), short-lived UDP NAT sprays
-@@ -210,6 +212,7 @@ impl Default for TunOptions {
-             routing_mark: 0,
+@@ -206,6 +208,7 @@ impl Default for TunOptions {
+             auto_redirect: None,
              max_tcp_flows: concord_netstack::StackConfig::default().max_connections,
              wintun_path: None,
 +            loopback: None,
@@ -142,10 +142,10 @@ index 281ce340..f7fcb66a 100644
      }
  }
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index dbec9627..90f124b9 100644
+index c03e60e8..c66cb73d 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
-@@ -388,6 +388,7 @@ async fn bring_up<D: Device>(
+@@ -398,6 +398,7 @@ async fn bring_up<D: Device>(
          mtu: options.effective_mtu(),
          max_tcp_flows: options.max_tcp_flows,
          broadcast: options.inet4_broadcast(),

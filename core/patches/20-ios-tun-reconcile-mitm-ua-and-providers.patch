@@ -1,8 +1,8 @@
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 49f8a731..36eb5928 100644
+index bb59517b..891b6f36 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -646,6 +646,8 @@ impl Engine {
+@@ -649,6 +649,8 @@ impl Engine {
                  )
                  .await;
              engine.lifecycle_changed();

@@ -185,21 +185,21 @@ index dc6ac3f3..e1bfcb5b 100644
  pub use concord_engine::{
      ControllerCors, DelayTarget, IpCidr, RuleView, StatusRanges, TunPatch as ConfigTunUpdate,
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index 9cb67c50..b543a6d7 100644
+index 4347efdc..29beb70a 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -7,8 +7,8 @@ use std::sync::{Arc, Weak};
  use concord_common::sync::lock;
  use concord_config::tun::TunConfig;
  use concord_tun::{
--    Congestion, DeviceSource, Finished, Prefix, RedirectOptions, Refusal, SelfExclusion,
--    StartError, Starting, TunOptions, TunRunner,
-+    ChannelDevice, Congestion, DeviceSource, Finished, Prefix, RedirectOptions, Refusal,
-+    SelfExclusion, StartError, Starting, TunOptions, TunRunner,
+-    Congestion, DeviceSource, Finished, Prefix, Redirect, Refusal, SelfExclusion, StartError,
+-    Starting, TunOptions, TunRunner,
++    ChannelDevice, Congestion, DeviceSource, Finished, Prefix, Redirect, Refusal, SelfExclusion,
++    StartError, Starting, TunOptions, TunRunner,
  };
  use tokio::task::JoinError;
  
-@@ -286,6 +286,51 @@ impl Engine {
+@@ -283,6 +283,51 @@ impl Engine {
              .unwrap_or_else(|_| Err(refused(Failure::core("engine task aborted"))))
      }
  
@@ -595,7 +595,7 @@ index 00000000..838b396a
 +    }
 +}
 diff --git a/crates/tun/src/lib.rs b/crates/tun/src/lib.rs
-index 34d38758..62aa54d7 100644
+index ed664b74..a4ed18ae 100644
 --- a/crates/tun/src/lib.rs
 +++ b/crates/tun/src/lib.rs
 @@ -1,5 +1,6 @@
@@ -614,10 +614,10 @@ index 34d38758..62aa54d7 100644
  pub use dns::{DnsHijack, DnsMatcher, DnsRuleError};
  pub use options::{IdRange, Prefix, TunOptions};
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index e83ed0c3..dbec9627 100644
+index e09362b6..c03e60e8 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
-@@ -9,6 +9,7 @@ use tokio::task::JoinHandle;
+@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
  use tokio_util::sync::CancellationToken;
  
  use crate::AddressSets;
@@ -625,7 +625,7 @@ index e83ed0c3..dbec9627 100644
  use crate::device::{Device, Keeper, TunDevice};
  use crate::dns::{DnsHijack, DnsMatcher};
  use crate::options::TunOptions;
-@@ -54,6 +55,11 @@ pub enum DeviceSource {
+@@ -55,6 +56,11 @@ pub enum DeviceSource {
      /// The descriptor of an Android `VpnService` interface.
      #[cfg(unix)]
      Adopt(std::os::fd::OwnedFd),
@@ -637,7 +637,7 @@ index e83ed0c3..dbec9627 100644
  }
  
  pub struct TunDeps {
-@@ -219,6 +225,7 @@ fn routes_on(source: &DeviceSource) -> Os {
+@@ -223,6 +229,7 @@ fn routes_on(source: &DeviceSource) -> Os {
          DeviceSource::Create => Os::current(),
          #[cfg(unix)]
          DeviceSource::Adopt(_) => Os::Other,
@@ -645,7 +645,7 @@ index e83ed0c3..dbec9627 100644
      }
  }
  
-@@ -232,6 +239,9 @@ async fn open(
+@@ -236,6 +243,9 @@ async fn open(
          DeviceSource::Create => create_device(options).await,
          #[cfg(unix)]
          DeviceSource::Adopt(fd) => TunDevice::adopt(fd),
@@ -655,16 +655,16 @@ index e83ed0c3..dbec9627 100644
      }
      .map_err(|err| failed(StartStep::Device, &err))?;
      let keeper = device
-@@ -532,6 +542,29 @@ async fn begin(
-     }
-     #[cfg(not(target_os = "linux"))]
-     settle_redirect(&mut options, os, || Ok(false))?;
+@@ -530,6 +540,39 @@ async fn begin(
+             None
+         }
+     };
 +    if let DeviceSource::Channel(device) = source {
 +        // No interface backs a channel: the name stays empty and the index 0,
 +        // as on the Android adopt path; routes are a no-op wherever no backend
 +        // claims the platform (iOS: NullBackend). The channel's rings are
 +        // Arc-held by both ends, so there is nothing for a keeper to hold.
-+        // `settle_redirect` above already cleared any auto-redirect: a channel
++        // `redirect_of` above already cleared any auto-redirect: a channel
 +        // is `Os::Other`, never Linux.
 +        let iface = IfaceInfo {
 +            name: String::new(),
@@ -680,16 +680,26 @@ index e83ed0c3..dbec9627 100644
 +            backend,
 +            plan,
 +        };
-+        return bring_up(options, device, Keeper::default(), platform, deps, dns).await;
++        return bring_up(
++            options,
++            device,
++            Keeper::default(),
++            platform,
++            deps,
++            dns,
++            #[cfg(target_os = "linux")]
++            lease,
++        )
++        .await;
 +    }
      let (device, keeper, platform) = open(&options, source, &deps.tasks).await?;
-     bring_up(options, device, keeper, platform, deps, dns).await
- }
+     bring_up(
+         options,
 diff --git a/schema/api.json b/schema/api.json
-index be149318..09865626 100644
+index 580dc7ac..63d138b5 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -5385,9 +5385,28 @@
+@@ -5374,9 +5374,28 @@
              "kind",
              "handle"
            ]

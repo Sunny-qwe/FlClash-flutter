@@ -23,7 +23,7 @@ index d810264b..eaef186c 100644
  
  rustls = { path = "vendor/rustls" }
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index daa9cb02..3851b395 100644
+index 8be5a2a6..8c610a7f 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
 @@ -64,6 +64,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
@@ -34,7 +34,7 @@ index daa9cb02..3851b395 100644
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -567,6 +568,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
+@@ -569,6 +570,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  

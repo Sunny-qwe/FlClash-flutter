@@ -219,10 +219,10 @@ index f1a3722e..cdd866aa 100644
      async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
          let pool = crate::body_pool::BodyPool::new(1 << 16);
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 3544ab1e..84593f49 100644
+index 102027f0..f42b3cfb 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -662,7 +662,10 @@ impl ConnInterceptor for MitmEngine {
+@@ -666,7 +666,10 @@ impl ConnInterceptor for MitmEngine {
              let head = head.into();
              return Offer::Declined { stream, head };
          }
@@ -277,12 +277,12 @@ index c8833055..060635ef 100644
              // Queueing while holding some can leave the head of the queue waiting for us.
              lease.ensure(target)
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index 78b390ce..f271ce67 100644
+index a4391225..c3aeeb04 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -788,3 +788,27 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
-         "a tree larger than the whole quota runs alone"
-     );
+@@ -890,3 +890,28 @@ async fn an_overflow_of_a_joined_body_sends_the_allocation_it_was_read_into() {
+     assert_eq!(&frame[..], b"aaaaaaaa");
+     assert_eq!(frame.as_ptr(), read_into);
  }
 +
 +#[test]
@@ -307,4 +307,5 @@ index 78b390ce..f271ce67 100644
 +        128 << 10
 +    );
 +    assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
++
 +}

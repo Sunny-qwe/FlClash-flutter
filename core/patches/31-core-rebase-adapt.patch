@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index b58e92b5..3eff66f5 100644
+index 1e43705b..75ef709f 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -904,6 +904,7 @@ dependencies = [
@@ -10,7 +10,7 @@ index b58e92b5..3eff66f5 100644
   "futures-util",
   "serde",
   "serde_json",
-@@ -971,11 +972,14 @@ dependencies = [
+@@ -972,11 +973,14 @@ dependencies = [
   "hyper",
   "hyper-util",
   "percent-encoding",
@@ -25,7 +25,7 @@ index b58e92b5..3eff66f5 100644
   "tokio-tungstenite",
   "tokio-util",
   "tracing",
-@@ -1203,6 +1207,28 @@ dependencies = [
+@@ -1204,6 +1208,28 @@ dependencies = [
   "tracing",
  ]
  
@@ -54,7 +54,7 @@ index b58e92b5..3eff66f5 100644
  [[package]]
  name = "concord-ipc"
  version = "0.1.0"
-@@ -3560,8 +3586,6 @@ dependencies = [
+@@ -3561,8 +3587,6 @@ dependencies = [
  [[package]]
  name = "nix"
  version = "0.31.3"
@@ -63,8 +63,54 @@ index b58e92b5..3eff66f5 100644
  dependencies = [
   "bitflags 2.13.2",
   "cfg-if",
+diff --git a/bins/desktop/src/standalone.rs b/bins/desktop/src/standalone.rs
+index 1a373c5d..f3ec8935 100644
+--- a/bins/desktop/src/standalone.rs
++++ b/bins/desktop/src/standalone.rs
+@@ -379,7 +379,7 @@ mod tests {
+             .engine()
+             .general()
+             .await
+-            .map(|general| general.log_level);
++            .ok().flatten().map(|general| general.log_level);
+         assert!(level.is_some());
+ 
+         let put = control
+@@ -396,7 +396,7 @@ mod tests {
+                 .engine()
+                 .general()
+                 .await
+-                .map(|general| general.log_level),
++                .ok().flatten().map(|general| general.log_level),
+             level
+         );
+ 
+@@ -409,7 +409,7 @@ mod tests {
+                 .engine()
+                 .general()
+                 .await
+-                .map(|general| general.log_level),
++                .ok().flatten().map(|general| general.log_level),
+             level
+         );
+ 
+diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
+index b2f9e3f9..65e252f9 100644
+--- a/bins/ios/src/platform.rs
++++ b/bins/ios/src/platform.rs
+@@ -58,8 +58,8 @@ impl Platform for IosPlatform {
+         None
+     }
+ 
+-    fn system_dns(&self) -> Vec<SocketAddr> {
+-        Vec::new()
++    fn system_dns(&self) -> Option<Vec<SocketAddr>> {
++        Some(Vec::new())
+     }
+ 
+     fn fd_pressure(&self) -> bool {
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index a61a930f..cd3dac5b 100644
+index a61a930f..b6b218ef 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -37,8 +37,8 @@ pub use config::Reload;
@@ -129,7 +175,7 @@ index 7a049c94..60787424 100644
          let groups = self.control.proxy_groups(Empty {}).await.ok()?;
          let states = self
 diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
-index c1bd99e7..03cfad49 100644
+index c1bd99e7..7eb2e8ae 100644
 --- a/crates/controller/tests/routes.rs
 +++ b/crates/controller/tests/routes.rs
 @@ -2110,9 +2110,9 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
@@ -163,7 +209,15 @@ index c1bd99e7..03cfad49 100644
      rig.control.shutdown().await;
  }
  
-@@ -2200,7 +2188,7 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+@@ -2188,6 +2176,7 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+             proxy: proxy.into(),
+             urls: vec!["https://www.cloudflare.com/cdn-cgi/trace".into()],
+             timeout: Some(500),
++            reuse: None,
+         };
+         let native = rig.control.probe_outbound_ip(params.clone()).await.unwrap();
+         let native = serde_json::to_value(native).unwrap();
+@@ -2200,7 +2189,7 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
              .await;
          assert_eq!(reply.status, 200, "{}", reply.body);
          let answer = reply.json();
@@ -172,7 +226,7 @@ index c1bd99e7..03cfad49 100644
              assert_eq!(answer[key], native[key], "{proxy:?}: {key}");
          }
          assert_eq!(answer["error"], "failed");
-@@ -2209,8 +2197,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+@@ -2209,8 +2198,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
              json!([]),
              "never fabricate [proxy] on a failed dial"
          );
@@ -181,7 +235,7 @@ index c1bd99e7..03cfad49 100644
          let snapshot = rig
              .control
              .route_watch(RouteWatchParams::default())
-@@ -2222,31 +2208,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
+@@ -2222,31 +2209,6 @@ async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
          assert_eq!(answer["version"], snapshot.version);
          results.push(answer);
      }
@@ -213,7 +267,7 @@ index c1bd99e7..03cfad49 100644
      rig.control.shutdown().await;
  }
  
-@@ -2332,9 +2293,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+@@ -2332,9 +2294,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
          assert!(answer.get("error").is_none(), "{answer}");
          assert!(answer["body"].as_str().unwrap().contains(ip), "{answer}");
          assert_eq!(answer["chains"][0], node);
@@ -223,7 +277,7 @@ index c1bd99e7..03cfad49 100644
          let snapshot = rig
              .control
              .route_watch(RouteWatchParams::default())
-@@ -2346,7 +2304,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+@@ -2346,7 +2305,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
          assert_eq!(answer["version"], snapshot.version);
          if proxy.is_empty() {
              assert!(answer["chains"].as_array().unwrap().contains(&json!("G")));
@@ -231,7 +285,7 @@ index c1bd99e7..03cfad49 100644
          }
          answers.push(answer);
      }
-@@ -2359,17 +2316,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
+@@ -2359,17 +2317,6 @@ async fn ip_probe_success_uses_the_pinned_node_not_the_rules_selected_node() {
          })
          .await
          .unwrap();
@@ -250,10 +304,10 @@ index c1bd99e7..03cfad49 100644
          .call(
              "POST",
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 674416d3..3fa3fc5b 100644
+index cb450d22..689cf3b1 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -397,7 +397,7 @@ impl Resolver {
+@@ -382,7 +382,7 @@ impl Resolver {
          host: &str,
          version: IpVersion,
          initiator: Initiator,
@@ -275,16 +329,29 @@ index 9dc25c2a..0df7ad79 100644
  
  use crate::resources::{digest_open_stream, download_spilled_ok, rule_set_request};
  
+diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
+index 3447007b..30e138db 100644
+--- a/crates/engine/src/engine/tests.rs
++++ b/crates/engine/src/engine/tests.rs
+@@ -505,7 +505,7 @@ async fn a_profile_that_fails_to_build_is_not_saved_as_the_working_one() {
+         "{rejected:?}"
+     );
+     assert!(
+-        engine.general().await.unwrap().fell_back,
++        engine.general().await.unwrap().unwrap().fell_back,
+         "a host gets the built-in default"
+     );
+     assert_eq!(
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index ebc641b0..b543a6d7 100644
+index ee91d481..29beb70a 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -8,7 +8,7 @@ use concord_common::sync::lock;
  use concord_config::tun::TunConfig;
  use concord_tun::{
-     ChannelDevice, Congestion, DeviceSource, Finished, Prefix, RedirectOptions, Refusal,
--    SelfExclusion, StartError, Starting, StatsSnapshot, TunOptions, TunRunner,
-+    SelfExclusion, StartError, Starting, TunOptions, TunRunner,
+     ChannelDevice, Congestion, DeviceSource, Finished, Prefix, Redirect, Refusal, SelfExclusion,
+-    StartError, Starting, StatsSnapshot, TunOptions, TunRunner,
++    StartError, Starting, TunOptions, TunRunner,
  };
  use tokio::task::JoinError;
  
@@ -303,7 +370,7 @@ index ebc641b0..b543a6d7 100644
          if let Some(runner) = self.runner.take() {
              if let Some(owner) = self.owner.upgrade() {
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 507a1505..4c730128 100644
+index 7789d823..7359d73a 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
 @@ -2,7 +2,7 @@ use std::sync::Arc;

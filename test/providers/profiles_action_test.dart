@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -39,8 +40,8 @@ void main() {
   setUp(() {
     mocks = coreMocks();
     when(
-      () => mocks.api.validateConfig(any()),
-    ).thenAnswer((_) async => const []);
+      () => mocks.api.readConfig(any()),
+    ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
     container = ProviderContainer(
       overrides: [
         profilesProvider.overrideWith(TestProfiles.new),
@@ -94,7 +95,7 @@ void main() {
       expect(await savedProxies(profile), [
         {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
       ]);
-      verify(() => mocks.api.validateConfig(any())).called(1);
+      verify(() => mocks.api.readConfig(any())).called(1);
     });
 
     test('names an unnamed proxy after its server', () async {
@@ -141,7 +142,7 @@ void main() {
 
       expect(find.text(currentAppLocalizations.shareLinksInvalid), findsOne);
       expect(container.read(profilesProvider), isEmpty);
-      verifyNever(() => mocks.api.validateConfig(any()));
+      verifyNever(() => mocks.api.readConfig(any()));
     });
   });
 
@@ -214,7 +215,7 @@ void main() {
         findsOne,
       );
       expect(container.read(profilesProvider), isEmpty);
-      verifyNever(() => mocks.api.validateConfig(any()));
+      verifyNever(() => mocks.api.readConfig(any()));
     });
   });
 }

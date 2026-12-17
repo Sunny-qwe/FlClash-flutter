@@ -12,10 +12,10 @@ index 13c25e05..83fc991f 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 84593f49..98ed9569 100644
+index f42b3cfb..9e3aef7d 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -127,6 +127,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -129,6 +129,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -46,7 +46,7 @@ index 84593f49..98ed9569 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -442,20 +466,17 @@ impl MitmEngine {
+@@ -446,20 +470,17 @@ impl MitmEngine {
              return declined(peeker);
          };
          let mut flow = flow.clone();

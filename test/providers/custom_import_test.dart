@@ -798,8 +798,8 @@ tun:
       compiledUrls = [];
       final mocks = coreMocks();
       when(
-        () => mocks.api.validateConfig(any()),
-      ).thenAnswer((_) async => const []);
+        () => mocks.api.readConfig(any()),
+      ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
       when(
         () => mocks.api.compileRuleSet(any(), url: any(named: 'url')),
       ).thenAnswer((invocation) async {

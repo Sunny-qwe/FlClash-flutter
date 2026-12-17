@@ -24,10 +24,10 @@ index 98d614fa..f1a3722e 100644
                          hello.alpn = Alpn::Served;
                      } else if hello.alpn == Alpn::Unnamed {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index cb9155ae..0b38716b 100644
+index ce7b048c..f2b44196 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -280,11 +280,15 @@ impl Core {
+@@ -282,11 +282,15 @@ impl Core {
      }
  
      /// Leaves a connection past the session limit to the tunnel.
@@ -46,7 +46,7 @@ index cb9155ae..0b38716b 100644
              return None;
          }
          Some(SessionSlot { core: self.clone() })
-@@ -426,6 +430,11 @@ impl MitmEngine {
+@@ -430,6 +434,11 @@ impl MitmEngine {
      ) -> Offer {
          let core = &self.core;
          if !core.has_authority() {
@@ -58,7 +58,7 @@ index cb9155ae..0b38716b 100644
              return declined(peeker);
          }
          let protocols = core.client_protocols();
-@@ -443,13 +452,22 @@ impl MitmEngine {
+@@ -447,13 +456,22 @@ impl MitmEngine {
              hello.server_name.clone()
          };
          if !core.config.hosts.matches_sniffed(&server_name, flow.port) {
@@ -83,7 +83,7 @@ index cb9155ae..0b38716b 100644
              return declined(peeker);
          };
          let session = Session::new(
-@@ -463,6 +481,7 @@ impl MitmEngine {
+@@ -467,6 +485,7 @@ impl MitmEngine {
          }
          // Taken only now, so trust withdrawn while the hello and the upstream were awaited holds.
          let Some(authorized) = core.authority() else {
@@ -91,7 +91,7 @@ index cb9155ae..0b38716b 100644
              session.release();
              return declined(peeker);
          };
-@@ -473,12 +492,12 @@ impl MitmEngine {
+@@ -477,12 +496,12 @@ impl MitmEngine {
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
@@ -107,7 +107,7 @@ index cb9155ae..0b38716b 100644
                          flow.meta.src
                      );
                      return None;
-@@ -489,7 +508,7 @@ impl MitmEngine {
+@@ -493,7 +512,7 @@ impl MitmEngine {
          };
          let handshake = authorized.revoked.run_until_cancelled(handshake).await;
          let Some(accepted) = authorized.admits(handshake) else {
@@ -116,7 +116,7 @@ index cb9155ae..0b38716b 100644
              session.release();
              return Offer::Taken;
          };
-@@ -516,15 +535,15 @@ impl MitmEngine {
+@@ -520,15 +539,15 @@ impl MitmEngine {
                  session.release();
              }
              Ok(Err(err)) => {
@@ -136,7 +136,7 @@ index cb9155ae..0b38716b 100644
                      flow.meta.src
                  );
                  session.release();
-@@ -572,14 +591,23 @@ async fn read_hello(
+@@ -576,14 +595,23 @@ async fn read_hello(
      match timeout_at(deadline, peek_client_hello(peeker, served)).await {
          Ok(Ok(hello)) => Some(hello),
          Ok(Err(err)) => {
@@ -165,7 +165,7 @@ index cb9155ae..0b38716b 100644
      }
  }
  
-@@ -587,14 +615,14 @@ async fn read_hello(
+@@ -591,14 +619,14 @@ async fn read_hello(
  /// routed again it could leave the network, so its connection ends here.
  fn unconnected(flow: &InterceptFlow, server_name: &str, peeker: Peeker, err: &io::Error) -> Offer {
      if Refused::is(err) {
@@ -184,7 +184,7 @@ index cb9155ae..0b38716b 100644
          flow.meta.src
      );
      declined(peeker)
-@@ -610,6 +638,22 @@ impl ConnInterceptor for MitmEngine {
+@@ -614,6 +642,22 @@ impl ConnInterceptor for MitmEngine {
      async fn offer(&self, flow: &InterceptFlow, stream: BoxStream, head: Vec<u8>) -> Offer {
          let core = &self.core;
          if !core.match_tcp(flow) {
@@ -207,7 +207,7 @@ index cb9155ae..0b38716b 100644
              let head = head.into();
              return Offer::Declined { stream, head };
          }
-@@ -617,13 +661,24 @@ impl ConnInterceptor for MitmEngine {
+@@ -621,13 +665,24 @@ impl ConnInterceptor for MitmEngine {
          let mut peeker = Peeker::new(stream, head, lease);
          match sniff(&mut peeker).await {
              Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,

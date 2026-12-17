@@ -39,7 +39,7 @@ index 07b4a9be..c20d97d1 100644
  #[allow(
      unsafe_code,
 diff --git a/crates/mitm/src/quickjs/mod.rs b/crates/mitm/src/quickjs/mod.rs
-index 15952751..9cd4d290 100644
+index cba5df3c..3bec19be 100644
 --- a/crates/mitm/src/quickjs/mod.rs
 +++ b/crates/mitm/src/quickjs/mod.rs
 @@ -24,7 +24,9 @@ use store::Store;
@@ -144,7 +144,7 @@ index 434c7711..bf3840e4 100644
              _ => Ok(()),
          }
 diff --git a/crates/mitm/src/quickjs/tests.rs b/crates/mitm/src/quickjs/tests.rs
-index f8558d99..56de2819 100644
+index 417b3104..edbf0f54 100644
 --- a/crates/mitm/src/quickjs/tests.rs
 +++ b/crates/mitm/src/quickjs/tests.rs
 @@ -2082,6 +2082,56 @@ async fn set_interval_repeats_until_clear_interval_and_does_not_block_done() {

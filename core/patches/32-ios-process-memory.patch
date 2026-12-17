@@ -1,12 +1,14 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index cd3dac5b..ff0cc830 100644
+index b6b218ef..5d998c16 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -37,8 +37,8 @@ pub use config::Reload;
+ /// that made it: the pinned upstream commit and the patch set applied on top.
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "fcc50791";
+-const CORE_PIN: &str = "fcc50791";
 -const PATCHES: &str = "01-31";
++const CORE_PIN: &str = "3eb1c487";
 +const PATCHES: &str = "01-32";
  
  /// What the process that embeds the core knows and the core cannot find out.

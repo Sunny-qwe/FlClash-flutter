@@ -294,7 +294,7 @@ index c5cc538d..62169d97 100644
 +    assert_eq!(peek_initial_sni(b"not-quic"), None);
 +}
 diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index b4b257b3..0d604d91 100644
+index 4464ebc0..ad0aea5a 100644
 --- a/crates/tunnel/src/udp/mod.rs
 +++ b/crates/tunnel/src/udp/mod.rs
 @@ -39,7 +39,7 @@ use self::sweep::start_scanner;

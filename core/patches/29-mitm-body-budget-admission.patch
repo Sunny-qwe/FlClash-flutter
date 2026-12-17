@@ -12,10 +12,10 @@ index 97a9d778..a61a930f 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/body.rs b/crates/mitm/src/body.rs
-index 1e77bbe5..ed2ac39e 100644
+index 8b544e74..66bf8628 100644
 --- a/crates/mitm/src/body.rs
 +++ b/crates/mitm/src/body.rs
-@@ -421,6 +421,7 @@ impl ExchangeBody {
+@@ -427,6 +427,7 @@ impl ExchangeBody {
              .is_none_or(HeaderMap::is_empty)
              .then_some(data.len() as u64);
          let held = self.lease_mut();
@@ -23,7 +23,7 @@ index 1e77bbe5..ed2ac39e 100644
          let sibling = held.sibling();
          let lease = std::mem::replace(held, sibling);
          self.state = BodyState::Whole {
-@@ -477,6 +478,7 @@ impl BodyState {
+@@ -483,6 +484,7 @@ impl BodyState {
  /// still holds.
  fn fall_back(mut source: ResumedBody, wire: Vec<u8>) -> BodyState {
      source.head = freeze(wire);
@@ -31,7 +31,7 @@ index 1e77bbe5..ed2ac39e 100644
      if source.head.is_empty() {
          source.lease.release();
      }
-@@ -521,13 +523,19 @@ pub(crate) async fn collect_body(
+@@ -527,13 +529,19 @@ pub(crate) async fn collect_body(
      }
      let held = wire.capacity();
      let decoder: Box<dyn Read + Send + '_> = match coding {
@@ -344,10 +344,10 @@ index cdd866aa..06ee7e1d 100644
          let ahead = if self.lease.accounted() == 0 {
              Bytes::from(self.buf)
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index c6c1234c..9516b4a1 100644
+index b46d8f1c..3eca9c14 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -421,9 +421,20 @@ impl MitmEngine {
+@@ -425,9 +425,20 @@ impl MitmEngine {
              .script_pool
              .configure(limits.script_memory as usize, limits.script_concurrency);
          shared.jq.slots.set_limit(limits.script_concurrency);
@@ -371,7 +371,7 @@ index c6c1234c..9516b4a1 100644
          let core = Arc::new(Core {
              section: Section::of(config.decrypt_tls, &config.ca_fingerprint),
              config,
-@@ -643,8 +654,9 @@ async fn read_hello(
+@@ -647,8 +658,9 @@ async fn read_hello(
      match timeout_at(deadline, peek_client_hello(peeker, served)).await {
          Ok(Ok(hello)) => Some(hello),
          Ok(Err(err)) => {
@@ -443,7 +443,7 @@ index 060635ef..e196cb45 100644
          }
          granted
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index f271ce67..2635ac70 100644
+index c3aeeb04..375189cc 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
 @@ -469,13 +469,13 @@ async fn timeout_frame_keeps_its_charge() {
@@ -476,7 +476,7 @@ index f271ce67..2635ac70 100644
      let collected = exchange
          .into_body(&HeaderMap::new())
          .collect()
-@@ -791,16 +795,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+@@ -893,16 +897,16 @@ async fn an_overflow_of_a_joined_body_sends_the_allocation_it_was_read_into() {
  
  #[test]
  fn upfront_reservation_never_takes_half_the_ios_pool() {
@@ -500,7 +500,7 @@ index f271ce67..2635ac70 100644
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -808,7 +812,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
+@@ -910,7 +914,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),
@@ -508,12 +508,12 @@ index f271ce67..2635ac70 100644
 +        16 << 10
      );
      assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
- }
+ 
 diff --git a/crates/mitm/src/script_tests.rs b/crates/mitm/src/script_tests.rs
-index 5e7d9cf3..759adbc7 100644
+index 26c5a908..213827ca 100644
 --- a/crates/mitm/src/script_tests.rs
 +++ b/crates/mitm/src/script_tests.rs
-@@ -857,7 +857,7 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
+@@ -891,7 +891,7 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
      };
      untouched(client.get("/p").await);
      let bodies = rig.mitm.engine().unwrap().core.shared.bodies.clone();

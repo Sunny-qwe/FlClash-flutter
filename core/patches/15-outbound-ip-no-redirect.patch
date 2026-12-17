@@ -12,7 +12,7 @@ index e3223fe6..7a049c94 100644
              "https://www.cloudflare.com/cdn-cgi/trace",
              "https://api.ip.sb/geoip",
 diff --git a/crates/engine/src/probe/fetch.rs b/crates/engine/src/probe/fetch.rs
-index 73d501bf..a4a6386d 100644
+index 133e1479..a0a4e0ba 100644
 --- a/crates/engine/src/probe/fetch.rs
 +++ b/crates/engine/src/probe/fetch.rs
 @@ -41,6 +41,9 @@ pub struct ProbeRequest {
@@ -33,7 +33,7 @@ index 73d501bf..a4a6386d 100644
              until: None,
          }
      }
-@@ -245,6 +249,7 @@ impl Prober {
+@@ -241,6 +245,7 @@ impl Prober {
  
      async fn exchange(&self, ctx: &Ctx, req: &ProbeRequest) -> Result<Head, Fail> {
          let mut hop = HopTarget::parse(&req.url)?;
@@ -41,7 +41,7 @@ index 73d501bf..a4a6386d 100644
          let mut headers = req.headers.clone();
          let mut method = req.method.clone();
          let mut body = Bytes::from(req.body.clone());
-@@ -258,6 +263,7 @@ impl Prober {
+@@ -254,6 +259,7 @@ impl Prober {
                  None
              } else {
                  redirect_target(&hop.url, parts.status, &parts.headers)
@@ -50,28 +50,35 @@ index 73d501bf..a4a6386d 100644
              let Some(next) = next else {
                  return Ok(Head {
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
-index 732f2344..60f78d5a 100644
+index 7f75cb98..1e932c91 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
-@@ -181,6 +181,10 @@ impl Prober {
+@@ -233,6 +233,9 @@ impl Prober {
          request.headers = vec![("User-Agent".to_string(), BROWSER_USER_AGENT.to_string())];
          request.timeout = timeout;
          request.max_body = MAX_BODY;
 +        // Echo sources are allowlisted by the controller. A source may redirect
-+        // within its own origin (the stamp then falls back to the global one),
-+        // but never to another (possibly local) host.
++        // within its own origin, but never to another (possibly local) host.
 +        request.same_origin_redirects_only = true;
-         (url, self.run_probe(ctx, request).await)
+         let result = self.run_probe(ctx, request).await?;
+         if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
+             return None;
+@@ -250,6 +253,7 @@ impl Prober {
+                 .map(|route| route_token(result.core_epoch, url, &route, Measured::now(self.born))),
+             reused: false,
+         })
++
      }
  }
+ 
 diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
-index d9af8614..dc078301 100644
+index 9f6b28fa..8671751e 100644
 --- a/crates/engine/src/probe/tests/outbound_ip.rs
 +++ b/crates/engine/src/probe/tests/outbound_ip.rs
-@@ -253,6 +253,28 @@ async fn the_chains_name_the_node_under_a_group() {
+@@ -345,3 +345,80 @@ async fn the_chains_name_the_node_under_a_group() {
+ 
      assert_eq!(answer.chains, ["node-of-group-x", "group-x"]);
  }
- 
 +#[tokio::test]
 +async fn an_echo_redirect_cannot_escape_the_source_allowlist() {
 +    let env = FakeEnv::new(&["node-a"]);
@@ -94,6 +101,58 @@ index d9af8614..dc078301 100644
 +    assert!(concord_common::sync::lock(&internal.requests).is_empty());
 +}
 +
- #[tokio::test]
- async fn redirected_answer_uses_the_global_version() {
-     let server = serve_fn(|req| {
++#[tokio::test]
++async fn redirected_answer_uses_the_global_version() {
++    let server = serve_fn(|req| {
++        if req.path == "/" {
++            Resp::status(302).header("Location", "/ip")
++        } else {
++            Resp::ok("203.0.113.7")
++        }
++    })
++    .await;
++    let env = FakeEnv::new(&[]);
++    env.set_stamp(7, 42);
++    let prober = env.prober();
++    let urls = urls(&[&server]);
++    let answer = lookup(&prober, "", &urls, 1000).await;
++    assert_eq!(answer.error, None);
++    assert_eq!(answer.core_epoch, 7);
++    assert_eq!(answer.route_version, 42);
++}
++
++#[tokio::test]
++async fn version_move_during_lookup_uses_starting_version() {
++    let env = FakeEnv::new(&["node-a"]);
++    env.set_stamp(7, 42);
++    let prober = env.prober();
++    let server = serve_fn(move |_| {
++        env.set_stamp(7, 43);
++        Resp::ok("203.0.113.7")
++    })
++    .await;
++    let answer = lookup(&prober, "node-a", &urls(&[&server]), 1000).await;
++    assert_eq!(answer.error, None);
++    assert_eq!(answer.core_epoch, 7);
++    assert_eq!(answer.route_version, 42);
++}
++
++#[tokio::test]
++async fn a_failed_redirect_makes_the_whole_race_uncertain() {
++    let env = FakeEnv::new(&[]);
++    env.set_stamp(7, 42);
++    let first = serve_fn(|req| {
++        if req.path == "/" {
++            Resp::status(302).header("Location", "/error")
++        } else {
++            Resp::status(503)
++        }
++    })
++    .await;
++    let second = serve_fn(|_| Resp::ok("203.0.113.9")).await;
++    let answer = lookup(&env.prober(), "", &urls(&[&first, &second]), 3000).await;
++    assert_eq!(answer.url, second.url(""));
++    assert_eq!(answer.core_epoch, 7);
++    assert_eq!(answer.route_version, 42);
++}
++

@@ -242,20 +242,19 @@ void main() {
   });
 
   group('config methods', () {
-    test('validateConfig reports the first issue', () async {
-      when(() => api.validateConfig('/path')).thenAnswer(
-        (_) async => const [
-          IssueInfo(message: 'bad'),
-          IssueInfo(message: 'worse'),
-        ],
+    test('validateConfig reports a config the Core cannot read', () async {
+      when(() => api.readConfig('/path')).thenThrow(
+        const CoreMethodException(code: 'rejected', message: 'bad'),
       );
 
       expect(await controller.validateConfig('/path'), 'bad');
-      verify(() => api.validateConfig('/path')).called(1);
+      verify(() => api.readConfig('/path')).called(1);
     });
 
-    test('validateConfig is null for a valid config', () async {
-      when(() => api.validateConfig('/path')).thenAnswer((_) async => const []);
+    test('validateConfig is null for a config the Core reads', () async {
+      when(
+        () => api.readConfig('/path'),
+      ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
 
       expect(await controller.validateConfig('/path'), isNull);
     });
@@ -267,7 +266,9 @@ void main() {
       setUp(() {
         dir = Directory.systemTemp.createTempSync('validate_profile_test');
         path = '${dir.path}/profile.yaml';
-        when(() => api.validateConfig(path)).thenAnswer((_) async => const []);
+        when(
+          () => api.readConfig(path),
+        ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
       });
 
       tearDown(() => dir.deleteSync(recursive: true));
@@ -315,11 +316,15 @@ void main() {
         setUp(() {
           File(path).writeAsStringSync('vmess://abc');
           var rewritten = false;
-          when(() => api.validateConfig(path)).thenAnswer(
-            (_) async => rewritten
-                ? const []
-                : const [IssueInfo(message: 'not a config')],
-          );
+          when(() => api.readConfig(path)).thenAnswer((_) async {
+            if (!rewritten) {
+              throw const CoreMethodException(
+                code: 'rejected',
+                message: 'not a config',
+              );
+            }
+            return const ConfigReadOutput(config: {});
+          });
           when(() => api.convertSubscription(path)).thenAnswer((_) async {
             rewritten = true;
             return [
@@ -360,10 +365,10 @@ void main() {
       addTearDown(() => home.deleteSync(recursive: true));
       await useAppPaths(home);
       String? validated;
-      when(() => api.validateConfig(any())).thenAnswer((invocation) async {
+      when(() => api.readConfig(any())).thenAnswer((invocation) async {
         validated = invocation.positionalArguments.single as String;
         expect(File(validated!).readAsStringSync(), 'a: 1');
-        return const [IssueInfo(message: 'bad')];
+        throw const CoreMethodException(code: 'rejected', message: 'bad');
       });
 
       expect(await controller.validateConfigWithData('a: 1'.codeUnits), 'bad');
