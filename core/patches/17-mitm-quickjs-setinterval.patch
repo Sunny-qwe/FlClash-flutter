@@ -1,13 +1,3 @@
-From 24523853745c98c8fed6b0e70d6d8b003f28dbbc Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:28 +0000
-Subject: [PATCH 17/31] 17-mitm-quickjs-setinterval.patch
-
----
- crates/mitm/src/quickjs/prelude.js | 24 ++++++++++++++++++------
- crates/mitm/src/quickjs/tests.rs   | 28 ++++++++++++++++++++++++++++
- 2 files changed, 46 insertions(+), 6 deletions(-)
-
 diff --git a/crates/mitm/src/quickjs/prelude.js b/crates/mitm/src/quickjs/prelude.js
 index 625542e6..a7609247 100644
 --- a/crates/mitm/src/quickjs/prelude.js
@@ -91,6 +81,3 @@ index 715d3989..f8558d99 100644
  #[test]
  fn bytes_copied_out_of_the_engine_are_those_of_the_view_alone() {
      let runtime = rquickjs::Runtime::new().unwrap();
--- 
-2.43.0
-

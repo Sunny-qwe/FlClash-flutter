@@ -1,11 +1,11 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 6d80da00..98c98482 100644
+index cd3dac5b..ff0cc830 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@ pub use config::Reload;
+@@ -38,7 +38,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "1a5fa602";
+ const CORE_PIN: &str = "fcc50791";
 -const PATCHES: &str = "01-31";
 +const PATCHES: &str = "01-32";
  

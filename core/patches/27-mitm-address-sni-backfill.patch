@@ -1,19 +1,8 @@
-From 50c00b4695db7ccc52746cce645058b115aa0f29 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:30 +0000
-Subject: [PATCH 27/31] 27-mitm-address-sni-backfill.patch
-
----
- crates/api/src/control.rs       |  2 +-
- crates/mitm/src/engine.rs       | 41 +++++++++++++-----
- crates/mitm/src/engine_tests.rs | 76 +++++++++++++++++++++++++++++++++
- 3 files changed, 108 insertions(+), 11 deletions(-)
-
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 18ccdd0e..cd3c79e2 100644
+index 13c25e05..83fc991f 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@ pub use config::Reload;
+@@ -38,7 +38,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
  const CORE_PIN: &str = "b7828ab3";
@@ -179,6 +168,3 @@ index fcb9b597..fdd60316 100644
  #[tokio::test]
  async fn marks_and_keeps_what_decrypting_a_client_refused() {
      let (_server, rig) = decrypting_rig().await;
--- 
-2.43.0
-

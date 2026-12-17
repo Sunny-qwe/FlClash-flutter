@@ -1,29 +1,5 @@
-From e6cd30e4b6201ac16dddab40a1c93e61096df157 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:25 +0000
-Subject: [PATCH 02/31] 02-packet-channel.patch
-
----
- crates/api/Cargo.toml           |   1 +
- crates/api/src/channels.rs      |  68 ++++++++++++
- crates/api/src/control.rs       |   8 ++
- crates/api/src/control/tun.rs   |  29 +++++
- crates/api/src/lib.rs           |   2 +
- crates/engine/src/engine/tun.rs |  40 ++++++-
- crates/ffi/src/abi.rs           |  56 ++++++++++
- crates/ffi/src/hub.rs           |  30 +++++
- crates/ffi/src/lib.rs           |   4 +-
- crates/proto/src/types/live.rs  |  12 +-
- crates/tun/src/channel.rs       | 187 ++++++++++++++++++++++++++++++++
- crates/tun/src/lib.rs           |   2 +
- crates/tun/src/runner.rs        |  30 +++++
- schema/api.json                 |  21 +++-
- 14 files changed, 485 insertions(+), 5 deletions(-)
- create mode 100644 crates/api/src/channels.rs
- create mode 100644 crates/tun/src/channel.rs
-
 diff --git a/crates/api/Cargo.toml b/crates/api/Cargo.toml
-index f4796add..778fc859 100644
+index 53253f19..3ae86a93 100644
 --- a/crates/api/Cargo.toml
 +++ b/crates/api/Cargo.toml
 @@ -19,6 +19,7 @@ debug = []
@@ -109,7 +85,7 @@ index 00000000..185103c4
 +    }
 +}
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 690d8774..aaa066bd 100644
+index 1679b251..48d0590b 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -16,6 +16,7 @@ use crate::stream::Subscription;
@@ -120,7 +96,7 @@ index 690d8774..aaa066bd 100644
  
  mod config;
  mod lifecycle;
-@@ -64,6 +65,7 @@ pub struct Control {
+@@ -65,6 +66,7 @@ pub struct Control {
      profile_source: Mutex<Option<PathBuf>>,
      #[cfg(unix)]
      fds: AdoptedFds,
@@ -128,7 +104,7 @@ index 690d8774..aaa066bd 100644
  }
  
  fn data_error(failure: Failure) -> ApiError {
-@@ -114,6 +116,7 @@ impl Control {
+@@ -115,6 +117,7 @@ impl Control {
                  profile_source: Mutex::new(None),
                  #[cfg(unix)]
                  fds: AdoptedFds::default(),
@@ -136,7 +112,7 @@ index 690d8774..aaa066bd 100644
              }
          })
      }
-@@ -160,6 +163,11 @@ impl Control {
+@@ -161,6 +164,11 @@ impl Control {
          &self.fds
      }
  
@@ -149,10 +125,10 @@ index 690d8774..aaa066bd 100644
          self.engine.shutdown().await;
      }
 diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
-index a5b93f5f..60676011 100644
+index 7e9182e2..63424733 100644
 --- a/crates/api/src/control/tun.rs
 +++ b/crates/api/src/control/tun.rs
-@@ -60,6 +60,35 @@ impl Control {
+@@ -61,6 +61,35 @@ impl Control {
                      ));
                  }
              }
@@ -186,10 +162,10 @@ index a5b93f5f..60676011 100644
 +                }
 +            }
          }
-         self.refresh();
          Ok(Empty {})
+     }
 diff --git a/crates/api/src/lib.rs b/crates/api/src/lib.rs
-index 757a5c7a..c336da1d 100644
+index dc6ac3f3..e1bfcb5b 100644
 --- a/crates/api/src/lib.rs
 +++ b/crates/api/src/lib.rs
 @@ -2,6 +2,7 @@
@@ -209,20 +185,21 @@ index 757a5c7a..c336da1d 100644
  pub use concord_engine::{
      ControllerCors, DelayTarget, IpCidr, RuleView, StatusRanges, TunPatch as ConfigTunUpdate,
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index ce57ee13..6db36415 100644
+index 9cb67c50..b543a6d7 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
-@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
- 
+@@ -7,8 +7,8 @@ use std::sync::{Arc, Weak};
  use concord_common::sync::lock;
+ use concord_config::tun::TunConfig;
  use concord_tun::{
--    Congestion, DeviceSource, Finished, SelfExclusion, StartError, Starting, TunOptions, TunRunner,
-+    ChannelDevice, Congestion, DeviceSource, Finished, SelfExclusion, StartError, Starting,
-+    TunOptions, TunRunner,
+-    Congestion, DeviceSource, Finished, Prefix, RedirectOptions, Refusal, SelfExclusion,
+-    StartError, Starting, TunOptions, TunRunner,
++    ChannelDevice, Congestion, DeviceSource, Finished, Prefix, RedirectOptions, Refusal,
++    SelfExclusion, StartError, Starting, TunOptions, TunRunner,
  };
  use tokio::task::JoinError;
  
-@@ -153,6 +154,43 @@ impl Engine {
+@@ -286,6 +286,51 @@ impl Engine {
              .unwrap_or_else(|_| Err(refused(Failure::core("engine task aborted"))))
      }
  
@@ -246,7 +223,15 @@ index ce57ee13..6db36415 100644
 +                slot.close().await;
 +                let (options, congestion) = vpn_options(&tun)?;
 +                let starting =
-+                    engine.begin_tun(&options, DeviceSource::Channel(device), congestion, None);
++                    engine.begin_tun(
++                        &options,
++                        DeviceSource::Channel(device),
++                        congestion,
++                        None,
++                        // A channel never redirects (iOS has no nftables route
++                        // sets), as on the inherited-descriptor path above.
++                        RouteSets::default(),
++                    );
 +                slot.admit(starting).await?;
 +            }
 +            if engine.running.load(Ordering::SeqCst) {
@@ -267,10 +252,10 @@ index ce57ee13..6db36415 100644
          let state = self.state.clone().lock_owned().await;
          let engine = Arc::clone(self);
 diff --git a/crates/ffi/src/abi.rs b/crates/ffi/src/abi.rs
-index bfd42143..2f862b40 100644
+index 8d2494f3..9e3b4899 100644
 --- a/crates/ffi/src/abi.rs
 +++ b/crates/ffi/src/abi.rs
-@@ -90,3 +90,59 @@ pub extern "C" fn concord_adopt_fd(fd: i32) -> u64 {
+@@ -97,3 +97,59 @@ pub extern "C" fn concord_adopt_fd(fd: i32) -> u64 {
      let fd = unsafe { OwnedFd::from_raw_fd(fd) };
      guarded(move || hub().map_or(0, |hub| hub.adopt_fd(fd)))
  }
@@ -331,7 +316,7 @@ index bfd42143..2f862b40 100644
 +    });
 +}
 diff --git a/crates/ffi/src/hub.rs b/crates/ffi/src/hub.rs
-index 7ca29a67..34545292 100644
+index 13710f56..2981efc4 100644
 --- a/crates/ffi/src/hub.rs
 +++ b/crates/ffi/src/hub.rs
 @@ -134,6 +134,36 @@ impl Hub {
@@ -610,7 +595,7 @@ index 00000000..838b396a
 +    }
 +}
 diff --git a/crates/tun/src/lib.rs b/crates/tun/src/lib.rs
-index 752ecdd2..431e49b8 100644
+index 34d38758..62aa54d7 100644
 --- a/crates/tun/src/lib.rs
 +++ b/crates/tun/src/lib.rs
 @@ -1,5 +1,6 @@
@@ -620,7 +605,7 @@ index 752ecdd2..431e49b8 100644
  mod device;
  mod dns;
  mod options;
-@@ -17,6 +18,7 @@ mod wintun;
+@@ -18,6 +19,7 @@ mod wintun;
  #[doc(hidden)]
  pub mod testing;
  
@@ -629,18 +614,18 @@ index 752ecdd2..431e49b8 100644
  pub use dns::{DnsHijack, DnsMatcher, DnsRuleError};
  pub use options::{IdRange, Prefix, TunOptions};
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index dc2f3c66..314e8e3f 100644
+index e83ed0c3..dbec9627 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
-@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
- use tokio::task::JoinHandle;
+@@ -9,6 +9,7 @@ use tokio::task::JoinHandle;
  use tokio_util::sync::CancellationToken;
  
+ use crate::AddressSets;
 +use crate::channel::ChannelDevice;
  use crate::device::{Device, Keeper, TunDevice};
  use crate::dns::{DnsHijack, DnsMatcher};
  use crate::options::TunOptions;
-@@ -48,6 +49,11 @@ pub enum DeviceSource {
+@@ -54,6 +55,11 @@ pub enum DeviceSource {
      /// The descriptor of an Android `VpnService` interface.
      #[cfg(unix)]
      Adopt(std::os::fd::OwnedFd),
@@ -652,7 +637,7 @@ index dc2f3c66..314e8e3f 100644
  }
  
  pub struct TunDeps {
-@@ -188,6 +194,7 @@ fn routes_on(source: &DeviceSource) -> Os {
+@@ -219,6 +225,7 @@ fn routes_on(source: &DeviceSource) -> Os {
          DeviceSource::Create => Os::current(),
          #[cfg(unix)]
          DeviceSource::Adopt(_) => Os::Other,
@@ -660,7 +645,7 @@ index dc2f3c66..314e8e3f 100644
      }
  }
  
-@@ -201,6 +208,9 @@ async fn open(
+@@ -232,6 +239,9 @@ async fn open(
          DeviceSource::Create => create_device(options).await,
          #[cfg(unix)]
          DeviceSource::Adopt(fd) => TunDevice::adopt(fd),
@@ -670,15 +655,17 @@ index dc2f3c66..314e8e3f 100644
      }
      .map_err(|err| failed(StartStep::Device, &err))?;
      let keeper = device
-@@ -413,6 +423,26 @@ async fn begin(
-     deps: TunDeps,
- ) -> Result<Live, StartError> {
-     let dns = dns_config(&options, &deps)?;
+@@ -532,6 +542,29 @@ async fn begin(
+     }
+     #[cfg(not(target_os = "linux"))]
+     settle_redirect(&mut options, os, || Ok(false))?;
 +    if let DeviceSource::Channel(device) = source {
 +        // No interface backs a channel: the name stays empty and the index 0,
 +        // as on the Android adopt path; routes are a no-op wherever no backend
 +        // claims the platform (iOS: NullBackend). The channel's rings are
 +        // Arc-held by both ends, so there is nothing for a keeper to hold.
++        // `settle_redirect` above already cleared any auto-redirect: a channel
++        // is `Os::Other`, never Linux.
 +        let iface = IfaceInfo {
 +            name: String::new(),
 +            index: 0,
@@ -689,6 +676,7 @@ index dc2f3c66..314e8e3f 100644
 +            .map_err(|err| failed(StartStep::Routes, &err))?;
 +        let platform = Platform {
 +            device_name: iface.name,
++            device_index: iface.index,
 +            backend,
 +            plan,
 +        };
@@ -698,10 +686,10 @@ index dc2f3c66..314e8e3f 100644
      bring_up(options, device, keeper, platform, deps, dns).await
  }
 diff --git a/schema/api.json b/schema/api.json
-index 30e572f3..954bb4ee 100644
+index be149318..09865626 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -5341,9 +5341,28 @@
+@@ -5385,9 +5385,28 @@
              "kind",
              "handle"
            ]
@@ -731,6 +719,3 @@ index 30e572f3..954bb4ee 100644
      },
      "MeshParams": {
        "type": "object",
--- 
-2.43.0
-

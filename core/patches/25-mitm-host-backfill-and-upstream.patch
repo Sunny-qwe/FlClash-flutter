@@ -1,23 +1,8 @@
-From 24afcb4c22ea361a403bfcecdd11ff59931f6d2a Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Wed, 16 Dec 2026 04:21:53 +0000
-Subject: [PATCH] 25-mitm-host-backfill-and-upstream.patch
-
----
- crates/api/src/control.rs     |  2 +-
- crates/dns/src/engine.rs      | 28 ++++++++++++++++++++++++
- crates/dns/src/enhance.rs     |  2 +-
- crates/dns/src/tests/mod.rs   | 26 ++++++++++++++++++++++
- crates/mitm/src/engine.rs     |  5 +++++
- crates/tunnel/src/flow.rs     | 41 +++++++++++++++++++++++++++++++++++
- crates/tunnel/src/upstream.rs | 16 +++++++++++++-
- 7 files changed, 117 insertions(+), 3 deletions(-)
-
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 6314cc14..260daa00 100644
+index aa208402..a8761f32 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@ pub use config::Reload;
+@@ -38,7 +38,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
  const CORE_PIN: &str = "b7828ab3";
@@ -27,10 +12,10 @@ index 6314cc14..260daa00 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 6cf0f381..a3ae9e91 100644
+index 84f82e3a..674416d3 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -359,6 +359,34 @@ impl Resolver {
+@@ -370,6 +370,34 @@ impl Resolver {
          version: IpVersion,
          initiator: Initiator,
          view: &Scope,
@@ -132,10 +117,10 @@ index 0b38716b..3544ab1e 100644
                  let retired = ca.retired().clone();
                  return Offer::Serve(Box::pin(async move {
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index b70dbc50..ebd2b6d2 100644
+index 040f30e1..7d2d8d71 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
-@@ -72,6 +72,15 @@ impl FlowState {
+@@ -85,6 +85,15 @@ impl FlowState {
          let mut state = FlowState::new(flow.meta.clone());
          if flow.sniffed {
              state.sniff_host = flow.host.clone();
@@ -151,7 +136,7 @@ index b70dbc50..ebd2b6d2 100644
          } else if flow.host.is_some() {
              state.host = flow.host.clone();
          }
-@@ -329,6 +338,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
+@@ -337,6 +346,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
              } else {
                  dns.hosts().search(&host, false)
              };
@@ -161,7 +146,7 @@ index b70dbc50..ebd2b6d2 100644
              flow.host = Some(host);
              if is_fake {
                  flow.dst_ip = None;
-@@ -427,6 +439,35 @@ mod tests {
+@@ -435,6 +447,35 @@ mod tests {
          assert_eq!(flow.remote_text(), "a.example:443");
      }
  
@@ -224,6 +209,3 @@ index e40192c3..698d9146 100644
          tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
          let record = record_of(&flow, &decision, &remote);
          let all_closed = || DialFailure {
--- 
-2.43.0
-

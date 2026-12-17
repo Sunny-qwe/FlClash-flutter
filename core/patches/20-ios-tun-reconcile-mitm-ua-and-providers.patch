@@ -1,20 +1,8 @@
-From 414b7765663b69c6d5d092ccd434f7804ed54fc9 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:29 +0000
-Subject: [PATCH 20/31] 20-ios-tun-reconcile-mitm-ua-and-providers.patch
-
----
- crates/engine/src/engine.rs                   |  2 +
- crates/engine/src/engine/mitm/fetch.rs        | 31 +++++++++++++-
- crates/engine/src/engine/reconcile.rs         |  4 +-
- crates/engine/src/resources/rule_providers.rs | 41 +++++++++++++++++--
- 4 files changed, 72 insertions(+), 6 deletions(-)
-
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 6f96bf8b..8bd90c1a 100644
+index 49f8a731..36eb5928 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
-@@ -598,6 +598,8 @@ impl Engine {
+@@ -646,6 +646,8 @@ impl Engine {
                  )
                  .await;
              engine.lifecycle_changed();
@@ -24,7 +12,7 @@ index 6f96bf8b..8bd90c1a 100644
          })
          .await?;
 diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
-index 537710c8..d78c1c8d 100644
+index e0ebcab8..9dc25c2a 100644
 --- a/crates/engine/src/engine/mitm/fetch.rs
 +++ b/crates/engine/src/engine/mitm/fetch.rs
 @@ -18,8 +18,22 @@ use super::super::disk;
@@ -49,17 +37,27 @@ index 537710c8..d78c1c8d 100644
 +
  type Fetched = Result<Spilled, FetchFailure>;
  
- #[derive(Clone)]
-@@ -205,7 +219,7 @@ impl ResourceStore {
-         let staging = self.home.join(staging_dir());
-         let mut downloads = Vec::with_capacity(urls.len());
-         for url in urls {
--            let request = rule_set_request(&url);
-+            let request = mitm_resource_request(&url);
-             let fetched = download_spilled_ok(&*self.fetcher, request, &self.home, &staging)
-                 .await
-                 .map_err(FetchFailure::of);
-@@ -300,6 +314,8 @@ impl ResourceStore {
+ /// One URL's answer, numbered as its request was sent.
+@@ -218,10 +232,14 @@ impl ResourceStore {
+                 state.next_request += 1;
+                 state.next_request
+             };
+-            let fetched =
+-                download_spilled_ok(&*self.fetcher, rule_set_request(&url), &self.home, &staging)
+-                    .await
+-                    .map_err(FetchFailure::of);
++            let fetched = download_spilled_ok(
++                &*self.fetcher,
++                mitm_resource_request(&url),
++                &self.home,
++                &staging,
++            )
++            .await
++            .map_err(FetchFailure::of);
+             downloads.push(Download {
+                 url,
+                 request,
+@@ -351,6 +369,8 @@ impl ResourceStore {
          }
          if installed {
              self.table.set_closed_capacity(job.mitm.capture_entries());
@@ -68,7 +66,7 @@ index 537710c8..d78c1c8d 100644
          }
          Ok(phase)
      }
-@@ -358,3 +374,16 @@ impl ResourceStore {
+@@ -409,3 +429,16 @@ impl ResourceStore {
          });
      }
  }
@@ -86,7 +84,7 @@ index 537710c8..d78c1c8d 100644
 +    }
 +}
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index 90f55898..f7293821 100644
+index 4bb05230..556395d4 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
 @@ -125,7 +125,7 @@ impl Engine {
@@ -98,7 +96,7 @@ index 90f55898..f7293821 100644
              self.reconcile_tun(applied).await;
          }
      }
-@@ -250,7 +250,7 @@ impl Engine {
+@@ -254,7 +254,7 @@ impl Engine {
          self.set_running(false);
          self.listeners.stop_all(&self.own).await;
          self.faults.set_listeners(Vec::new());
@@ -108,7 +106,7 @@ index 90f55898..f7293821 100644
              self.faults.set_tun(None);
          }
 diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
-index cfd2c5c0..76e29f1f 100644
+index b3bec27a..14b45eef 100644
 --- a/crates/engine/src/resources/rule_providers.rs
 +++ b/crates/engine/src/resources/rule_providers.rs
 @@ -30,8 +30,14 @@ use super::rule_cache;
@@ -126,7 +124,7 @@ index cfd2c5c0..76e29f1f 100644
  type Hash = [u8; 16];
  
  pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
-@@ -287,13 +293,23 @@ impl RuleProviders {
+@@ -292,13 +298,23 @@ impl RuleProviders {
          source: Arc<Payload>,
          compiled: Option<String>,
      ) -> Result<ParsedRuleSet, RuleLoadError> {
@@ -151,7 +149,7 @@ index cfd2c5c0..76e29f1f 100644
                  .with_bytes(read_limit, |bytes| {
                      let cached = compiled
                          .as_deref()
-@@ -310,7 +326,10 @@ impl RuleProviders {
+@@ -315,7 +331,10 @@ impl RuleProviders {
                      }
                  })
                  .map_err(RuleLoadError::from_io)?
@@ -163,7 +161,7 @@ index cfd2c5c0..76e29f1f 100644
          })
          .await?
      }
-@@ -576,6 +595,10 @@ impl RuleProviders {
+@@ -581,6 +600,10 @@ impl RuleProviders {
          tasks: &TaskTracker,
      ) {
          let loading = Arc::new(AtomicUsize::new(self.list.len()));
@@ -174,7 +172,7 @@ index cfd2c5c0..76e29f1f 100644
          if self.list.is_empty() {
              self.prune_compiled();
          }
-@@ -584,10 +607,19 @@ impl RuleProviders {
+@@ -589,10 +612,19 @@ impl RuleProviders {
              let stop = stop.clone();
              let answered = answered.clone();
              let loading = loading.clone();
@@ -195,7 +193,7 @@ index cfd2c5c0..76e29f1f 100644
                  }
              });
          }
-@@ -599,6 +631,7 @@ impl RuleProviders {
+@@ -604,6 +636,7 @@ impl RuleProviders {
          answered: &CancellationToken,
          loading: &AtomicUsize,
          stop: &CancellationToken,
@@ -203,7 +201,7 @@ index cfd2c5c0..76e29f1f 100644
      ) {
          let watch = match (&provider.def.source, &provider.path) {
              (RuleSource::File { .. }, Some(path)) => {
-@@ -608,6 +641,8 @@ impl RuleProviders {
+@@ -613,6 +646,8 @@ impl RuleProviders {
          };
          let report = |phase| self.report(provider, phase);
          let (fetch, initial) = {
@@ -212,6 +210,3 @@ index cfd2c5c0..76e29f1f 100644
              let load = self.initial(provider);
              tokio::pin!(load);
              tokio::select! {
--- 
-2.43.0
-

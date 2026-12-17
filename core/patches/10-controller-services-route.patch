@@ -1,31 +1,17 @@
-From 3204e60c3f8db0bd9e51104e5f6d957d0ffebe57 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:27 +0000
-Subject: [PATCH 10/31] 10-controller-services-route.patch
-
----
- crates/controller/src/routes.rs | 48 ++++++++++++++++++++++++++++++---
- 1 file changed, 44 insertions(+), 4 deletions(-)
-
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 8bc6b926..0fa8f574 100644
+index 013837d3..963f91e7 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -5,9 +5,10 @@ use std::time::Duration;
- use concord_api::{Control, ControlService, DelayTarget, Delivery, Origin, Reload};
+@@ -6,7 +6,7 @@ use concord_api::{Control, ControlService, DelayTarget, Delivery, Origin, Reload
  use concord_common::Tasks;
  use concord_proto::types::{
--    ConnectionCloseParams, CoreEvent, DelayRunEvent, DnsQueryParams, Empty, EventsWatchParams,
--    GeoUpdateParams, ProviderKind, ProviderNameParams, ProxySelectParams, ProxyStatesParams,
--    ResourceKind, ResourcePhase,
-+    ConfigPatchParams, ConnectionCloseParams, CoreEvent, DelayRunEvent, DelayRunParams,
-+    DelayTestParams, DnsQueryParams, Empty, EventsWatchParams, GeoUpdateParams, ProviderKind,
-+    ProviderNameParams, ProxySelectParams, ProxyStatesParams, ResourceKind, ResourcePhase,
-+    ServicesParams, TunPatch,
+     ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, ProviderKind, ProxySelectParams,
+-    ProxyStatesParams,
++    ProxyStatesParams, ServicesParams,
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -54,6 +55,7 @@ impl Routes {
+@@ -53,6 +53,7 @@ impl Routes {
                  stream::respond(request, values, &self.sessions)
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
@@ -33,7 +19,7 @@ index 8bc6b926..0fa8f574 100644
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -79,7 +81,7 @@ impl Routes {
+@@ -78,7 +79,7 @@ impl Routes {
              (
                  _,
                  []
@@ -42,7 +28,7 @@ index 8bc6b926..0fa8f574 100644
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
-@@ -100,6 +102,44 @@ impl Routes {
+@@ -99,6 +100,44 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  
@@ -87,6 +73,3 @@ index 8bc6b926..0fa8f574 100644
      async fn catalog(&self) -> Option<Catalog> {
          let groups = self.control.proxy_groups(Empty {}).await.ok()?;
          let states = self
--- 
-2.43.0
-

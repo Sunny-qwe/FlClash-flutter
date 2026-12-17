@@ -1,26 +1,8 @@
-From ad0cbe1f005f4c66730a4ae95f5d673842138448 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Wed, 16 Dec 2026 04:21:54 +0000
-Subject: [PATCH] 29-mitm-body-budget-admission.patch
-
----
- crates/api/src/control.rs        |   2 +-
- crates/mitm/src/body.rs          |  10 ++-
- crates/mitm/src/body_pool.rs     | 147 +++++++++++++++++++++++++++++--
- crates/mitm/src/body_tests.rs    |  10 +--
- crates/mitm/src/clienthello.rs   |   4 +
- crates/mitm/src/engine.rs        |  20 ++++-
- crates/mitm/src/engine_tests.rs  |   2 +-
- crates/mitm/src/forward.rs       |  26 +++---
- crates/mitm/src/forward_tests.rs |  28 +++---
- crates/mitm/src/script_tests.rs  |   2 +-
- 10 files changed, 208 insertions(+), 43 deletions(-)
-
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 6b9ce4bf..47b62983 100644
+index 97a9d778..a61a930f 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@ pub use config::Reload;
+@@ -38,7 +38,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
  const CORE_PIN: &str = "b7828ab3";
@@ -461,11 +443,11 @@ index 060635ef..e196cb45 100644
          }
          granted
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index c8225ab8..36e971a0 100644
+index f271ce67..2635ac70 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -435,13 +435,13 @@ async fn a_timeout_frame_keeps_its_charge_after_the_worker_and_body_end() {
-     .expect("timed-out jq thread exited");
+@@ -469,13 +469,13 @@ async fn timeout_frame_keeps_its_charge() {
+     assert!(tracker.is_empty());
      assert_eq!(
          tpool.used(),
 -        128,
@@ -481,7 +463,7 @@ index c8225ab8..36e971a0 100644
      drop(sent);
      assert_eq!(tpool.used(), 128);
      drop(frame);
-@@ -618,7 +618,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
+@@ -655,7 +655,11 @@ async fn body_lease_accounting_and_multiframe_rewritten_without_precopy() {
      };
      let ptr = data.as_ptr();
      assert_eq!(&data[..], b"alpha BETA gamma");
@@ -494,7 +476,7 @@ index c8225ab8..36e971a0 100644
      let collected = exchange
          .into_body(&HeaderMap::new())
          .collect()
-@@ -754,16 +758,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
+@@ -791,16 +795,16 @@ async fn a_jq_rewrite_waits_for_room_for_its_parse_tree() {
  
  #[test]
  fn upfront_reservation_never_takes_half_the_ios_pool() {
@@ -518,7 +500,7 @@ index c8225ab8..36e971a0 100644
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -771,7 +775,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
+@@ -808,7 +812,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),
@@ -540,6 +522,3 @@ index 5e7d9cf3..759adbc7 100644
      let started = std::time::Instant::now();
      untouched(client.get("/p").await);
      assert!(
--- 
-2.43.0
-

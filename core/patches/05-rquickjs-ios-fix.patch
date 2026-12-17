@@ -1,12 +1,3 @@
-From 2a6679e899caae83c16e90f1f53a370d779496e8 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:26 +0000
-Subject: [PATCH 05/31] 05-rquickjs-ios-fix.patch
-
----
- crates/mitm/Cargo.toml | 11 +++++++++++
- 1 file changed, 11 insertions(+)
-
 diff --git a/crates/mitm/Cargo.toml b/crates/mitm/Cargo.toml
 index de8a5b52..b41f9a7d 100644
 --- a/crates/mitm/Cargo.toml
@@ -29,6 +20,3 @@ index de8a5b52..b41f9a7d 100644
  [dev-dependencies]
  concord-test-support = { workspace = true }
  tokio = { workspace = true, features = ["full", "test-util"] }
--- 
-2.43.0
-

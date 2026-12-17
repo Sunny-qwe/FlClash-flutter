@@ -1,19 +1,8 @@
-From 7ac9d28dd15b689c6c7b8f224781a88c70d7b56b Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:27 +0000
-Subject: [PATCH 08/31] 08-quic-ipv4-fallback.patch
-
----
- crates/dns/src/dialer.rs | 16 ++++++++--------
- crates/dns/src/doh3.rs   | 22 ++++++++++++++++++----
- crates/dns/src/doq.rs    | 22 ++++++++++++++++++----
- 3 files changed, 44 insertions(+), 16 deletions(-)
-
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index bb8144c9..26e89eef 100644
+index 676e2383..bbf8535a 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
-@@ -401,17 +401,17 @@ impl Connector {
+@@ -413,17 +413,17 @@ impl Connector {
          Err(last)
      }
  
@@ -117,6 +106,3 @@ index fe140809..fa704fce 100644
          let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
              quinn::EndpointConfig::default(),
              None,
--- 
-2.43.0
-

@@ -1,15 +1,5 @@
-From dd1d8a54ee8b8751973b8329e2579887f517938d Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:28 +0000
-Subject: [PATCH 16/31] 16-engine-general-test-result-adaptation.patch
-
----
- crates/engine/src/engine/commit_tests.rs | 2 +-
- crates/engine/src/engine/tests.rs        | 6 +++---
- 2 files changed, 4 insertions(+), 4 deletions(-)
-
 diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine/commit_tests.rs
-index d1b05854..f1066003 100644
+index e5865cac..58e50d0b 100644
 --- a/crates/engine/src/engine/commit_tests.rs
 +++ b/crates/engine/src/engine/commit_tests.rs
 @@ -124,7 +124,7 @@ async fn a_setup_ticketed_before_a_restart_is_refused_after_it() {
@@ -22,7 +12,7 @@ index d1b05854..f1066003 100644
      );
      engine.shutdown().await;
 diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
-index 4cd80e61..c47b4453 100644
+index 543ea6f0..4b559620 100644
 --- a/crates/engine/src/engine/tests.rs
 +++ b/crates/engine/src/engine/tests.rs
 @@ -459,7 +459,7 @@ async fn a_core_that_owns_its_profile_keeps_running_the_one_a_rejected_profile_w
@@ -52,6 +42,3 @@ index 4cd80e61..c47b4453 100644
      assert!(!other.path().join("config.yaml").exists());
      engine.shutdown().await;
  }
--- 
-2.43.0
-

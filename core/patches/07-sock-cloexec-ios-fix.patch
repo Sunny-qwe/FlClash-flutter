@@ -1,12 +1,3 @@
-From 308c3d1ab877a95bb7fd44ac5f7fa076dd56b174 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:26 +0000
-Subject: [PATCH 07/31] 07-sock-cloexec-ios-fix.patch
-
----
- bins/ios/src/bridge.rs | 19 ++++++++++---------
- 1 file changed, 10 insertions(+), 9 deletions(-)
-
 diff --git a/bins/ios/src/bridge.rs b/bins/ios/src/bridge.rs
 index 594ba1e6..a356c7b0 100644
 --- a/bins/ios/src/bridge.rs
@@ -37,6 +28,3 @@ index 594ba1e6..a356c7b0 100644
      if made != 0 {
          return -1;
      }
--- 
-2.43.0
-

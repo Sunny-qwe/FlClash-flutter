@@ -1,12 +1,3 @@
-From c2e81fecdaf57bf2a1d2db8226d30f6ee5768fee Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:29 +0000
-Subject: [PATCH 23/31] 23-fix-android-test-general-unwrap.patch
-
----
- crates/engine/tests/e2e/inbounds.rs | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
-
 diff --git a/crates/engine/tests/e2e/inbounds.rs b/crates/engine/tests/e2e/inbounds.rs
 index 23fafe4c..4d98761a 100644
 --- a/crates/engine/tests/e2e/inbounds.rs
@@ -20,6 +11,3 @@ index 23fafe4c..4d98761a 100644
      let mut stream = socks_connect(rig.mixed, echo).await.unwrap();
      round_trip(&mut stream).await;
      rig.engine.shutdown().await;
--- 
-2.43.0
-

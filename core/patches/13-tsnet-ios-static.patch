@@ -1,27 +1,13 @@
-From 7787328de558032b5258680f7eb99d87ec2737b4 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:27 +0000
-Subject: [PATCH 13/31] 13-tsnet-ios-static.patch
-
----
- crates/tsnet/Cargo.toml         |  8 +++-
- crates/tsnet/build.rs           | 41 ++++++++++++++++++++
- crates/tsnet/src/lib.rs         | 31 ++++++++++++++-
- crates/tsnet/src/static_link.rs | 69 +++++++++++++++++++++++++++++++++
- 4 files changed, 145 insertions(+), 4 deletions(-)
- create mode 100644 crates/tsnet/src/static_link.rs
-
 diff --git a/crates/tsnet/Cargo.toml b/crates/tsnet/Cargo.toml
-index 5e4487e4..34f0bf97 100644
+index b9021afe..b1815c00 100644
 --- a/crates/tsnet/Cargo.toml
 +++ b/crates/tsnet/Cargo.toml
-@@ -16,11 +16,15 @@ test-support = ["dep:tempfile"]
- 
+@@ -17,10 +17,15 @@ test-support = ["dep:tempfile"]
  [dependencies]
  concord-common = { workspace = true, features = ["io"] }
+ concord-dylib = { workspace = true }
 -concord-platform = { workspace = true }
  libloading = { workspace = true }
--sha2 = { workspace = true }
  tempfile = { workspace = true, optional = true }
  thiserror = { workspace = true }
 +
@@ -97,7 +83,7 @@ index 0a7c226c..9c133869 100644
 +    println!("cargo:rustc-link-arg=Security");
 +}
 diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
-index f4a8b386..e31f867e 100644
+index 9536b5c6..10007baf 100644
 --- a/crates/tsnet/src/lib.rs
 +++ b/crates/tsnet/src/lib.rs
 @@ -12,6 +12,7 @@ use std::ffi::{c_char, c_void};
@@ -108,12 +94,10 @@ index f4a8b386..e31f867e 100644
  use std::path::PathBuf;
  use std::sync::{Arc, OnceLock};
  use std::time::Duration;
-@@ -20,15 +21,18 @@ use concord_common::{IpVersion, RawSocket};
+@@ -20,14 +21,16 @@ use concord_common::{IpVersion, RawSocket};
  
  mod host;
  mod rx_ring;
-+#[cfg(not(target_os = "ios"))]
- mod stage;
 -#[cfg(feature = "test-support")]
 +#[cfg(target_os = "ios")]
 +mod static_link;
@@ -129,7 +113,7 @@ index f4a8b386..e31f867e 100644
  pub use test_support::{
      StubFfiHooks, clear_stub_library_hooks, install_stub_library, take_wakes, test_waker, wait_wake,
  };
-@@ -58,6 +62,8 @@ const IO_WRITE: i32 = 2;
+@@ -57,6 +60,8 @@ const IO_WRITE: i32 = 2;
  
  #[cfg(any(target_os = "linux", target_os = "android"))]
  pub const LIBRARY_NAME: &str = "libconcord_tsnet.so";
@@ -138,7 +122,7 @@ index f4a8b386..e31f867e 100644
  #[cfg(target_os = "macos")]
  pub const LIBRARY_NAME: &str = "libconcord_tsnet.dylib";
  #[cfg(windows)]
-@@ -65,6 +71,7 @@ pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
+@@ -64,6 +69,7 @@ pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
  #[cfg(not(any(
      target_os = "linux",
      target_os = "android",
@@ -146,15 +130,15 @@ index f4a8b386..e31f867e 100644
      target_os = "macos",
      windows
  )))]
-@@ -126,6 +133,7 @@ pub struct Library {
- static LOADED: OnceLock<Result<Library, LoadError>> = OnceLock::new();
+@@ -136,6 +142,7 @@ const SPEC: concord_dylib::Spec = concord_dylib::Spec {
+ };
  
  /// Elevated, only paths beside the core remain, which on macOS its caller can still redirect.
 +#[cfg(not(target_os = "ios"))]
  fn candidates(elevated: bool) -> Vec<PathBuf> {
      let mut out = Vec::new();
      if let Some(path) = std::env::var_os("CONCORD_TSNET_LIB").filter(|_| !elevated) {
-@@ -166,6 +174,22 @@ impl Library {
+@@ -176,6 +183,22 @@ impl Library {
  
      /// Runs once; a library that fails its check is not replaced by another candidate.
      fn load() -> Result<Library, LoadError> {
@@ -176,8 +160,8 @@ index f4a8b386..e31f867e 100644
 +    fn load_dynamic() -> Result<Library, LoadError> {
          let mut causes = Vec::new();
          let elevated = concord_platform::is_setuid_elevated();
-         let loaded =
-@@ -193,6 +217,7 @@ impl Library {
+         let loaded = candidates(elevated).into_iter().find_map(|path| {
+@@ -205,6 +228,7 @@ impl Library {
          result
      }
  
@@ -185,15 +169,15 @@ index f4a8b386..e31f867e 100644
      fn bind(lib: &libloading::Library) -> Result<Bound, LoadError> {
          // SAFETY: each symbol is looked up with the signature `go/cts.h` and `go/main.go`
          // export it with, checked against the ABI version and RX ring layout below.
-@@ -283,6 +308,7 @@ struct Bound {
+@@ -295,6 +319,7 @@ struct Bound {
  }
  
  impl Bound {
 +    #[cfg(not(target_os = "ios"))]
-     fn into_library(self, lib: libloading::Library) -> Library {
+     fn into_library(self, lib: concord_dylib::Library) -> Library {
          self.with_optional_lib(Some(lib))
      }
-@@ -309,6 +335,7 @@ impl Bound {
+@@ -321,6 +346,7 @@ impl Bound {
  /// Binds a loaded library, and keeps it loaded when it does not fit: loading started its Go
  /// runtime, whose threads run its code from then on. Go marks an ELF c-shared library nodelete,
  /// but a DLL or dylib would be unmapped under them.
@@ -276,6 +260,3 @@ index 00000000..e946af9a
 +        }),
 +    }
 +}
--- 
-2.43.0
-

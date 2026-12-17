@@ -1,35 +1,8 @@
-From ace040930df4019fc3bad8a5f6481a053270d89a Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:25 +0000
-Subject: [PATCH 01/31] 01-bins-ios.patch
-
----
- Cargo.toml               |   1 +
- bins/ios/Cargo.toml      |  38 +++++++++++
- bins/ios/README.md       |  50 ++++++++++++++
- bins/ios/concord_ios.h   | 116 +++++++++++++++++++++++++++++++
- bins/ios/src/abi.rs      |  46 +++++++++++++
- bins/ios/src/bridge.rs   | 144 +++++++++++++++++++++++++++++++++++++++
- bins/ios/src/core.rs     |  87 +++++++++++++++++++++++
- bins/ios/src/lib.rs      |  38 +++++++++++
- bins/ios/src/log.rs      |  12 ++++
- bins/ios/src/platform.rs |  68 ++++++++++++++++++
- 10 files changed, 600 insertions(+)
- create mode 100644 bins/ios/Cargo.toml
- create mode 100644 bins/ios/README.md
- create mode 100644 bins/ios/concord_ios.h
- create mode 100644 bins/ios/src/abi.rs
- create mode 100644 bins/ios/src/bridge.rs
- create mode 100644 bins/ios/src/core.rs
- create mode 100644 bins/ios/src/lib.rs
- create mode 100644 bins/ios/src/log.rs
- create mode 100644 bins/ios/src/platform.rs
-
 diff --git a/Cargo.toml b/Cargo.toml
-index 3b625f80..a683e7ad 100644
+index 68323749..d810264b 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -30,6 +30,7 @@ members = [
+@@ -33,6 +33,7 @@ members = [
      "crates/test-support",
      "bins/desktop",
      "bins/android",
@@ -690,6 +663,3 @@ index 00000000..b2f9e3f9
 +        self.pressure.should_block()
 +    }
 +}
--- 
-2.43.0
-

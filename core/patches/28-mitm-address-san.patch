@@ -1,20 +1,8 @@
-From ad92d289a4a1572c87d4cacd245d1a771c3b2dd7 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:30 +0000
-Subject: [PATCH 28/31] 28-mitm-address-san.patch
-
----
- crates/api/src/control.rs       |   2 +-
- crates/mitm/src/ca.rs           | 167 +++++++++++++++++++++++---------
- crates/mitm/src/engine.rs       |  46 +++++++--
- crates/mitm/src/engine_tests.rs |  37 ++++++-
- 4 files changed, 189 insertions(+), 63 deletions(-)
-
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index cd3c79e2..6b9ce4bf 100644
+index 83fc991f..97a9d778 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,7 +37,7 @@ pub use config::Reload;
+@@ -38,7 +38,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
  const CORE_PIN: &str = "b7828ab3";
@@ -584,6 +572,3 @@ index fdd60316..85f4b0c1 100644
      let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
      let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
          .await
--- 
-2.43.0
-

@@ -1,12 +1,3 @@
-From e67821630582513ea76c90393e700413c3730b1d Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:27 +0000
-Subject: [PATCH 09/31] 09-ios-resident-memory.patch
-
----
- crates/platform/src/mem.rs | 23 +++++++++++++++++++++++
- 1 file changed, 23 insertions(+)
-
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
 index dc483bce..10bd09ef 100644
 --- a/crates/platform/src/mem.rs
@@ -48,6 +39,3 @@ index dc483bce..10bd09ef 100644
      windows
  )))]
  pub fn resident_memory() -> u64 {
--- 
-2.43.0
-

@@ -1,12 +1,3 @@
-From 456eed5567230de4e962ce28c427a63d926f5bc7 Mon Sep 17 00:00:00 2001
-From: t <a@b.c>
-Date: Mon, 14 Dec 2026 08:15:26 +0000
-Subject: [PATCH 03/31] 03-tun-wrap-ios-fix.patch
-
----
- crates/tun/src/device/mod.rs | 11 +++++++++--
- 1 file changed, 9 insertions(+), 2 deletions(-)
-
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
 index 25d0f8d1..c386ef32 100644
 --- a/crates/tun/src/device/mod.rs
@@ -30,6 +21,3 @@ index 25d0f8d1..c386ef32 100644
          let (name, index) = (String::new(), None);
          TunDevice {
              inner: DeviceIo::Tokio(inner),
--- 
-2.43.0
-
