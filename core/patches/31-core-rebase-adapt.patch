@@ -390,6 +390,22 @@ index 7789d823..7359d73a 100644
  
      /// TUN stack packet counters, if a runner is up. Lock-free: a
      /// `try_lock` on the runner slot, so a reconcile holding the slot
+diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
+index 8671751e..26ee9135 100644
+--- a/crates/engine/src/probe/tests/outbound_ip.rs
++++ b/crates/engine/src/probe/tests/outbound_ip.rs
+@@ -66,8 +66,10 @@ async fn an_answer_reached_through_a_redirect_offers_nothing_to_reuse() {
+ 
+     let direct = lookup(&prober, "node-a", &urls(&[&end]), 4000).await;
+     assert!(direct.route.is_some(), "{direct:?}");
++    // iOS patch 15: echo sources are allowlisted, so a redirect to another
++    // origin is refused outright rather than followed without a route.
+     let followed = lookup(&prober, "node-a", &urls(&[&start]), 4000).await;
+-    assert_eq!(followed.body, "ip=203.0.113.7", "{followed:?}");
++    assert_eq!(followed.error, Some("failed"), "{followed:?}");
+     assert_eq!(followed.route, None);
+ }
+ 
 diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
 index f0e83142..6f4b6e0d 100644
 --- a/crates/engine/tests/state_changes.rs
