@@ -175,7 +175,7 @@ class ProfilesAction extends _$ProfilesAction {
       ref.read(profilesProvider.notifier).put(newProfile);
       unawaited(
         maybeNotifySubscriptionAlert(
-          profileName: newProfile.label ?? '',
+          profileName: newProfile.label,
           info: newProfile.subscriptionInfo,
         ),
       );
@@ -199,7 +199,7 @@ class ProfilesAction extends _$ProfilesAction {
     } catch (error) {
       unawaited(
         maybeNotifySubscriptionAlert(
-          profileName: profile.label ?? '',
+          profileName: profile.label,
           failureError: compactError(error),
         ),
       );
