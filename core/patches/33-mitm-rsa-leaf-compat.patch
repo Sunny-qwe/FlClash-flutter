@@ -1,0 +1,56 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 5d998c16..ef58c7aa 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -38,7 +38,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "3eb1c487";
+-const PATCHES: &str = "01-32";
++const PATCHES: &str = "01-33";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
+index 11a3a47a..89f92950 100644
+--- a/crates/mitm/src/ca.rs
++++ b/crates/mitm/src/ca.rs
+@@ -12,7 +12,7 @@ use concord_platform::HomeDir;
+ use rand::Rng;
+ use rcgen::{
+     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+-    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256, RsaKeySize, SanType,
++    Issuer, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256, RsaKeySize, SanType,
+     SerialNumber,
+ };
+ use rustls::ServerConfig;
+@@ -372,7 +372,10 @@ impl Ca {
+         params.serial_number = Some(random_serial());
+         params.not_before = (now - BACKDATE).max(self.not_before);
+         params.not_after = (now + LEAF_VALIDITY).min(self.not_after);
+-        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
++        params.key_usages = vec![
++            KeyUsagePurpose::DigitalSignature,
++            KeyUsagePurpose::KeyEncipherment,
++        ];
+         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+         params.is_ca = IsCa::ExplicitNoCa;
+         params.use_authority_key_identifier_extension = true;
+@@ -396,7 +399,7 @@ impl Ca {
+         let der = certificate.der().clone();
+         Ok(Leaf {
+             certified: Arc::new(CertifiedKey::new(
+-                vec![der.clone()],
++                vec![der.clone(), self.cert_der.clone()],
+                 self.leaf_key.signing.clone(),
+             )),
+             der,
+@@ -478,7 +481,7 @@ fn parse_ca(cert_pem: &str, key_pem: &str) -> Result<Ca, CaError> {
+     }
+     let issuer = Issuer::from_ca_cert_der(&cert_der, key)
+         .map_err(|err| CaError::invalid(err.to_string()))?;
+-    let leaf_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
++    let leaf_pair = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)
+         .map_err(|err| CaError::invalid(err.to_string()))?;
+     let leaf_der = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(leaf_pair.serialize_der()));
+     let signing = aws_lc_rs::sign::any_supported_type(&leaf_der)
