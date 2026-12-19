@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import NetworkExtension
 import os
+import UserNotifications
 
 // PacketTunnelProvider — Network Extension entry point.
 //
@@ -448,6 +449,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let memoryShedWatermarkBytes: UInt64 = 55 * 1_048_576
     private let memoryShedCooldownSeconds: TimeInterval = 30
     private var lastMemoryShedAt: Date?
+    private var notificationCooldowns: [String: Date] = [:]
+    private var lastNotifiedMeshState: String?
 
     private struct PendingRequest {
         /// The app's original request id, if this request came from
@@ -1155,6 +1158,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     bootOptions: boot.options)
                 try await self.startRPCMailbox()
                 self.recordStartup("running")
+                self.postLocalNotification(
+                    category: "vpnConnection",
+                    title: "FlClash",
+                    body: "VPN 已连接"
+                )
                 completionHandler(nil)
             } catch {
                 // Boot failed: tear down whatever got started so a retry
@@ -1170,6 +1178,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 Self.log.error("startTunnel failed: \(error.localizedDescription, privacy: .public)")
                 self.recordStartup("startup-failed", error: error)
+                self.postLocalNotification(
+                    category: "vpnError",
+                    title: "FlClash 启动失败",
+                    body: error.localizedDescription
+                )
                 completionHandler(error)
             }
         }
@@ -1841,6 +1854,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         isStopping = true
+        if reason != .userInitiated && reason != .none && reason != .superceded {
+            postLocalNotification(
+                category: "vpnError",
+                title: "FlClash VPN 意外断开",
+                body: "系统停止原因代码：\(reason.rawValue)"
+            )
+        } else {
+            postLocalNotification(
+                category: "vpnConnection",
+                title: "FlClash",
+                body: "VPN 已断开"
+            )
+        }
         let stopError = NSError(domain: "NEProviderStopReason", code: reason.rawValue,
                                 userInfo: [NSLocalizedDescriptionKey: "系统停止原因：\(reason.rawValue)"])
         recordStartup("stopped", error: stopError)
@@ -2598,6 +2624,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             for item in items {
                 guard let entry = item as? [String: Any] else { continue }
                 eventBuffer.append(entry)
+                if (entry["type"] as? String) == "scriptNotification" {
+                    let title = (entry["title"] as? String) ?? ""
+                    let subtitle = (entry["subtitle"] as? String) ?? ""
+                    let body = (entry["body"] as? String) ?? ""
+                    let url = (entry["url"] as? String) ?? ""
+                    let script = (entry["script"] as? String) ?? "MITM 脚本"
+                    postLocalNotification(
+                        category: "scriptNotification",
+                        title: title.isEmpty ? script : title,
+                        subtitle: subtitle,
+                        body: body,
+                        url: url
+                    )
+                }
             }
             trimBuffer(&eventBuffer)
             markSnapshotDirty("events")
@@ -2610,6 +2650,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // Each event is a full MeshStatus; keep the newest.
             if let last = items.last {
                 writeSnapshot(name: "mesh", data: last)
+                if let status = last as? [String: Any],
+                   let state = status["state"] as? String,
+                   state != lastNotifiedMeshState {
+                    lastNotifiedMeshState = state
+                    notifyMeshState(state: state, status: status)
+                }
             }
         }
         // Refill one unit of credit per batch consumed; without this
@@ -2990,6 +3036,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             self.watchdogTimer?.cancel()
                             self.watchdogTimer = nil
                             Self.log.error("watchdog: core unresponsive, cancelling tunnel so On-Demand restarts it")
+                            self.postLocalNotification(
+                                category: "vpnError",
+                                title: "FlClash 核心无响应",
+                                body: "看门狗探测连续失败，VPN 已自动断开"
+                            )
                             self.cancelTunnelWithError(TunnelSetupError.rpcFailed("核心无响应（看门狗：core.stats 探测连续两次失败）"))
                         }
                     }
@@ -3026,6 +3077,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.logBuffer.removeAll()
                 self.dnsBuffer.removeAll()
                 self.eventBuffer.removeAll()
+                if level >= 3 {
+                    let mb = self.residentMemoryBytes().map { $0 / 1_048_576 } ?? 0
+                    let detail = mb > 0
+                        ? "当前扩展内存约 \(mb) MB（接近 iOS 50 MB 上限），核心已自动降载保护。"
+                        : "扩展内存接近 iOS 50 MB 上限，核心已自动降载保护。"
+                    self.postLocalNotification(
+                        category: "memoryWarning",
+                        title: "FlClash 内存高压预警",
+                        body: detail,
+                        cooldownKey: "memoryWarning",
+                        cooldownSeconds: 300
+                    )
+                }
             } else {
                 Self.log.info("memory pressure returned to normal; notifying core.setPressure(0)")
             }
@@ -3050,6 +3114,77 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         source.resume()
         memoryPressureSource = source
+    }
+
+    private func notifyMeshState(state: String, status: [String: Any]) {
+        let name = (status["name"] as? String) ?? ""
+        let error = (status["error"] as? String) ?? ""
+        switch state {
+        case "needsLogin":
+            postLocalNotification(
+                category: "tailscaleStatus",
+                title: "Tailscale 需要登录",
+                body: "请打开 FlClash 完成 Tailscale 浏览器授权登录"
+            )
+        case "needsApproval":
+            postLocalNotification(
+                category: "tailscaleStatus",
+                title: "Tailscale 等待审批",
+                body: "当前设备正在等待 Tailnet 管理员批准加入"
+            )
+        case "running":
+            postLocalNotification(
+                category: "tailscaleStatus",
+                title: "Tailscale 已连接",
+                body: name.isEmpty ? "Tailnet 已就绪" : "已接入 \(name)"
+            )
+        case "failed":
+            postLocalNotification(
+                category: "tailscaleStatus",
+                title: "Tailscale 连接失败",
+                body: error.isEmpty ? "请打开 FlClash 查看 Tailscale 状态" : error
+            )
+        default:
+            break
+        }
+    }
+
+    private func postLocalNotification(
+        category: String,
+        title: String,
+        subtitle: String = "",
+        body: String,
+        url: String = "",
+        cooldownKey: String? = nil,
+        cooldownSeconds: TimeInterval = 0
+    ) {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID),
+              let data = try? Data(contentsOf: container.appendingPathComponent("notification-settings.json")),
+              let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (settings["enabled"] as? Bool) == true,
+              (settings[category] as? Bool) == true else {
+            return
+        }
+        if let key = cooldownKey, cooldownSeconds > 0 {
+            let now = Date()
+            if let last = notificationCooldowns[key], now.timeIntervalSince(last) < cooldownSeconds {
+                return
+            }
+            notificationCooldowns[key] = now
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title.isEmpty ? "FlClash" : title
+        if !subtitle.isEmpty { content.subtitle = subtitle }
+        content.body = body
+        content.sound = .default
+        if !url.isEmpty { content.userInfo = ["url": url] }
+        let request = UNNotificationRequest(
+            identifier: "flclash.ext.\(category).\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
     /// Local buffer-trimming watermark guard (runs on coreQueue from

@@ -195,6 +195,17 @@ class Preferences {
   static const defaultLocalDevLoopbackAddress = '10.7.0.1';
   static const _localDevLoopbackEnabledKey = 'ios_local_dev_loopback_enabled';
   static const _localDevLoopbackAddressKey = 'ios_local_dev_loopback_address';
+  static const _notificationSettingsKey = 'ios_notification_settings';
+
+  Future<String?> getNotificationSettingsJson() async {
+    final sharedPreferencesIns = await _store.value;
+    return sharedPreferencesIns?.getString(_notificationSettingsKey);
+  }
+
+  Future<void> setNotificationSettingsJson(String raw) async {
+    final sharedPreferencesIns = await _store.value;
+    await sharedPreferencesIns?.setString(_notificationSettingsKey, raw);
+  }
 
   Future<bool> getLocalDevLoopbackEnabled() async {
     final sharedPreferencesIns = await _store.value;

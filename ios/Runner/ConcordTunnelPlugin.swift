@@ -4,6 +4,7 @@ import CoreLocation
 import JavaScriptCore
 import NetworkExtension
 import Security
+import UserNotifications
 
 /// Bridges Dart's `Service` (lib/plugins/service.dart) to iOS.
 ///
@@ -186,6 +187,14 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
       OnDemandManager.handleSetOnDemand(call, result: result)
     case "syncConfig":
       handleSyncConfig(call, result: result)
+    case "requestNotificationPermission":
+      handleRequestNotificationPermission(result: result)
+    case "getNotificationPermission":
+      handleGetNotificationPermission(result: result)
+    case "saveNotificationSettings":
+      handleSaveNotificationSettings(call, result: result)
+    case "postLocalNotification":
+      handlePostLocalNotification(call, result: result)
     case "start":
       commandRevision = call.arguments as? Int ?? commandRevision + 1
       startRequested = true
@@ -661,6 +670,89 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
         options: .atomic)
     } catch {
       NSLog("[ConcordTunnelPlugin] tunnel.json write failed: \(error.localizedDescription)")
+    }
+  }
+
+  private func handleRequestNotificationPermission(result: @escaping FlutterResult) {
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+      DispatchQueue.main.async {
+        result(granted)
+      }
+    }
+  }
+
+  private func handleGetNotificationPermission(result: @escaping FlutterResult) {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      let status: String
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        status = "authorized"
+      case .denied:
+        status = "denied"
+      case .notDetermined:
+        status = "notDetermined"
+      @unknown default:
+        status = "notDetermined"
+      }
+      DispatchQueue.main.async {
+        result(status)
+      }
+    }
+  }
+
+  private func handleSaveNotificationSettings(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard let container = appGroupContainer(),
+          let map = call.arguments as? [String: Any],
+          let data = try? JSONSerialization.data(withJSONObject: map, options: [.sortedKeys]) else {
+      result(false)
+      return
+    }
+    do {
+      try data.write(
+        to: container.appendingPathComponent("notification-settings.json"),
+        options: .atomic
+      )
+      result(true)
+    } catch {
+      NSLog("[ConcordTunnelPlugin] notification-settings.json write failed: \(error.localizedDescription)")
+      result(false)
+    }
+  }
+
+  private func handlePostLocalNotification(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard let args = call.arguments as? [String: Any] else {
+      result(false)
+      return
+    }
+    let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let subtitle = (args["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let body = (args["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let url = (args["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !title.isEmpty || !body.isEmpty else {
+      result(false)
+      return
+    }
+    let content = UNMutableNotificationContent()
+    content.title = title.isEmpty ? "FlClash" : title
+    if !subtitle.isEmpty { content.subtitle = subtitle }
+    content.body = body
+    content.sound = .default
+    if !url.isEmpty { content.userInfo = ["url": url] }
+    let request = UNNotificationRequest(
+      identifier: "flclash.app.\(UUID().uuidString)",
+      content: content,
+      trigger: nil
+    )
+    UNUserNotificationCenter.current().add(request) { error in
+      DispatchQueue.main.async {
+        result(error == nil)
+      }
     }
   }
 

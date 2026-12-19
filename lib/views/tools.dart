@@ -17,6 +17,7 @@ import 'config/advanced.dart';
 import 'developer.dart';
 import 'disclaimer.dart';
 import 'dns_diagnostics.dart';
+import 'notifications.dart';
 import 'theme.dart';
 
 class ToolsView extends ConsumerStatefulWidget {
@@ -70,6 +71,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         const _ThemeItem(),
         if (system.isDesktop) const _HotkeyItem(),
         if (system.isAndroid) const _AccessItem(),
+        if (system.isIOS) const _NotificationsItem(),
         const _BackupItem(),
         const _AdvancedConfigItem(),
         const _GeneralItem(),
@@ -171,6 +173,20 @@ class _DnsDiagnosticsItem extends StatelessWidget {
       leading: const GlyphIcon(AppGlyphs.dns),
       title: Text(isZh ? 'DNS 诊断与缓存' : 'DNS Diagnostics'),
       widget: const DnsDiagnosticsView(),
+    );
+  }
+}
+
+class _NotificationsItem extends StatelessWidget {
+  const _NotificationsItem();
+
+  @override
+  Widget build(BuildContext context) {
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    return ListItem.open(
+      leading: const GlyphIcon(AppGlyphs.info),
+      title: Text(isZh ? '系统通知' : 'Notifications'),
+      widget: const NotificationsView(),
     );
   }
 }

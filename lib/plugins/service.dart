@@ -234,6 +234,47 @@ class Service {
     return await methodChannel.invokeMethod<bool>('shutdown') ?? true;
   }
 
+  Future<bool> requestNotificationPermission() async {
+    if (!system.isIOS) return false;
+    return await methodChannel.invokeMethod<bool>(
+          'requestNotificationPermission',
+        ) ??
+        false;
+  }
+
+  Future<String> getNotificationPermission() async {
+    if (!system.isIOS) return 'denied';
+    return await methodChannel.invokeMethod<String>(
+          'getNotificationPermission',
+        ) ??
+        'notDetermined';
+  }
+
+  Future<bool> saveNotificationSettings(Map<String, Object?> settings) async {
+    if (!system.isIOS) return false;
+    return await methodChannel.invokeMethod<bool>(
+          'saveNotificationSettings',
+          settings,
+        ) ??
+        false;
+  }
+
+  Future<bool> postLocalNotification({
+    required String title,
+    String subtitle = '',
+    required String body,
+    String url = '',
+  }) async {
+    if (!system.isIOS) return false;
+    return await methodChannel.invokeMethod<bool>('postLocalNotification', {
+          'title': title,
+          'subtitle': subtitle,
+          'body': body,
+          'url': url,
+        }) ??
+        false;
+  }
+
   Future<DateTime?> getRunTime() async {
     final ms = await methodChannel.invokeMethod<int>('getRunTime') ?? 0;
     if (ms == 0) {

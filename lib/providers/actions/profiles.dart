@@ -173,6 +173,12 @@ class ProfilesAction extends _$ProfilesAction {
         lastUpdateDate: updated.lastUpdateDate,
       );
       ref.read(profilesProvider.notifier).put(newProfile);
+      unawaited(
+        maybeNotifySubscriptionAlert(
+          profileName: newProfile.label ?? '',
+          info: newProfile.subscriptionInfo,
+        ),
+      );
       if (profile.id == ref.read(currentProfileIdProvider)) {
         ref
             .read(setupActionProvider.notifier)
@@ -190,6 +196,14 @@ class ProfilesAction extends _$ProfilesAction {
           ),
         );
       }
+    } catch (error) {
+      unawaited(
+        maybeNotifySubscriptionAlert(
+          profileName: profile.label ?? '',
+          failureError: compactError(error),
+        ),
+      );
+      rethrow;
     } finally {
       if (operation != null) {
         ref
