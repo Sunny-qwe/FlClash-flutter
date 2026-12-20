@@ -329,16 +329,33 @@ void composePatchTests() {
         {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
       ],
     });
-    expect(patch, contains({'op': 'delete', 'path': '/external-controller'}));
-    expect(patch, contains({'op': 'replace', 'path': '/mode', 'value': 'rule'}));
-    expect(patch, contains({'op': 'replace', 'path': '/secret', 'value': ''}));
+    // Map literals are not == to the entries, so contains needs the
+    // deep-equality matcher spelled out.
+    expect(
+      patch,
+      contains(equals({'op': 'delete', 'path': '/external-controller'})),
+    );
+    expect(
+      patch,
+      contains(equals({'op': 'replace', 'path': '/mode', 'value': 'rule'})),
+    );
+    expect(
+      patch,
+      contains(equals({'op': 'replace', 'path': '/secret', 'value': ''})),
+    );
     expect(
       patch.last,
       {'op': 'prepend', 'path': '/rules', 'value': ['DOMAIN,youtube.com,流媒体']},
     );
     expect(
-      patch.where((entry) => entry['path'] == '/proxy-groups').single['op'],
-      'append',
+      patch.where((entry) => entry['path'] == '/proxy-groups').single,
+      {
+        'op': 'append',
+        'path': '/proxy-groups',
+        'value': [
+          {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
+        ],
+      },
     );
     expect(
       patch.where((entry) => entry['path'] == '/x-append-proxy-groups'),

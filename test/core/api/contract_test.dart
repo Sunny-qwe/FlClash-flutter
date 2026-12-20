@@ -158,6 +158,12 @@ final Map<String, _Call> _calls = {
       .watchEvents(delays: true, state: true)
       .first
       .timeout(const Duration(seconds: 2)),
+  'probe.outboundIp': (api) => api.outboundIp(
+    'p',
+    ['https://example.com/ip'],
+    timeout: 3000,
+    guard: const Duration(seconds: 5),
+  ),
   'probe.services': (api) => api.checkServices(
     'p',
     ['google'],

@@ -2414,7 +2414,11 @@ void main() {
       expect(overlay['rules'], ['DOMAIN,added.test,Proxy']);
       expect(overlay['mixed-port'], isNot(1));
       expect(await configFile.readAsString(), 'previous');
-      expect(globalState.lastConfigCounts, (groups: 2, proxies: 3, rules: 6));
+      // The profile defines no `流媒体` group, so the fallback appends one
+      // (ensureStreamingGroup) on top of the profile's own 2 groups, and
+      // the recorded counts include it.
+      expect(overlay['x-append-proxy-groups'], [containsPair('name', '流媒体')]);
+      expect(globalState.lastConfigCounts, (groups: 3, proxies: 3, rules: 6));
 
       await setupAction.applyProfile();
       expect(pushed, hasLength(1));
