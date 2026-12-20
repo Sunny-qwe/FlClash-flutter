@@ -1178,7 +1178,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   // core, answer the reads the extension already publishes as App Group
   // snapshot files instead of enqueueing them on the dead IPC queue.
   // Anything without a snapshot equivalent (probe.outboundIp,
-  // probe.services, delay.*, proxy.select, config.*, profile.build)
+  // probe.services, delay.*, proxy.select, config.*, profile.preview)
   // still goes to the queue and fails exactly as before — that is the
   // follow-up controller leg, not this change.
   //
@@ -1462,7 +1462,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   // REPORT.md §16): config.general (GET /configs drops seq +
   // selections, and no REST response carries seq), config.apply
   // (PATCH /configs only patches live fields), profile.inspect /
-  // profile.build (pure file ops), mitm.issueCertificate.
+  // profile.preview (pure file ops), mitm.issueCertificate.
   //
   // Replies travel the same path as the snapshot bypass:
   // deliverCoreFrame(.tunnel), so the router matches requests[id].
@@ -2251,8 +2251,8 @@ final class CoreFrameRouter {
       let params = frame["params"] as? [String: Any] ?? [:]
       let local: Set<String> = [
         "core.hello", "core.init", "core.capabilities",
-        "config.read", "config.validate", "config.decrypt",
-        "profile.inspect", "profile.outbounds", "profile.build",
+        "config.validate", "config.decrypt",
+        "profile.inspect", "profile.preview",
         "validate.proxies", "validate.filters", "convert.subscription",
         "convert.encodeLinks", "convert.decodeLinks",
         "mitm.certificate", "mitm.generateCertificate", "mitm.issueCertificate",

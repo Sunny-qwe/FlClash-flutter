@@ -20,7 +20,7 @@ index b9021afe..b1815c00 100644
  
  [target.'cfg(unix)'.dependencies]
 diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
-index 0a7c226c..9c133869 100644
+index c4d5e77d..5a83147c 100644
 --- a/crates/tsnet/build.rs
 +++ b/crates/tsnet/build.rs
 @@ -3,6 +3,12 @@
@@ -36,7 +36,7 @@ index 0a7c226c..9c133869 100644
  
  mod build_plan;
  
-@@ -30,6 +36,11 @@ struct Built {
+@@ -31,6 +37,11 @@ struct Built {
  }
  
  fn main() {
@@ -48,7 +48,7 @@ index 0a7c226c..9c133869 100644
      let cargo = Cargo {
          target: var("TARGET"),
          host: var("HOST"),
-@@ -232,3 +243,33 @@ fn run(step: &str, command: &mut Command) -> Result<String, Refusal> {
+@@ -234,3 +245,33 @@ fn run(step: &str, command: &mut Command) -> Result<String, Refusal> {
      }
      Err(Refusal(format!("{step} {}", output.status)))
  }
@@ -187,10 +187,10 @@ index 9536b5c6..10007baf 100644
      bind: impl FnOnce(&L) -> Result<T, LoadError>,
 diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
 new file mode 100644
-index 00000000..e946af9a
+index 00000000..39d3aadf
 --- /dev/null
 +++ b/crates/tsnet/src/static_link.rs
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +//! iOS links the Go library as a static archive, so the `cts_*` entry points are ordinary
 +//! external symbols from `libconcord_tsnet.a` (`build.rs` fails the build when it is absent).
 +//! Their signatures are `go/cts.h`'s; `Library::bind_with` still checks the ABI version and
@@ -223,17 +223,18 @@ index 00000000..e946af9a
 +    ) -> usize;
 +    fn cts_query_dns(handle: i64, id: u64, msg: *const u8, len: usize) -> i32;
 +    fn cts_control(handle: i64, id: u64, request: *const c_char, len: usize) -> i32;
++    fn cts_link_changed(handle: i64);
++    fn cts_stop(handle: i64);
 +    fn cts_serve_peerapi(
 +        handle: i64,
 +        conn: i64,
-+        remote: *const c_char,
-+        remote_len: usize,
 +        local: *const c_char,
 +        local_len: usize,
++        remote: *const c_char,
++        remote_len: usize,
 +    ) -> i32;
-+    fn cts_link_changed(handle: i64);
-+    fn cts_stop(handle: i64);
-+    fn cts_conn_ready(conn: i64, dir: i32);
++    fn cts_conn_ready(conn: i64, direction: i32);
++    fn cts_runtime_bytes() -> i64;
 +}
 +
 +/// Resolves a `cts_*` name to its statically linked function, mirroring the stub resolver
@@ -249,10 +250,11 @@ index 00000000..e946af9a
 +        "cts_send" => Ok(cts_send as *const c_void),
 +        "cts_query_dns" => Ok(cts_query_dns as *const c_void),
 +        "cts_control" => Ok(cts_control as *const c_void),
-+        "cts_serve_peerapi" => Ok(cts_serve_peerapi as *const c_void),
 +        "cts_link_changed" => Ok(cts_link_changed as *const c_void),
-+        "cts_stop" => Ok(cts_stop as *const c_void),
++        "cts_serve_peerapi" => Ok(cts_serve_peerapi as *const c_void),
 +        "cts_conn_ready" => Ok(cts_conn_ready as *const c_void),
++        "cts_runtime_bytes" => Ok(cts_runtime_bytes as *const c_void),
++        "cts_stop" => Ok(cts_stop as *const c_void),
 +        other => Err(LoadError::Symbol {
 +            name: LIBRARY_NAME.to_string(),
 +            symbol: other,

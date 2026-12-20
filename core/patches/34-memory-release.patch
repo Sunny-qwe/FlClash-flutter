@@ -1,0 +1,71 @@
+diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
+index 58918875..2c2dad68 100644
+--- a/crates/api/src/control/lifecycle.rs
++++ b/crates/api/src/control/lifecycle.rs
+@@ -148,4 +148,18 @@ impl Control {
+             .map_err(core_error)?;
+         Ok(Empty {})
+     }
++
++    /// Release the engine's memory while the app keeps running: stop the
++    /// listeners (as `engine.stop` does) and then drop the applied config
++    /// itself, so the DNS cache, the MITM capture store and the rule-set
++    /// files are freed. The next `engine.start` reloads the config from
++    /// disk, so the app never needs to restart. iOS-only: the extension
++    /// asks for this after the VPN connects (the extension keeps its own
++    /// core) and after five minutes idle in the background, so the app's
++    /// in-app core does not hold ~55 MB while the VPN is off.
++    pub(super) async fn engine_shutdown(&self, _params: Empty) -> Result<Empty, ApiError> {
++        self.require_initialized()?;
++        self.engine.shutdown().await;
++        Ok(Empty {})
++    }
+ }
+diff --git a/crates/engine/src/oom/host.rs b/crates/engine/src/oom/host.rs
+index 3ff68e35..0aafafd5 100644
+--- a/crates/engine/src/oom/host.rs
++++ b/crates/engine/src/oom/host.rs
+@@ -55,6 +55,9 @@ impl Drop for Engine {
+ impl Engine {
+     pub fn release_memory(&self) {
+         release_shared_pools();
++        // Cached DNS answers rebuild on demand; leaving them behind
++        // made core.releaseMemory keep the whole resolver cache.
++        self.clear_dns_cache();
+         concord_platform::release_free_memory();
+     }
+ 
+diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
+index b3bd3269..23317c3a 100644
+--- a/crates/proto/src/registry.rs
++++ b/crates/proto/src/registry.rs
+@@ -189,6 +189,7 @@ macro_rules! with_methods {
+ 
+             { kind: unary, fun: engine_start, name: "engine.start", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: engine_stop, name: "engine.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
++            { kind: unary, fun: engine_shutdown, name: "engine.shutdown", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_start, name: "tun.start", exec: Serial, params: $crate::types::TunStartParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_stop, name: "tun.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+ 
+diff --git a/schema/api.json b/schema/api.json
+index 209c0016..6878ff06 100644
+--- a/schema/api.json
++++ b/schema/api.json
+@@ -701,6 +701,17 @@
+         "$ref": "#/$defs/Empty"
+       }
+     },
++    {
++      "name": "engine.shutdown",
++      "kind": "unary",
++      "exec": "serial",
++      "params": {
++        "$ref": "#/$defs/Empty"
++      },
++      "result": {
++        "$ref": "#/$defs/Empty"
++      }
++    },
+     {
+       "name": "tun.start",
+       "kind": "unary",

@@ -2,6 +2,7 @@
   "version": 1,
   "limits": {
     "maxMessage": 67108864,
+    "maxReply": 1073741824,
     "maxBatchBytes": 51200,
     "defaultCredit": 4,
     "defaultBatchMs": 16
@@ -45,7 +46,7 @@
       "kind": "unary",
       "exec": "concurrent",
       "params": {
-        "$ref": "#/$defs/Empty"
+        "$ref": "#/$defs/CoreStatsParams"
       },
       "result": {
         "$ref": "#/$defs/CoreStats"
@@ -108,6 +109,17 @@
       }
     },
     {
+      "name": "config.compose",
+      "kind": "unary",
+      "exec": "serial",
+      "params": {
+        "$ref": "#/$defs/ConfigComposeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ConfigApplyResult"
+      }
+    },
+    {
       "name": "config.patch",
       "kind": "unary",
       "exec": "serial",
@@ -152,17 +164,6 @@
       }
     },
     {
-      "name": "config.read",
-      "kind": "unary",
-      "exec": "concurrent",
-      "params": {
-        "$ref": "#/$defs/ConfigReadParams"
-      },
-      "result": {
-        "$ref": "#/$defs/ConfigReadResult"
-      }
-    },
-    {
       "name": "profile.inspect",
       "kind": "unary",
       "exec": "concurrent",
@@ -174,25 +175,14 @@
       }
     },
     {
-      "name": "profile.outbounds",
+      "name": "profile.preview",
       "kind": "unary",
       "exec": "concurrent",
       "params": {
-        "$ref": "#/$defs/ProfileParams"
+        "$ref": "#/$defs/ProfilePreviewParams"
       },
       "result": {
-        "$ref": "#/$defs/ProfileOutbounds"
-      }
-    },
-    {
-      "name": "profile.build",
-      "kind": "unary",
-      "exec": "concurrent",
-      "params": {
-        "$ref": "#/$defs/ProfileBuildParams"
-      },
-      "result": {
-        "$ref": "#/$defs/TextResult"
+        "$ref": "#/$defs/ProfilePreview"
       }
     },
     {
@@ -439,6 +429,17 @@
       }
     },
     {
+      "name": "ruleSet.inspect",
+      "kind": "unary",
+      "exec": "concurrent",
+      "params": {
+        "$ref": "#/$defs/RuleSetCompileParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuleSetInfo"
+      }
+    },
+    {
       "name": "geo.update",
       "kind": "unary",
       "exec": "concurrent",
@@ -468,6 +469,39 @@
     },
     {
       "name": "traffic.reset",
+      "kind": "unary",
+      "exec": "concurrent",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    {
+      "name": "usage.take",
+      "kind": "unary",
+      "exec": "concurrent",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/UsageBatch"
+      }
+    },
+    {
+      "name": "usage.ack",
+      "kind": "unary",
+      "exec": "concurrent",
+      "params": {
+        "$ref": "#/$defs/UsageAckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    {
+      "name": "usage.stop",
       "kind": "unary",
       "exec": "concurrent",
       "params": {
@@ -690,14 +724,75 @@
       }
     },
     {
-      "name": "route.check",
+      "name": "mesh.status",
       "kind": "unary",
       "exec": "concurrent",
       "params": {
-        "$ref": "#/$defs/RouteCheckParams"
+        "$ref": "#/$defs/MeshParams"
       },
       "result": {
-        "$ref": "#/$defs/RouteCheckResult"
+        "$ref": "#/$defs/MeshStatus"
+      }
+    },
+    {
+      "name": "mesh.watch",
+      "kind": "stream",
+      "exec": "inline",
+      "params": {
+        "$ref": "#/$defs/MeshWatchParams"
+      },
+      "snapshot": {
+        "$ref": "#/$defs/MeshStatus"
+      },
+      "stream": {
+        "policy": "latest",
+        "event": {
+          "$ref": "#/$defs/MeshStatus"
+        }
+      }
+    },
+    {
+      "name": "mesh.setExitNode",
+      "kind": "unary",
+      "exec": "serial",
+      "params": {
+        "$ref": "#/$defs/MeshExitNodeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    {
+      "name": "mesh.logout",
+      "kind": "unary",
+      "exec": "serial",
+      "params": {
+        "$ref": "#/$defs/MeshParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    {
+      "name": "mesh.login",
+      "kind": "unary",
+      "exec": "serial",
+      "params": {
+        "$ref": "#/$defs/MeshParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    {
+      "name": "mesh.ping",
+      "kind": "unary",
+      "exec": "concurrent",
+      "params": {
+        "$ref": "#/$defs/MeshPingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshPingResult"
       }
     },
     {
@@ -1141,6 +1236,10 @@
         "service": {
           "$ref": "#/$defs/FaultService"
         },
+        "name": {
+          "type": "string",
+          "description": "The name of a `listener` fault's listener, or the top-level key that opens it;\nabsent for a tunnel."
+        },
         "address": {
           "type": "string"
         },
@@ -1166,7 +1265,9 @@
         "redir",
         "tproxy",
         "tun",
-        "dns"
+        "dns",
+        "mesh",
+        "listener"
       ]
     },
     "FaultReason": {
@@ -1200,6 +1301,28 @@
       "type": "object",
       "description": "The result of a method that has nothing to report."
     },
+    "CoreStatsParams": {
+      "type": "object",
+      "properties": {
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatsView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "StatsView": {
+      "type": "string",
+      "enum": [
+        "summary",
+        "detail"
+      ]
+    },
     "CoreStats": {
       "type": "object",
       "properties": {
@@ -1207,10 +1330,557 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeoStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mitm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MitmStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scripts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScriptStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectionStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DnsStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sharedIdleBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tailscale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TailscaleStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tun": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TunStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "rss"
+      ]
+    },
+    "ProcessStats": {
+      "type": "object",
+      "properties": {
+        "rssAnonBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rssFileBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rssShmemBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "physicalFootprintBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "privateCommitBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nativeHeapInUseBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nativeHeapReservedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "GeoStats": {
+      "type": "object",
+      "properties": {
+        "ipSourceBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "asnSourceBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "siteEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "siteCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "MitmStats": {
+      "type": "object",
+      "properties": {
+        "captureBytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bodyBytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cachedLeafCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cachedLeafDerBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "Budget": {
+      "type": "object",
+      "properties": {
+        "used": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "used",
+        "limit"
+      ]
+    },
+    "ScriptStats": {
+      "type": "object",
+      "properties": {
+        "quickJsSlots": {
+          "$ref": "#/$defs/Budget"
+        },
+        "quickJsBytes": {
+          "$ref": "#/$defs/Budget"
+        },
+        "jqSlots": {
+          "$ref": "#/$defs/Budget"
+        },
+        "jqTreeBytes": {
+          "$ref": "#/$defs/Budget"
+        }
+      },
+      "required": [
+        "quickJsSlots",
+        "quickJsBytes",
+        "jqSlots",
+        "jqTreeBytes"
+      ]
+    },
+    "ConnectionStats": {
+      "type": "object",
+      "properties": {
+        "open": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpFlows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "natSlots": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "recordEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpStateEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "open",
+        "udpFlows",
+        "natSlots"
+      ]
+    },
+    "DnsStats": {
+      "type": "object",
+      "properties": {
+        "mainCache": {
+          "$ref": "#/$defs/Budget"
+        },
+        "cacheEntries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cacheStorageEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fakeIpV4": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fakeIpV6": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fakeIpStorageEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "mainCache"
+      ]
+    },
+    "RuleStats": {
+      "type": "object",
+      "properties": {
+        "mainTableBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mainCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "programEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "providerEstimatedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "providerCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "mainTableBytes"
+      ]
+    },
+    "TailscaleStats": {
+      "type": "object",
+      "properties": {
+        "goBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "goBytes"
+      ]
+    },
+    "TunStats": {
+      "type": "object",
+      "properties": {
+        "rxPackets": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rxDropped": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "txErrors": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tcpAccepted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tcpRefused": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tcpActive": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpPackets": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpReplies": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpOversize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "udpSessions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dnsHijacked": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "icmpEcho": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rxPackets",
+        "rxDropped",
+        "txErrors",
+        "tcpAccepted",
+        "tcpRefused",
+        "tcpActive",
+        "udpPackets",
+        "udpReplies",
+        "udpOversize",
+        "udpSessions",
+        "dnsHijacked",
+        "icmpEcho"
+      ]
+    },
+    "RuntimeStats": {
+      "type": "object",
+      "properties": {
+        "workers": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "aliveTasks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "globalQueueDepth": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "workers",
+        "aliveTasks",
+        "globalQueueDepth"
       ]
     },
     "Capabilities": {
@@ -1291,7 +1961,8 @@
       },
       "required": [
         "warnings"
-      ]
+      ],
+      "description": "What `core.lastWarnings` answers: the warnings of the config in force. Those about a proxy\nprovider's nodes are those of the content it holds now, so read again after its\n`resourceUpdate` says `updated`."
     },
     "Warning": {
       "type": "object",
@@ -1311,6 +1982,24 @@
         },
         "message": {
           "type": "string"
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The profile key the warning is about, the same wherever it was found, except a DNS\nupstream's, which carries its index."
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarningSubject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The node or listener it is about; `message` opens with its name and `: `."
         }
       },
       "required": [
@@ -1319,63 +2008,228 @@
         "message"
       ]
     },
-    "ConfigApplyParams": {
+    "WarningSubject": {
       "type": "object",
       "properties": {
-        "profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProfileRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Absent applies the `config.yaml` already in the home directory."
+        "kind": {
+          "type": "string",
+          "description": "`node` or `listener`."
         },
-        "overlay": {
-          "description": "The profile gives only `proxies`, `proxy-groups`, `sub-rules` and `rules`; every other\nkey, the listeners included, comes from here. Rules listed here go before the profile's."
-        },
-        "selection": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {}
-        },
-        "options": {
-          "$ref": "#/$defs/Options",
-          "default": {
-            "testUrl": "",
-            "skipCertVerify": false,
-            "delayTestTimeout": 0,
-            "mitmCapture": false
-          }
-        },
-        "host": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HostSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Applied with the profile, so a core a host started without patching it holds them\nfrom its first connection on. Absent keeps what is in force, as a patch does."
-        }
-      }
-    },
-    "ProfileRef": {
-      "type": "object",
-      "properties": {
-        "path": {
+        "name": {
           "type": "string"
         }
       },
       "required": [
-        "path"
+        "kind",
+        "name"
+      ]
+    },
+    "ConfigApplyParams": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/ApplySource",
+          "description": "Where the profile comes from, with what that source takes besides."
+        }
+      },
+      "required": [
+        "source"
+      ]
+    },
+    "ApplySource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "whole": {
+              "description": "What an apply of a host's own profile takes besides the profile.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "selection": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": {}
+                },
+                "options": {
+                  "$ref": "#/$defs/Options",
+                  "default": {
+                    "testUrl": "",
+                    "skipCertVerify": false,
+                    "delayTestTimeout": 0,
+                    "mitmCapture": false
+                  }
+                },
+                "host": {
+                  "description": "Applied with the profile, so a core a host started without patching it holds them\nfrom its first connection on. Absent keeps what is in force, as a patch does.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/HostSettings"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tailscaleInbound": {
+                  "description": "The ports tailnet peers may reach on this device's loopback, whole: absent opens\nnone. A core a host drives takes them from here only, never from the profile.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/TailscaleInbound"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "whole"
+          ],
+          "additionalProperties": false,
+          "description": "A file that is the whole profile, inside the home directory for a core running elevated.\nOne that does not load leaves the built-in default, reported as rejected."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "compose": {
+              "description": "What an apply of a host's own profile takes besides the profile.",
+              "type": "object",
+              "properties": {
+                "compose": true,
+                "selection": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": {}
+                },
+                "options": {
+                  "$ref": "#/$defs/Options",
+                  "default": {
+                    "testUrl": "",
+                    "skipCertVerify": false,
+                    "delayTestTimeout": 0,
+                    "mitmCapture": false
+                  }
+                },
+                "host": {
+                  "description": "Applied with the profile, so a core a host started without patching it holds them\nfrom its first connection on. Absent keeps what is in force, as a patch does.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/HostSettings"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tailscaleInbound": {
+                  "description": "The ports tailnet peers may reach on this device's loopback, whole: absent opens\nnone. A core a host drives takes them from here only, never from the profile.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/TailscaleInbound"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "compose"
+              ]
+            }
+          },
+          "required": [
+            "compose"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fallback": {
+              "description": "What an apply of a host's own profile takes besides the profile.",
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "selection": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": {}
+                },
+                "options": {
+                  "$ref": "#/$defs/Options",
+                  "default": {
+                    "testUrl": "",
+                    "skipCertVerify": false,
+                    "delayTestTimeout": 0,
+                    "mitmCapture": false
+                  }
+                },
+                "host": {
+                  "description": "Applied with the profile, so a core a host started without patching it holds them\nfrom its first connection on. Absent keeps what is in force, as a patch does.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/HostSettings"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tailscaleInbound": {
+                  "description": "The ports tailnet peers may reach on this device's loopback, whole: absent opens\nnone. A core a host drives takes them from here only, never from the profile.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/TailscaleInbound"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          "required": [
+            "fallback"
+          ],
+          "additionalProperties": false,
+          "description": "The built-in default, for a profile the host could not make; `reason` says why."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "replay": {
+              "$ref": "#/$defs/ReplaySource"
+            }
+          },
+          "required": [
+            "replay"
+          ],
+          "additionalProperties": false,
+          "description": "What the last apply saved in the home directory, as it was accepted."
+        }
       ],
-      "description": "A file inside the core's home directory."
+      "description": "Where `config.apply` takes its profile. Every source but `replay` takes an [`ApplySetup`]\nbeside its own fields; `replay` takes only what it names, as it applies what the last apply\nsaved."
     },
     "Options": {
       "type": "object",
@@ -1495,6 +2349,124 @@
       },
       "description": "Which browser origins may call the external controller. An absent field takes mihomo's\ndefault: every origin, and private-network preflights allowed. No origin refuses them all."
     },
+    "TailscaleInbound": {
+      "type": "object",
+      "properties": {
+        "tcp": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "default": []
+        },
+        "udp": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "default": []
+        }
+      },
+      "description": "Ports of the node's own tailnet addresses, each leading to the same port of loopback."
+    },
+    "ReplaySource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "$ref": "#/$defs/PlatformInput",
+          "default": {}
+        },
+        "legacy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegacySetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "A replay: what the home's saved apply holds, with the platform's input at this start. A\nhome with no saved apply answers `conflict` `accepted_absent`, one whose saved apply cannot\nbe read `accepted_damaged`; in both, `legacy` with the home's `config.yaml` runs instead."
+    },
+    "PlatformInput": {
+      "type": "object",
+      "properties": {
+        "secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hostCredential": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mitmTrustedCa": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "As `Options.mitmTrustedCa`."
+        },
+        "externalController": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the controller listens and which origins may call it, for a host that has\nsaved nothing yet and starts from its legacy setup; a saved apply keeps its own."
+        },
+        "externalControllerCors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ControllerCorsPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "What a replay takes from the platform at this start. Nothing here is saved: an absent or\nempty value leaves the controller closed, the loopback credential cleared and no CA\ntrusted, whatever an earlier apply or replay gave."
+    },
+    "LegacySetup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selection": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "options": {
+          "$ref": "#/$defs/Options",
+          "default": {
+            "testUrl": "",
+            "skipCertVerify": false,
+            "delayTestTimeout": 0,
+            "mitmCapture": false
+          }
+        },
+        "tailscaleInbound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TailscaleInbound"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "The parameters a host kept for `config.yaml` before applies were saved; a replay runs them\nwith that file only while the home holds no saved apply. Credentials are not among them: the\nreplay's `platform` gives those."
+    },
     "ConfigApplyResult": {
       "type": "object",
       "properties": {
@@ -1503,11 +2475,110 @@
           "items": {
             "$ref": "#/$defs/Warning"
           }
+        },
+        "compose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComposeReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The SHA-256 of the profile a host's apply saved."
         }
       },
       "required": [
         "warnings"
       ]
+    },
+    "ComposeReport": {
+      "type": "object",
+      "properties": {
+        "inbounds": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hostEffects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "inbounds",
+        "removed",
+        "hostEffects",
+        "unresolved"
+      ]
+    },
+    "ConfigComposeParams": {
+      "type": "object",
+      "properties": {
+        "compose": true,
+        "selection": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "options": {
+          "$ref": "#/$defs/Options",
+          "default": {
+            "testUrl": "",
+            "skipCertVerify": false,
+            "delayTestTimeout": 0,
+            "mitmCapture": false
+          }
+        },
+        "host": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Applied with the profile, so a core a host started without patching it holds them\nfrom its first connection on. Absent keeps what is in force, as a patch does."
+        },
+        "tailscaleInbound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TailscaleInbound"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The ports tailnet peers may reach on this device's loopback, whole: absent opens\nnone. A core a host drives takes them from here only, never from the profile."
+        }
+      },
+      "required": [
+        "compose"
+      ],
+      "description": "What an apply of a host's own profile takes besides the profile."
     },
     "ConfigPatchParams": {
       "type": "object",
@@ -1565,15 +2636,23 @@
           "maximum": 65535
         },
         "findProcessMode": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindProcessMode"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "mode": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TunnelMode"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "logLevel": {
@@ -1699,6 +2778,22 @@
         "enable"
       ]
     },
+    "FindProcessMode": {
+      "type": "string",
+      "enum": [
+        "always",
+        "strict",
+        "off"
+      ]
+    },
+    "TunnelMode": {
+      "type": "string",
+      "enum": [
+        "rule",
+        "global",
+        "direct"
+      ]
+    },
     "LogLevel": {
       "type": "string",
       "enum": [
@@ -1793,7 +2888,7 @@
           }
         },
         "mode": {
-          "type": "string"
+          "$ref": "#/$defs/TunnelMode"
         },
         "logLevel": {
           "$ref": "#/$defs/LogLevel"
@@ -1808,7 +2903,7 @@
           "type": "boolean"
         },
         "findProcessMode": {
-          "type": "string"
+          "$ref": "#/$defs/FindProcessMode"
         },
         "interfaceName": {
           "type": "string"
@@ -1948,6 +3043,18 @@
         "profile"
       ]
     },
+    "ProfileRef": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "description": "A file inside the core's home directory."
+    },
     "ConfigValidateResult": {
       "type": "object",
       "properties": {
@@ -2069,44 +3176,6 @@
         }
       }
     },
-    "ConfigReadParams": {
-      "type": "object",
-      "properties": {
-        "profile": {
-          "$ref": "#/$defs/ProfileRef"
-        },
-        "output": {
-          "$ref": "#/$defs/Output",
-          "default": {
-            "inline": true
-          }
-        }
-      },
-      "required": [
-        "profile"
-      ]
-    },
-    "ConfigReadResult": {
-      "type": "object",
-      "properties": {
-        "config": true,
-        "file": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "size": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "Bytes written, for a file output."
-        }
-      }
-    },
     "ProfileParams": {
       "type": "object",
       "properties": {
@@ -2156,7 +3225,27 @@
         "rules"
       ]
     },
-    "ProfileOutbounds": {
+    "ProfilePreviewParams": {
+      "type": "object",
+      "properties": {
+        "compose": true,
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "document": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "compose"
+      ]
+    },
+    "ProfilePreview": {
       "type": "object",
       "properties": {
         "proxies": {
@@ -2170,11 +3259,48 @@
           "items": {
             "$ref": "#/$defs/OutboundRef"
           }
+        },
+        "rules": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "matchRules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SectionPreview"
+          }
+        },
+        "report": {
+          "$ref": "#/$defs/ComposeReport"
+        },
+        "document": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The `digest` an apply would answer; it covers the profile's text only."
         }
       },
       "required": [
         "proxies",
-        "proxyGroups"
+        "proxyGroups",
+        "rules",
+        "matchRules",
+        "sections",
+        "report"
       ]
     },
     "OutboundRef": {
@@ -2192,24 +3318,21 @@
         "type"
       ]
     },
-    "ProfileBuildParams": {
+    "SectionPreview": {
       "type": "object",
       "properties": {
-        "profile": {
-          "$ref": "#/$defs/ProfileRef"
-        },
-        "overlay": true,
-        "output": {
-          "$ref": "#/$defs/Output",
-          "default": {
-            "inline": true
-          }
+        "value": true,
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Issue"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
-      },
-      "required": [
-        "profile",
-        "overlay"
-      ]
+      }
     },
     "ClearEffectParams": {
       "type": "object",
@@ -3182,6 +4305,87 @@
         "totalDown"
       ],
       "description": "Rates are bytes per second; totals count from the last `traffic.reset`."
+    },
+    "UsageBatch": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsageEntry"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "entries"
+      ],
+      "description": "The first `usage.take` starts the recording. A batch is given again until\n`usage.ack` names its id; id 0 is the empty batch. A batch holds what fits the\nreply to the request that first took it. Each new batch also counts what open\nconnections moved since the last one, so while traffic flows no take comes back\nas id 0: a host takes and acks one batch per collection, not until id 0.\n`payload_too_large` means a reply to that request id has no room: nothing was\nlost, take again with a shorter id. `usage.stop` ends the recording.\n\nThere is one recording per Core: every session takes, acks and stops the same one,\nand it goes on when a session ends. It is kept in memory only, so a host collects\nbefore it ends the Core.\n\nWhen too much is left uncollected, new combinations are added up by direction\nalone: app, domain, host and node come empty, and slot is when the sum began.\nAn entry too large for a reply comes with those four empty too.\n\nSlots are aligned to the wall clock and sampled, not stamped per byte: bytes belong\nto the slot open at the last sample before they were counted. After a sleep or a\nclock set forward, slots may be skipped and one holds more than its 15 minutes; a\nclock set back gives a slot start again."
+    },
+    "UsageEntry": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Unix milliseconds at which the slot starts."
+        },
+        "app": {
+          "type": "string",
+          "description": "The owning process, empty when none was looked up."
+        },
+        "domain": {
+          "type": "string",
+          "description": "The registrable domain of `host`, or `host` itself when it has none."
+        },
+        "host": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "direct": {
+          "type": "boolean",
+          "description": "Whether the exit dialed the destination itself."
+        },
+        "up": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "down": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "slot",
+        "app",
+        "domain",
+        "host",
+        "node",
+        "direct",
+        "up",
+        "down"
+      ],
+      "description": "What one app moved to one host through one node in one 15 minute slot."
+    },
+    "UsageAckParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
     },
     "ConnectionWatchParams": {
       "type": "object",
@@ -4203,27 +5407,6 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "nodeLogin"
-            },
-            "name": {
-              "type": "string"
-            },
-            "url": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "name",
-            "url"
-          ],
-          "description": "The node of that name can carry nothing until its user logs in at `url`: a tailscale\nnode with no auth key and no saved login. Sent each time the node asks, which is on\nits first dial and again if the login expires."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
               "const": "delay"
             },
             "name": {
@@ -4404,7 +5587,7 @@
           "description": "An empty `proxy` clears the pick."
         },
         {
-          "$ref": "#/$defs/GeneralChange",
+          "$ref": "#/$defs/GeneralState",
           "type": "object",
           "properties": {
             "type": {
@@ -4414,7 +5597,8 @@
           },
           "required": [
             "type"
-          ]
+          ],
+          "description": "The settings in force once the change took effect, numbered as the change is."
         },
         {
           "type": "object",
@@ -4430,119 +5614,6 @@
           "description": "A config apply replaced the picks with the ones it was given."
         }
       ]
-    },
-    "GeneralChange": {
-      "type": "object",
-      "properties": {
-        "mode": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "logLevel": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LogLevel"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "allowLan": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "ipv6": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "mixedPort": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "tcpConcurrent": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "findProcessMode": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "unifiedDelay": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "authentication": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          },
-          "description": "User names only."
-        },
-        "geoAutoUpdate": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "geoUpdateInterval": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "geoxUrl": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Keyed `mmdb`, `asn` and `geosite`."
-        },
-        "tunEnable": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "tunDevice": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tunAutoRoute": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "description": "The fields of a general patch that changed, with their new values."
     },
     "EngineStateParams": {
       "type": "object",
@@ -4657,67 +5728,350 @@
       ],
       "description": "A device the core creates itself, or a descriptor the host opened and\nregistered beforehand."
     },
-    "RouteCheckParams": {
+    "MeshParams": {
       "type": "object",
       "properties": {
+        "network": {
+          "$ref": "#/$defs/MeshNetwork"
+        }
+      },
+      "required": [
+        "network"
+      ]
+    },
+    "MeshNetwork": {
+      "type": "string",
+      "enum": [
+        "tailscale"
+      ],
+      "description": "The kind of network a `mesh.*` call is about."
+    },
+    "MeshStatus": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/MeshNetwork"
+        },
+        "state": {
+          "$ref": "#/$defs/MeshState"
+        },
+        "login": {
+          "$ref": "#/$defs/MeshLogin"
+        },
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The network's own name, a tailnet's for tailscale."
+        },
+        "own": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeshPeer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exitNode": {
+          "type": "string",
+          "description": "The `id` of the exit node in use, empty for none."
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeshPeer"
+          }
+        }
+      },
+      "required": [
+        "network",
+        "state",
+        "login",
+        "name",
+        "exitNode",
+        "peers"
+      ]
+    },
+    "MeshState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "running",
+            "stopped"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "starting",
+          "description": "Coming up. A node state the core does not know is reported as this too."
+        },
+        {
+          "type": "string",
+          "const": "needsLogin",
+          "description": "The user has to log in; `login` says where that stands."
+        },
+        {
+          "type": "string",
+          "const": "needsApproval",
+          "description": "Logged in, and waiting for the network's admin to let the device in."
+        },
+        {
+          "type": "string",
+          "const": "failed",
+          "description": "The network could not be started; `error` says why."
+        }
+      ]
+    },
+    "MeshLogin": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "idle"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "description": "None is under way."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "fetching"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "description": "A link has been asked for and has not arrived."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "ready"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "url"
+          ],
+          "description": "The link the user has to open."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "error"
+          ],
+          "description": "Why there is no link. `mesh.login` asks again; nothing else does."
+        }
+      ],
+      "description": "Where an interactive login stands."
+    },
+    "MeshPeer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "dnsName": {
+          "type": "string"
+        },
+        "addrs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "os": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "exitOption": {
+          "type": "boolean",
+          "description": "The peer offers itself as an exit node."
+        },
+        "lastSeen": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Unix milliseconds; zero when unknown."
+        },
+        "keyExpiry": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Unix milliseconds; zero when the key does not expire or no expiry is given."
+        },
         "routes": {
           "type": "array",
           "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/RouteHit"
-            }
-          }
-        }
-      },
-      "required": [
-        "routes"
-      ]
-    },
-    "RouteHit": {
-      "type": "object",
-      "properties": {
-        "host": {
-          "type": "string"
+            "type": "string"
+          },
+          "description": "The peer's subnet routes while the node accepts routes, without default routes and\nthe peer's own addresses. A route that overlaps the device's own network is listed\nbut not taken."
         },
-        "proxy": {
-          "type": "string"
+        "rx": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The node's byte counts for this peer as of the last sample; a status read asks for\nthe next one. Zero before a sample arrives and after one fails. They change without\na `mesh.watch` delivery."
         },
-        "exit": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "host",
-        "exit"
-      ]
-    },
-    "RouteCheckResult": {
-      "type": "object",
-      "properties": {
-        "epoch": {
+        "tx": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
-        },
-        "version": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "held": {
-          "type": "array",
-          "items": {
-            "type": "boolean"
-          }
         }
       },
       "required": [
-        "epoch",
-        "version",
-        "held"
+        "id",
+        "name",
+        "dnsName",
+        "addrs",
+        "os",
+        "online",
+        "exitOption",
+        "lastSeen",
+        "keyExpiry",
+        "routes",
+        "rx",
+        "tx"
+      ]
+    },
+    "MeshWatchParams": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/MeshNetwork"
+        },
+        "credit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Batches the server may send before the next `$/credit`. Default 4."
+        },
+        "maxBatchMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How long a batch may collect events. Default 16."
+        },
+        "maxBatchBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Size at which a batch is sent at once. Default 51200."
+        }
+      },
+      "required": [
+        "network"
       ],
-      "description": "`held[i]` says route `i` still leaves where it did; `epoch` and `version`\nare the stamp the answers were checked against."
+      "description": "Options every stream method accepts beside its own parameters."
+    },
+    "MeshExitNodeParams": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/MeshNetwork"
+        },
+        "exitNode": {
+          "type": "string",
+          "description": "A peer's address or name, `auto:any`, or empty for none."
+        }
+      },
+      "required": [
+        "network",
+        "exitNode"
+      ],
+      "description": "Acts on the node running when the call is served. Success means that node took the\nchoice, even if another replaced it before the reply; the replacement is not changed."
+    },
+    "MeshPingParams": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/MeshNetwork"
+        },
+        "addr": {
+          "type": "string",
+          "description": "A peer's address in the network."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Positive timeout in milliseconds; capped at the core's control timeout."
+        }
+      },
+      "required": [
+        "network",
+        "addr",
+        "timeoutMs"
+      ]
+    },
+    "MeshPingResult": {
+      "type": "object",
+      "properties": {
+        "latencyUs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "$ref": "#/$defs/MeshPath"
+        },
+        "via": {
+          "type": "string",
+          "description": "The peer's endpoint for `direct`, the relay's region for `relay`, the peer relay's\nendpoint (`ip:port:vni:<id>`) for `peer`."
+        }
+      },
+      "required": [
+        "latencyUs",
+        "path",
+        "via"
+      ]
+    },
+    "MeshPath": {
+      "type": "string",
+      "enum": [
+        "direct",
+        "relay",
+        "peer"
+      ],
+      "description": "How a ping reached its peer."
     },
     "OutboundIpParams": {
       "type": "object",
@@ -4739,6 +6093,13 @@
           "format": "uint64",
           "minimum": 0,
           "description": "Milliseconds."
+        },
+        "reuse": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`route` of an earlier answer for this `proxy`. When that answer still stands,\nnothing is asked and the answer is `reused`."
         }
       },
       "required": [
@@ -4781,17 +6142,16 @@
           "format": "uint64",
           "minimum": 0
         },
-        "hits": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RouteHit"
-          }
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque, sent back as `reuse`. Absent where the core cannot tell later whether\nthe answer stands."
         },
-        "nodeHits": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RouteHit"
-          }
+        "reused": {
+          "type": "boolean",
+          "description": "The answer `reuse` came with stands at `epoch` and `version`; `body` is empty."
         }
       },
       "required": [
@@ -4800,8 +6160,7 @@
         "delay",
         "chains",
         "epoch",
-        "version",
-        "hits"
+        "version"
       ]
     },
     "ServicesParams": {
@@ -4884,12 +6243,6 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
-        },
-        "hits": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RouteHit"
-          }
         }
       },
       "required": [

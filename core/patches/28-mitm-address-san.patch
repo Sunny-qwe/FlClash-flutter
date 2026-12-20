@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 83fc991f..97a9d778 100644
+index 107a15cf..c598d580 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -38,7 +38,7 @@ pub use config::Reload;
@@ -12,7 +12,7 @@ index 83fc991f..97a9d778 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 66c09df8..746066c8 100644
+index 66c09df8..11a3a47a 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
 @@ -82,18 +82,22 @@ struct Leaf {
@@ -243,6 +243,17 @@ index 66c09df8..746066c8 100644
      #[test]
      fn a_leaf_names_the_ca_subject_byte_for_byte_as_its_issuer() {
          let (_dir, home) = home();
+@@ -949,8 +1001,8 @@ mod tests {
+         let ca = authority.renew().unwrap();
+         assert_eq!(authority.leaf_memory(), Some((0, 0)));
+         ca.leaf("a.test").unwrap();
+-        let replacement = Arc::new(ca.issue("a.test", OffsetDateTime::now_utc()).unwrap());
+-        ca.cache_leaf("a.test".into(), replacement.clone());
++        let replacement = Arc::new(ca.issue("a.test", None, OffsetDateTime::now_utc()).unwrap());
++        ca.cache_leaf(("a.test".into(), None), replacement.clone());
+         assert_eq!(authority.leaf_memory(), Some((1, replacement.der.len())));
+         let b = ca.leaf("longer.test").unwrap();
+         assert_eq!(authority.leaf_memory(), Some((1, b.der.len())));
 @@ -973,7 +1025,7 @@ mod tests {
          assert!(Arc::ptr_eq(&a, &ca.leaf("a.test").unwrap()));
          let cache = lock(&ca.leaves);
@@ -414,7 +425,7 @@ index 66c09df8..746066c8 100644
              assert_eq!(
                  tracker.len(),
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 9e3aef7d..b46d8f1c 100644
+index 1fc29829..ddf5de91 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
 @@ -129,11 +129,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
@@ -468,9 +479,9 @@ index 9e3aef7d..b46d8f1c 100644
          let server_name = effective_server_name(&hello.server_name, &flow);
 +        let certificate_address = certificate_address(&hello.server_name, &server_name, &flow);
          if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
-             flow.host = Some(hello.server_name.as_str().into());
-             flow.sniffed = true;
-@@ -513,7 +535,8 @@ impl MitmEngine {
+             flow.name.sniff_unnamed(&hello.server_name);
+         }
+@@ -512,7 +534,8 @@ impl MitmEngine {
          let ca = &authorized.ca;
          let deadline = Instant::now() + ACCEPT_TIMEOUT;
          let handshake = async {
@@ -480,7 +491,7 @@ index 9e3aef7d..b46d8f1c 100644
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
-@@ -566,15 +589,18 @@ impl MitmEngine {
+@@ -565,15 +588,18 @@ impl MitmEngine {
              }
              Ok(Err(err)) => {
                  tracing::info!(
@@ -504,7 +515,7 @@ index 9e3aef7d..b46d8f1c 100644
                  session.release();
              }
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index fdd60316..85f4b0c1 100644
+index 62fc2a7c..964b8f52 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
@@ -516,7 +527,7 @@ index fdd60316..85f4b0c1 100644
  use crate::testing::{
      Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
      flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
-@@ -670,7 +670,7 @@ async fn handshake_with_the_ca(
+@@ -672,7 +672,7 @@ async fn handshake_with_the_ca(
      let ca = rig.mitm.authority().current().unwrap();
      let tasks = concord_common::Tasks::current(Default::default(), Default::default());
      let config = ca
@@ -525,14 +536,14 @@ index fdd60316..85f4b0c1 100644
          .await
          .unwrap();
      let (near, far) = tokio::io::duplex(64 << 10);
-@@ -1071,15 +1071,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
+@@ -1075,15 +1075,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
      assert_eq!(effective_server_name("", &bare), "203.0.113.9");
  }
  
 +#[test]
 +fn an_address_or_absent_server_name_names_the_address_on_the_leaf() {
 +    let mut backfilled = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
-+    backfilled.host = Some("example.test".into());
++    backfilled.name = concord_common::intercept::FlowName::Given("example.test".into());
 +    let address = "203.0.113.9".parse().unwrap();
 +
 +    assert_eq!(
@@ -562,7 +573,7 @@ index fdd60316..85f4b0c1 100644
      let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
      // What pre_handle leaves behind for a bare address the core itself
      // resolved earlier: the name is known, the address remains.
-     flow.host = Some("example.test".into());
+     flow.name = concord_common::intercept::FlowName::Given("example.test".into());
      let (near, offer) = offer_on(rig.mitm.interceptor(), flow);
 -    let connector = tokio_rustls::TlsConnector::from(unverifying_client(&["http/1.1"]));
 +    // The client checks the leaf against the address it sent, as the

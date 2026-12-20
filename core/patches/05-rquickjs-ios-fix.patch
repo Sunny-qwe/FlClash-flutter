@@ -1,9 +1,9 @@
 diff --git a/crates/mitm/Cargo.toml b/crates/mitm/Cargo.toml
-index de8a5b52..b41f9a7d 100644
+index babb0fdb..34c6d586 100644
 --- a/crates/mitm/Cargo.toml
 +++ b/crates/mitm/Cargo.toml
 @@ -63,6 +63,17 @@ rquickjs = { workspace = true, optional = true }
- [target.'cfg(target_os = "android")'.dependencies]
+ [target.'cfg(any(target_os = "android", target_env = "ohos"))'.dependencies]
  rquickjs = { workspace = true, optional = true, features = ["bindgen"] }
  
 +# iOS, like Android, has no pre-generated rquickjs-sys bindings

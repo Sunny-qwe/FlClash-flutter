@@ -1155,9 +1155,6 @@ class SetupAction extends _$SetupAction with ServiceListener {
       rawConfig = await handleEvaluate(scriptContent!, rawConfig);
     }
     final directory = await appPath.profilesPath;
-    final hasCustomExit =
-        setupState.addedRules.any((rule) => rule.customExit) ||
-        setupState.mitmModules.any((module) => module.policies.isNotEmpty);
     final injected = await _resolveInjectedProviders(
       setupState,
       proxyGroups: proxyGroups,
@@ -1180,8 +1177,13 @@ class SetupAction extends _$SetupAction with ServiceListener {
         defaultUA: defaultUA,
         authentication: networkSetting.authentication.credentials,
         exitTargets: setupState.exitTargets,
+        // Always on the merged-profile path, not only for custom
+        // exits: the build needs the names to add the missing
+        // `流媒体` group (task.dart ensureStreamingGroup). Best-effort
+        // — a preview failure leaves the names unknown and the build
+        // exactly as before, rather than failing the whole setup.
         outboundNames: switch ((profileId, profileBase)) {
-          (final id?, final base?) when hasCustomExit => await _outboundNamesOf(
+          (final id?, final base?) => await _outboundNamesOrNull(
             id,
             base.base.digest,
           ),
@@ -1222,6 +1224,18 @@ class SetupAction extends _$SetupAction with ServiceListener {
       base: SetupBase(path: path, overlay: res.overlay ?? const {}),
       overlay: res.overlay,
     );
+  }
+
+  Future<Set<String>?> _outboundNamesOrNull(int profileId, String digest) async {
+    try {
+      return await _outboundNamesOf(profileId, digest);
+    } catch (error) {
+      commonPrint.log(
+        'outbound names: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+      return null;
+    }
   }
 
   Future<Set<String>> _outboundNamesOf(int profileId, String digest) async {

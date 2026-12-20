@@ -1,59 +1,24 @@
-diff --git a/Cargo.toml b/Cargo.toml
-index 68323749..d810264b 100644
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -33,6 +33,7 @@ members = [
-     "crates/test-support",
-     "bins/desktop",
-     "bins/android",
-+    "bins/ios",
-     "tools/api-bench",
-     "tools/bench",
-     "xtask",
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
-new file mode 100644
-index 00000000..886c94ad
---- /dev/null
+index 464eec93..2faaa002 100644
+--- a/bins/ios/Cargo.toml
 +++ b/bins/ios/Cargo.toml
-@@ -0,0 +1,38 @@
-+[package]
-+name = "concord-ios"
-+version.workspace = true
-+edition.workspace = true
-+rust-version.workspace = true
-+license.workspace = true
-+publish.workspace = true
-+description = "Concord as an iOS static library with a C ABI"
-+repository.workspace = true
-+
-+[lib]
+@@ -9,13 +9,14 @@ description = "Concord as an iOS static library with a C ABI"
+ repository.workspace = true
+ 
+ [lib]
+-crate-type = ["staticlib"]
 +name = "concord_ios"
 +crate-type = ["cdylib", "rlib"]
-+doctest = false
-+
-+[dependencies]
-+concord-common = { workspace = true, features = ["io"] }
-+concord-api = { workspace = true }
-+concord-controller = { workspace = true }
-+concord-engine = { workspace = true }
-+concord-ffi = { workspace = true }
-+concord-platform = { workspace = true }
-+concord-rpc = { workspace = true }
-+arc-swap = { workspace = true }
-+async-trait = { workspace = true }
-+tokio = { workspace = true, features = ["full"] }
-+tokio-util = { workspace = true }
-+tracing = { workspace = true, features = ["release_max_level_debug"] }
-+# Never called here: it caps the `log` records that dependencies such as rustls compile in.
-+log = { workspace = true, features = ["release_max_level_debug"] }
-+tracing-subscriber = { workspace = true }
-+libc = { workspace = true }
-+
-+[dev-dependencies]
-+serde_json = { workspace = true }
-+
-+[lints]
-+workspace = true
+ doctest = false
+ 
+ [dependencies]
+ concord-common = { workspace = true, features = ["io"] }
+ concord-embed = { workspace = true }
+-concord-engine = { workspace = true }
++concord-engine = { workspace = true, features = ["script"] }
+ concord-ffi = { workspace = true }
+ concord-platform = { workspace = true }
+ async-trait = { workspace = true }
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
 index 00000000..f0460ce0
@@ -112,10 +77,10 @@ index 00000000..f0460ce0
 +scaffold repo).
 diff --git a/bins/ios/concord_ios.h b/bins/ios/concord_ios.h
 new file mode 100644
-index 00000000..c16ea878
+index 00000000..fa3dfa4e
 --- /dev/null
 +++ b/bins/ios/concord_ios.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,126 @@
 +/* concord_ios.h — C API of libconcord_ios.a (bins/ios).
 + *
 + * Hand-written: there is no cbindgen step in upstream Concord (no cbindgen
@@ -167,7 +132,17 @@ index 00000000..c16ea878
 +/* Starts the core, once per process. Returns 0 when it runs, -1 on failure.
 + * Later calls only report whether it runs. No thread hook (unlike Android:
 + * there is no JVM to attach). */
-+int32_t concord_start(void);
++typedef struct ConcordIosOptions {
++    uint32_t worker_threads;
++    uint64_t memory_limit;
++    uint64_t memory_safety_margin;
++} ConcordIosOptions;
++
++/* Null options keep the iOS profile's own values. */
++int32_t concord_start(const ConcordIosOptions *options);
++
++/* Memory pressure: 0 none, 2 warning, 3 critical. */
++void concord_memory_pressure(int32_t level);
 +
 +/* --- Sessions (crates/ffi) --- */
 +
@@ -232,58 +207,6 @@ index 00000000..c16ea878
 +#endif
 +
 +#endif /* CONCORD_IOS_H */
-diff --git a/bins/ios/src/abi.rs b/bins/ios/src/abi.rs
-new file mode 100644
-index 00000000..2c10f064
---- /dev/null
-+++ b/bins/ios/src/abi.rs
-@@ -0,0 +1,46 @@
-+use std::panic::{AssertUnwindSafe, catch_unwind};
-+use std::sync::OnceLock;
-+
-+use concord_api::LogBridge;
-+use tracing_subscriber::layer::SubscriberExt;
-+
-+use crate::core::Core;
-+use crate::log;
-+
-+/// Everything one `libconcord_ios.a` holds: the runtime that carries the flows,
-+/// the control surface on it, and the hub through which the extension opens sessions.
-+static CORE: OnceLock<Option<Core>> = OnceLock::new();
-+
-+/// Starts the core, once per process; later calls only report whether it runs.
-+/// Returns 0 when the core runs, -1 when it could not start.
-+///
-+/// Unlike Android's `concord_start` there is no thread hook: there is no JVM
-+/// to attach, and the core's threads need no per-thread host setup.
-+#[unsafe(no_mangle)]
-+pub extern "C" fn concord_start() -> i32 {
-+    let started = catch_unwind(AssertUnwindSafe(|| CORE.get_or_init(start).is_some()));
-+    if started.unwrap_or(false) { 0 } else { -1 }
-+}
-+
-+fn start() -> Option<Core> {
-+    std::panic::set_hook(Box::new(|info| log::error(&format!("panic: {info}"))));
-+    #[cfg(unix)]
-+    concord_platform::ignore_sigpipe();
-+    concord_platform::raise_fd_limit();
-+    match Core::new() {
-+        Ok(core) => {
-+            let bus = core.control().bus();
-+            let bridge = LogBridge::new(bus.gate().clone(), bus.clone(), false);
-+            let _ = tracing::subscriber::set_global_default(
-+                tracing_subscriber::registry().with(bridge),
-+            );
-+            concord_ffi::set_notice(log::info);
-+            concord_ffi::install(core.hub().clone());
-+            Some(core)
-+        }
-+        Err(err) => {
-+            log::error(&format!("runtime: {err}"));
-+            None
-+        }
-+    }
-+}
 diff --git a/bins/ios/src/bridge.rs b/bins/ios/src/bridge.rs
 new file mode 100644
 index 00000000..594ba1e6
@@ -435,231 +358,58 @@ index 00000000..594ba1e6
 +#[allow(dead_code)]
 +fn _unused(_: *mut c_void) {}
 diff --git a/bins/ios/src/core.rs b/bins/ios/src/core.rs
-new file mode 100644
-index 00000000..b7444df2
---- /dev/null
+index 72989925..8abf8b12 100644
+--- a/bins/ios/src/core.rs
 +++ b/bins/ios/src/core.rs
-@@ -0,0 +1,87 @@
-+use std::sync::Arc;
-+
-+use concord_api::{Control, ControlOptions, EventBus};
-+use concord_engine::{Engine, EngineConfig};
-+use concord_ffi::Hub;
-+use concord_rpc::Server;
-+use tokio::runtime::{Builder, Runtime};
-+use tokio_util::sync::CancellationToken;
-+
-+use crate::platform::IosPlatform;
-+
-+/// Capabilities the iOS host lets the core use. `tun.inherited` is the
-+/// socketpair bridge (`concord_adopt_fd` + `tun.start` inherited);
-+/// `tun.channel` is the Option B packet channel (`concord_packet_channel_open`
-+/// + `tun.start` channel). `tun.device` is deliberately NOT claimed: the core
-+/// must not create its own TUN device inside a NetworkExtension. There is no
-+/// `host.protect` / `host.resolveUid`: iOS exposes no `VpnService`-style host
-+/// callbacks (see `platform.rs`).
-+const CAPABILITIES: [&str; 2] = ["tun.inherited", "tun.channel"];
-+
-+/// Everything one `libconcord_ios.a` holds: the runtime that carries the flows,
-+/// the control surface on it, and the hub through which the extension opens sessions.
-+pub struct Core {
-+    _runtime: Runtime,
-+    control: Arc<Control>,
-+    hub: Arc<Hub>,
-+}
-+
-+impl Core {
-+    pub fn new() -> std::io::Result<Self> {
-+        let workers = concord_platform::available_cpus().map_or(1, |count| count.get());
-+        let mut builder = Builder::new_multi_thread();
-+        builder
-+            .worker_threads(workers)
-+            .thread_name("concord")
-+            .enable_all();
-+        let runtime = builder.build()?;
-+        let entered = runtime.enter();
-+
-+        let bus = EventBus::new();
-+        let platform = Arc::new(IosPlatform::new());
-+        let engine = Engine::new(EngineConfig {
-+            sink: bus.clone(),
-+            // iOS is not Android: `core.hello` reports "ios", `tun.device` is
-+            // rejected only by the host never asking for it, `core.init`'s
-+            // `sdk_int` stays 0, and `tun.stop` takes the non-Android path
-+            // (`disable_tun` → `reconcile_tun` closes the runner slot).
-+            android: false,
-+            platform: platform.clone(),
-+        });
-+        let control = Control::new(
-+            engine,
-+            bus,
-+            ControlOptions {
-+                privileged: false,
-+                capabilities: CAPABILITIES.map(String::from).to_vec(),
-+                build: env!("CARGO_PKG_VERSION").to_owned(),
-+                profile_controller: false,
-+            },
-+        );
-+        let server = Arc::new(Server::new(control.clone()));
-+        // f74d2b9: `serve` now takes a stop token and returns once it is
-+        // cancelled and every session has ended. iOS mirrors Android here:
-+        // a fresh token that is never cancelled — the Core lives for the
-+        // process lifetime and stops via the engine/FFI path, not by
-+        // cancelling the controller task.
-+        runtime.spawn(concord_controller::serve(
-+            control.clone(),
-+            CancellationToken::new(),
-+        ));
-+        drop(entered);
-+        let hub = Hub::new(runtime.handle().clone(), server);
-+        Ok(Core {
-+            _runtime: runtime,
-+            control,
-+            hub,
-+        })
-+    }
-+
-+    pub fn control(&self) -> &Arc<Control> {
-+        &self.control
-+    }
-+
-+    pub fn hub(&self) -> &Arc<Hub> {
-+        &self.hub
-+    }
-+}
+@@ -7,7 +7,7 @@ use concord_engine::{Engine, HostProfile};
+ 
+ use crate::platform::IosPlatform;
+ 
+-const CAPABILITIES: &[&str] = &["tun.inherited"];
++const CAPABILITIES: &[&str] = &["tun.inherited", "tun.channel"];
+ 
+ pub const DEFAULT_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+ 
+@@ -17,7 +17,10 @@ pub struct Core {
+ }
+ 
+ impl Core {
+-    pub fn new(host: HostProfile, workers: NonZeroUsize) -> io::Result<Self> {
++    pub fn new(mut host: HostProfile, workers: NonZeroUsize) -> io::Result<Self> {
++        // This host runs MITM and its scripts (the upstream iOS profile
++        // leaves MITM off); the profile's small iOS resource limits stay.
++        host.mitm = true;
+         let options = EmbedOptions {
+             host,
+             capabilities: CAPABILITIES,
+@@ -79,15 +82,15 @@ mod tests {
+         assert_eq!(reply["result"]["platform"]["privileged"], false);
+         assert_eq!(
+             reply["result"]["platform"]["capabilities"],
+-            json!(["tun.inherited"])
++            json!(["tun.inherited", "tun.channel"])
+         );
+-        assert_eq!(reply["result"]["features"]["mitm"], false);
++        assert_eq!(reply["result"]["features"]["mitm"], true);
+         let capabilities = json!({"id": 2, "method": "core.capabilities", "params": {}});
+         assert!(hub.send(session, capabilities.to_string().as_bytes()));
+         let reply: Value =
+             serde_json::from_slice(&inbox.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+         assert_eq!(reply["id"], 2);
+-        assert_eq!(reply["result"]["features"]["mitm"], false);
++        assert_eq!(reply["result"]["features"]["mitm"], true);
+     }
+ 
+     #[test]
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
-new file mode 100644
-index 00000000..e7797432
---- /dev/null
+index c5644afb..6ceadb6e 100644
+--- a/bins/ios/src/lib.rs
 +++ b/bins/ios/src/lib.rs
-@@ -0,0 +1,38 @@
-+//! `libconcord_ios.a`: the Rust core as an iOS static library, for a
-+//! `NEPacketTunnelProvider` (NetworkExtension) target. Its C ABI is
-+//! `concord_start`, which builds the core, and the session functions of
-+//! `concord-ffi` (`concord_open_callback`, `concord_send`, `concord_close`,
-+//! `concord_adopt_fd`, plus the packet-channel functions of the Option B
-+//! patch). A host binds them to its own runtime; the Swift glue is the host's.
-+//!
-+//! The JSON-RPC flow is the same as Android's (`bins/android`):
-+//! `core.init` (home dir; `sdk_int` stays unset, i.e. 0) → `config.apply` →
-+//! `engine.start` → `tun.start`. The TUN source on iOS is either
-+//! `{"kind": "inherited", "handle": …}` (a socketpair end adopted with
-+//! `concord_adopt_fd`, see `bridge.rs`) or, once the Option B patch is
-+//! applied, `{"kind": "channel", "handle": …}` (see `crates/tun/src/channel.rs`).
-+//! There is no `{"kind": "device"}` on iOS: the core must not create its own
-+//! TUN device inside a NetworkExtension; the system owns the tunnel interface.
-+//! `core.hello` reports `"os": "ios"` (via `std::env::consts::OS`, since
-+//! `EngineConfig { android: false }`) and capabilities
-+//! `["tun.inherited", "tun.channel"]`.
-+//!
-+//! Everything here is written against the patched tree (Option B patch +
-+//! the `TunDevice::wrap` iOS compile fix in `crates/tun/src/device/mod.rs`);
-+//! see `bins/ios/README.md`. It has never been compiled for
-+//! `aarch64-apple-ios`: BoringSSL / aws-lc-sys under the iphoneos SDK is the
-+//! first gate to test on a macOS runner.
-+
-+#![allow(
-+    unsafe_code,
-+    reason = "the exported C functions, a descriptor handed over by the host and os_log"
-+)]
-+
-+mod abi;
-+pub mod bridge;
-+pub mod core;
-+mod log;
-+pub mod platform;
-+
-+pub use abi::concord_start;
-+pub use bridge::{concord_ios_bridge_close, concord_ios_bridge_open};
-diff --git a/bins/ios/src/log.rs b/bins/ios/src/log.rs
-new file mode 100644
-index 00000000..18d653a4
---- /dev/null
-+++ b/bins/ios/src/log.rs
-@@ -0,0 +1,12 @@
-+//! Log lines for the iOS core. `eprintln!` is the portable fallback (the
-+//! same branch `bins/android/src/logcat.rs` takes off Android); in a
-+//! NetworkExtension stderr lands in the system log. A future step could
-+//! route these through `os_log` instead.
-+
-+pub fn info(message: &str) {
-+    eprintln!("{message}");
-+}
-+
-+pub fn error(message: &str) {
-+    eprintln!("[ERROR] {message}");
-+}
-diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
-new file mode 100644
-index 00000000..b2f9e3f9
---- /dev/null
-+++ b/bins/ios/src/platform.rs
-@@ -0,0 +1,68 @@
-+use std::net::SocketAddr;
-+
-+use async_trait::async_trait;
-+use concord_common::{FlowKey, ProcessInfo, RawSocket};
-+use concord_platform::{FdPressure, InterfaceInfo, Platform};
-+
-+/// What the iOS host answers for the core. There is no `VpnService`-style
-+/// host on iOS, so there is no `PlatformHost` trait instance and no
-+/// `concord_set_platform_host`: the answers below are the whole platform.
-+///
-+/// The three Android host callbacks (`bins/android/src/platform.rs`,
-+/// `PlatformHost::{protect, resolve_uid, resolve_package}`) have no iOS
-+/// equivalent, and each is replaced as follows:
-+///
-+/// * `protect` — no-op that answers `true`. A NetworkExtension's own
-+///   outbound sockets are not routed back into the tunnel by the system, so
-+///   there is nothing to exclude; answering `true` also stops the core
-+///   retrying the socket on the next TUN start (see `Platform::protect`:
-+///   `false` means "owed but could not be done now"). UNVERIFIED: whether an
-+///   NE provider's own sockets can ever loop back into the tunnel is not
-+///   addressed anywhere in upstream Concord and was not tested here.
-+/// * `resolve_uid` / `resolve_package` — no owner info. iOS does not expose
-+///   the owning app of a flow to the extension, so `find_owner` returns
-+///   `None` and connection lists show no process owner. `FlowKey` owner
-+///   lookups are best-effort UI data, not needed for proxying.
-+pub struct IosPlatform {
-+    pressure: FdPressure,
-+}
-+
-+impl IosPlatform {
-+    pub fn new() -> Self {
-+        IosPlatform {
-+            pressure: FdPressure::new(),
-+        }
-+    }
-+}
-+
-+impl Default for IosPlatform {
-+    fn default() -> Self {
-+        Self::new()
-+    }
-+}
-+
-+#[async_trait]
-+impl Platform for IosPlatform {
-+    fn protect(&self, _socket: RawSocket) -> bool {
-+        // No VpnService.protect on iOS; the extension's sockets stay outside
-+        // the tunnel by the system. See the struct docs.
-+        true
-+    }
-+
-+    async fn find_owner(&self, _flow: &FlowKey) -> Option<ProcessInfo> {
-+        // iOS exposes no per-flow owning process to a NetworkExtension.
-+        None
-+    }
-+
-+    fn default_interface(&self) -> Option<InterfaceInfo> {
-+        None
-+    }
-+
-+    fn system_dns(&self) -> Vec<SocketAddr> {
-+        Vec::new()
-+    }
-+
-+    fn fd_pressure(&self) -> bool {
-+        self.pressure.should_block()
-+    }
-+}
+@@ -6,6 +6,7 @@
+ #![allow(unsafe_code, reason = "the exported C functions and syslog")]
+ 
+ mod abi;
++mod bridge;
+ mod core;
+ mod log;
+ mod platform;

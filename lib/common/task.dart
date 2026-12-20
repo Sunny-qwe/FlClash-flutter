@@ -61,7 +61,9 @@ typedef RealProfile = ({
 ConfigCounts configCountsOf(Map<Object?, Object?> config) {
   int lengthOf(Object? value) => value is List ? value.length : 0;
   return (
-    groups: lengthOf(config['proxy-groups']),
+    groups:
+        lengthOf(config['proxy-groups']) +
+        lengthOf(config['x-append-proxy-groups']),
     proxies: lengthOf(config['proxies']),
     rules: lengthOf(config['rules']),
   );
@@ -136,6 +138,74 @@ Map<String, dynamic> inboundConfigOf(
   'authentication': authentication,
   'skip-auth-prefixes': const <String>[],
 };
+
+/// The group the user's YouTube/added rules name. Some subscriptions
+/// （良心云） define no such group, and concord 597a1daa rejects a
+/// profile whose rules name a missing target outright — every
+/// connection is refused, not just the streaming ones.
+const streamingGroupName = '流媒体';
+
+/// Adds a `流媒体` select group pointing at the profile's main exit
+/// (its MATCH target, else its first group, else DIRECT) when the
+/// profile defines none. With [outboundNames] given the profile's own
+/// groups stay in its file, so the group travels under the overlay's
+/// `x-append-proxy-groups` key and the compose patch appends it
+/// (rpc_core_api.dart `composePatchOf`); a full built config just
+/// gains the group. Unknown outbounds (no names, no groups in hand)
+/// leave the config alone, as before.
+void ensureStreamingGroup(
+  Map<dynamic, dynamic> rawConfig, {
+  required List<String> rules,
+  Set<String>? outboundNames,
+  String? defaultExitTarget,
+}) {
+  final groups = rawConfig['proxy-groups'];
+  final known =
+      outboundNames ??
+      (groups is List || rawConfig['proxies'] is List
+          ? outboundNamesOf(rawConfig)
+          : null);
+  if (known == null || known.contains(streamingGroupName)) {
+    return;
+  }
+  final referenced = rules.any(
+    (rule) => Rule.parse(rule).ruleTarget == streamingGroupName,
+  );
+  // On the merged-profile path [rules] holds only the added rules; the
+  // profile's own rules may name the group too, so ensure it anyway.
+  if (!referenced && outboundNames == null) {
+    return;
+  }
+  String? main = defaultExitTarget ?? lastMatchTarget(rules);
+  if (main == streamingGroupName ||
+      (main != null &&
+          !known.contains(main) &&
+          !RuleTarget.ruleTargets.contains(main))) {
+    main = null;
+  }
+  if (main == null && groups is List) {
+    for (final group in groups) {
+      if (group case {'name': final String name}
+          when name != streamingGroupName) {
+        main = name;
+        break;
+      }
+    }
+  }
+  main ??= RuleTarget.DIRECT.value;
+  final definition = {
+    'name': streamingGroupName,
+    'type': 'select',
+    'proxies': [main, if (main != RuleTarget.DIRECT.value) 'DIRECT'],
+  };
+  if (outboundNames != null) {
+    rawConfig['x-append-proxy-groups'] = [definition];
+  } else if (groups is List) {
+    rawConfig['proxy-groups'] = [...groups, definition];
+  } else {
+    rawConfig['proxy-groups'] = [definition];
+  }
+}
 
 Future<RealProfile> makeRealProfileTask(MakeRealProfileState data) async {
   return compute<MakeRealProfileState, RealProfile>(_makeRealProfileTask, data);
@@ -450,6 +520,12 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       for (final policy in policies) policy: exitTarget(policy),
     };
   }
+  ensureStreamingGroup(
+    rawConfig,
+    rules: rules,
+    outboundNames: data.outboundNames,
+    defaultExitTarget: data.defaultExitTarget,
+  );
   rawConfig['rules'] = rules;
   // The app owns mesh.tailscale: a profile's own section never survives, so
   // the auth key only ever comes from the Tailscale settings page.

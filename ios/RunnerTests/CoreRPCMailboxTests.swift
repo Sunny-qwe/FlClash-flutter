@@ -495,10 +495,15 @@ final class CoreRPCMailboxTests: XCTestCase {
     let source = f.container.appendingPathComponent("app-private.yaml")
     let yaml = Data("proxies: []\nproxy-groups: []\nrules: [MATCH,DIRECT]\n".utf8)
     try yaml.write(to: source)
-    let overlay: [String: Any] = ["mode": "global", "dns": ["enable": true]]
     let input = try json(["id": 61, "method": "config.apply", "params": [
-      "profile": ["path": source.path, "overlay": overlay, "label": "original"],
-      "selection": ["Proxy": "fresh-node"], "extra": ["keep": true],
+      "source": ["compose": [
+        "compose": [
+          "source": ["path": source.path, "inbounds": false, "system": false],
+          "patch": [["op": "replace", "path": "/mode", "value": "global"]],
+        ] as [String: Any],
+        "selection": ["Proxy": "fresh-node"],
+      ] as [String: Any]],
+      "extra": ["keep": true],
     ]])
     let (staged, target) = try f.box.stageProfile(input, appHome: nil)
     let file = try XCTUnwrap(target)
@@ -508,11 +513,13 @@ final class CoreRPCMailboxTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: file), yaml)
     XCTAssertEqual(try Data(contentsOf: source), yaml)
     let params = try XCTUnwrap(try object(staged)["params"] as? [String: Any])
-    let profile = try XCTUnwrap(params["profile"] as? [String: Any])
-    XCTAssertEqual(profile["path"] as? String, file.path)
-    XCTAssertEqual(profile["overlay"] as? NSDictionary, overlay as NSDictionary)
-    XCTAssertEqual(profile["label"] as? String, "original")
-    XCTAssertEqual(params["selection"] as? [String: String], ["Proxy": "fresh-node"])
+    let inner = try XCTUnwrap(
+      (params["source"] as? [String: Any])?["compose"] as? [String: Any])
+    let recipe = try XCTUnwrap(inner["compose"] as? [String: Any])
+    XCTAssertEqual((recipe["source"] as? [String: Any])?["path"] as? String, file.path)
+    XCTAssertEqual(
+      ((recipe["patch"] as? [[String: Any]])?.first?["value"] as? String), "global")
+    XCTAssertEqual(inner["selection"] as? [String: String], ["Proxy": "fresh-node"])
     XCTAssertEqual(params["extra"] as? NSDictionary, ["keep": true] as NSDictionary)
   }
 
@@ -520,7 +527,8 @@ final class CoreRPCMailboxTests: XCTestCase {
     let f = try Fixture(); defer { f.close() }
     let source = f.container.appendingPathComponent("oversized.yaml")
     try Data(repeating: 0x61, count: CoreRPCMailbox.maximumRequestBytes + 1).write(to: source)
-    let payload = try json(["id": 1, "method": "config.apply", "params": ["profile": ["path": source.path]]])
+    let payload = try json(["id": 1, "method": "config.apply", "params": [
+      "source": ["whole": ["path": source.path]]]])
     XCTAssertThrowsError(try f.box.stageProfile(payload, appHome: nil)) {
       self.assertFailure($0, .tooLarge)
     }
@@ -635,7 +643,8 @@ extension CoreRPCMailboxTests {
     let now = Date().timeIntervalSince1970
     let source = f.container.appendingPathComponent("profile.yaml")
     try Data("rules: [MATCH,DIRECT]\n".utf8).write(to: source)
-    let payload = try json(["id": 84, "method": "config.apply", "params": ["profile": ["path": source.path]]])
+    let payload = try json(["id": 84, "method": "config.apply", "params": [
+      "source": ["whole": ["path": source.path]]]])
     let (staged, target) = try f.box.stageProfile(payload, appHome: nil)
     let profile = try XCTUnwrap(target)
     XCTAssertTrue(profile.lastPathComponent.hasPrefix(try f.box.nonce().uuidString + "-"))
@@ -677,6 +686,6 @@ extension CoreRPCMailboxTests {
     try Data("rules: [MATCH,DIRECT]\n".utf8).write(to: source)
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
     XCTAssertThrowsError(try f.box.stageProfile(json(["id": 86, "method": "config.apply",
-      "params": ["profile": ["path": link.path]]]), appHome: nil))
+      "params": ["source": ["whole": ["path": link.path]]]]), appHome: nil))
   }
 }

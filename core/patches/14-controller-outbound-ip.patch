@@ -1,3 +1,22 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d7ba390f..10f6e973 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -969,11 +969,14 @@ dependencies = [
+  "hyper",
+  "hyper-util",
+  "percent-encoding",
++ "rcgen",
++ "rustls",
+  "serde",
+  "serde_json",
+  "tempfile",
+  "time",
+  "tokio",
++ "tokio-rustls",
+  "tokio-tungstenite",
+  "tokio-util",
+  "tracing",
 diff --git a/crates/controller/Cargo.toml b/crates/controller/Cargo.toml
 index 2e0676e9..40d23ba5 100644
 --- a/crates/controller/Cargo.toml
@@ -13,7 +32,7 @@ index 2e0676e9..40d23ba5 100644
  tokio = { workspace = true, features = ["full", "test-util"] }
  tokio-tungstenite = { workspace = true, features = ["connect"] }
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 963f91e7..e3223fe6 100644
+index 6d318651..f109d821 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -5,8 +5,8 @@ use std::time::Duration;
@@ -23,20 +42,19 @@ index 963f91e7..e3223fe6 100644
 -    ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, ProviderKind, ProxySelectParams,
 -    ProxyStatesParams, ServicesParams,
 +    ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, OutboundIpParams, ProviderKind,
-+    ProxySelectParams, ProxyStatesParams, RouteCheckParams, ServicesParams,
++    ProxySelectParams, ProxyStatesParams, ServicesParams,
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -54,6 +54,8 @@ impl Routes {
+@@ -56,6 +56,7 @@ impl Routes {
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
              (&Method::GET, ["services"]) => self.services(&request).await,
 +            (&Method::POST, ["probe", "outbound-ip"]) => self.outbound_ip(request).await,
-+            (&Method::POST, ["route", "check"]) => self.route_check(request).await,
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -83,6 +85,8 @@ impl Routes {
+@@ -87,6 +88,8 @@ impl Routes {
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
@@ -45,7 +63,7 @@ index 963f91e7..e3223fe6 100644
                  | ["cache", "fakeip" | "dns", "flush"]
                  | ["dns", "query"],
              ) => method_not_allowed(),
-@@ -138,6 +142,48 @@ impl Routes {
+@@ -142,6 +145,39 @@ impl Routes {
          }
      }
  
@@ -81,31 +99,22 @@ index 963f91e7..e3223fe6 100644
 +        }
 +    }
 +
-+    async fn route_check(&self, request: Request<Incoming>) -> Response<Body> {
-+        let Some(params): Option<RouteCheckParams> = read_json(request).await else {
-+            return bad_request();
-+        };
-+        match self.control.route_check(params).await {
-+            Ok(result) => json(&result),
-+            Err(err) => error(StatusCode::BAD_GATEWAY, &err.message),
-+        }
-+    }
 +
      async fn catalog(&self) -> Option<Catalog> {
          let groups = self.control.proxy_groups(Empty {}).await.ok()?;
          let states = self
 diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
-index f4b7f60b..c1bd99e7 100644
+index 1c3a5d1d..36e27c73 100644
 --- a/crates/controller/tests/routes.rs
 +++ b/crates/controller/tests/routes.rs
-@@ -2109,6 +2109,283 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
+@@ -2124,6 +2124,233 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
      rig.served.await.unwrap();
  }
  
 +#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-+async fn ip_probe_and_route_check_require_auth_post_and_valid_dtos() {
++async fn ip_probe_requires_auth_post_and_valid_dtos() {
 +    let rig = Rig::new(false).await;
-+    for path in ["/probe/outbound-ip", "/route/check"] {
++    for path in ["/probe/outbound-ip"] {
 +        assert_eq!(
 +            raw(rig.port, "POST", path, &[], Some(json!({})))
 +                .await
@@ -148,23 +157,11 @@ index f4b7f60b..c1bd99e7 100644
 +            400
 +        );
 +    }
-+    assert_eq!(
-+        rig.call("POST", "/route/check", Some(json!({"routes": "oops"})))
-+            .await
-+            .status,
-+        400
-+    );
-+    assert_eq!(
-+        rig.call("POST", "/route/check", Some(json!({"routes": [[]]})))
-+            .await
-+            .json()["held"],
-+        json!([false])
-+    );
 +    rig.control.shutdown().await;
 +}
 +
 +#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-+async fn ip_probe_rest_preserves_core_pinning_route_hits_and_stamps() {
++async fn ip_probe_rest_preserves_core_pinning_and_stamps() {
 +    let rig = Rig::new(false).await;
 +    rig.control
 +        .proxy_select(ProxySelectParams {
@@ -181,6 +178,7 @@ index f4b7f60b..c1bd99e7 100644
 +            proxy: proxy.into(),
 +            urls: vec!["https://www.cloudflare.com/cdn-cgi/trace".into()],
 +            timeout: Some(500),
++            reuse: None,
 +        };
 +        let native = rig.control.probe_outbound_ip(params.clone()).await.unwrap();
 +        let native = serde_json::to_value(native).unwrap();
@@ -193,7 +191,7 @@ index f4b7f60b..c1bd99e7 100644
 +            .await;
 +        assert_eq!(reply.status, 200, "{}", reply.body);
 +        let answer = reply.json();
-+        for key in ["url", "body", "error", "chains", "epoch", "version", "hits"] {
++        for key in ["url", "body", "error", "chains", "epoch", "version"] {
 +            assert_eq!(answer[key], native[key], "{proxy:?}: {key}");
 +        }
 +        assert_eq!(answer["error"], "failed");
@@ -202,8 +200,6 @@ index f4b7f60b..c1bd99e7 100644
 +            json!([]),
 +            "never fabricate [proxy] on a failed dial"
 +        );
-+        assert!(!answer["hits"].as_array().unwrap().is_empty());
-+        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
 +        let snapshot = rig
 +            .control
 +            .route_watch(RouteWatchParams::default())
@@ -215,31 +211,7 @@ index f4b7f60b..c1bd99e7 100644
 +        assert_eq!(answer["version"], snapshot.version);
 +        results.push(answer);
 +    }
-+    assert_ne!(results[2]["hits"][0]["exit"], results[1]["hits"][0]["exit"]);
-+    let pinned = results[0]["hits"].clone();
-+    let routed = results[1]["hits"].clone();
-+    let body = json!({"routes": [pinned, routed, []]});
-+    let held = rig.call("POST", "/route/check", Some(body.clone())).await;
-+    assert_eq!(held.status, 200);
-+    assert_eq!(held.json()["held"], json!([true, true, false]));
-+    rig.control
-+        .proxy_select(ProxySelectParams {
-+            group: "G".into(),
-+            proxy: "DIRECT".into(),
-+        })
-+        .await
-+        .unwrap();
-+    let changed = rig
-+        .call("POST", "/route/check", Some(body.clone()))
-+        .await
-+        .json();
-+    assert_eq!(changed["held"], json!([true, false, false]));
-+    let native = rig
-+        .control
-+        .route_check(serde_json::from_value(body).unwrap())
-+        .await
-+        .unwrap();
-+    assert_eq!(changed, serde_json::to_value(native).unwrap());
++    assert_eq!(results.len(), 4);
 +    rig.control.shutdown().await;
 +}
 +
@@ -313,7 +285,9 @@ index f4b7f60b..c1bd99e7 100644
 +        .lines()
 +        .map(|line| format!("      {line}\n"))
 +        .collect::<String>();
-+    let profile = format!("mixed-port: 0\ntls:\n  custom-certificates:\n    - |\n{ca_yaml}proxies:\n  - {{name: A, type: http, server: 127.0.0.1, port: {a}}}\n  - {{name: B, type: http, server: 127.0.0.1, port: {b}}}\nproxy-groups:\n  - {{name: G, type: select, proxies: [B, A]}}\nrules:\n  - MATCH,G\n");
++    let profile = format!(
++        "mixed-port: 0\ntls:\n  custom-certificates:\n    - |\n{ca_yaml}proxies:\n  - {{name: A, type: http, server: 127.0.0.1, port: {a}}}\n  - {{name: B, type: http, server: 127.0.0.1, port: {b}}}\nproxy-groups:\n  - {{name: G, type: select, proxies: [B, A]}}\nrules:\n  - MATCH,G\n"
++    );
 +    let rig = Rig::with_profile(false, &profile).await;
 +    let mut answers = Vec::new();
 +    for (proxy, node, ip) in [("A", "A", "203.0.113.11"), ("", "B", "198.51.100.22")] {
@@ -325,9 +299,6 @@ index f4b7f60b..c1bd99e7 100644
 +        assert!(answer.get("error").is_none(), "{answer}");
 +        assert!(answer["body"].as_str().unwrap().contains(ip), "{answer}");
 +        assert_eq!(answer["chains"][0], node);
-+        assert_eq!(answer["hits"][0]["host"], "www.cloudflare.com:443");
-+        assert_eq!(answer["hits"][0]["proxy"].as_str().unwrap_or(""), proxy);
-+        assert!(!answer["hits"][0]["exit"].as_str().unwrap().is_empty());
 +        let snapshot = rig
 +            .control
 +            .route_watch(RouteWatchParams::default())
@@ -339,7 +310,6 @@ index f4b7f60b..c1bd99e7 100644
 +        assert_eq!(answer["version"], snapshot.version);
 +        if proxy.is_empty() {
 +            assert!(answer["chains"].as_array().unwrap().contains(&json!("G")));
-+            assert_eq!(answer["nodeHits"][0]["proxy"], "B");
 +        }
 +        answers.push(answer);
 +    }
@@ -352,17 +322,6 @@ index f4b7f60b..c1bd99e7 100644
 +        })
 +        .await
 +        .unwrap();
-+    let checked = rig
-+        .call(
-+            "POST",
-+            "/route/check",
-+            Some(json!({
-+                "routes": [answers[0]["hits"], answers[1]["hits"]],
-+            })),
-+        )
-+        .await
-+        .json();
-+    assert_eq!(checked["held"], json!([true, false]));
 +    let refreshed = rig
 +        .call(
 +            "POST",

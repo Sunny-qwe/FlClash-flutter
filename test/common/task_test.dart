@@ -162,6 +162,93 @@ void main() {
     },
   );
 
+  group('missing 流媒体 group', () {
+    Future<YamlMap> build({
+      required Map<String, dynamic> rawConfig,
+      Set<String>? outboundNames,
+      String? defaultExitTarget,
+      List<Rule> addedRules = const [
+        Rule(
+          ruleAction: RuleAction.DOMAIN_SUFFIX,
+          content: 'youtube.com',
+          ruleTarget: '流媒体',
+        ),
+      ],
+    }) async {
+      final real = await makeRealProfileTask(
+        MakeRealProfileState(
+          profilesPath: '/profiles',
+          profileId: 7,
+          rawConfig: rawConfig,
+          realPatchConfig: const PatchClashConfig(),
+          appendSystemDns: false,
+          proxyGroups: const [],
+          rules: const [],
+          addedRules: addedRules,
+          defaultUA: 'FlClash-Test',
+          outboundNames: outboundNames,
+          defaultExitTarget: defaultExitTarget,
+          keepOverlay: true,
+        ),
+      );
+      return loadYaml(real.yaml) as YamlMap;
+    }
+
+    test('is added to a full config pointing at the MATCH group', () async {
+      final config = await build(
+        rawConfig: {
+          'proxies': [
+            {'name': 'HK', 'type': 'ss'},
+          ],
+          'proxy-groups': [
+            {'name': 'Proxy', 'type': 'select', 'proxies': ['HK']},
+          ],
+          'rules': ['MATCH,Proxy'],
+        },
+      );
+      final groups = config['proxy-groups'] as List;
+      expect(groups, hasLength(2));
+      expect(groups.last['name'], '流媒体');
+      expect(groups.last['type'], 'select');
+      expect(groups.last['proxies'], ['Proxy', 'DIRECT']);
+    });
+
+    test('travels as an append on the merged-profile path', () async {
+      final config = await build(
+        rawConfig: {'proxies': null, 'proxy-groups': null, 'rule': null},
+        outboundNames: {'HK', 'Proxy'},
+        defaultExitTarget: 'Proxy',
+      );
+      expect(config['proxy-groups'], isNull);
+      final appended = config['x-append-proxy-groups'] as List;
+      expect(appended.single['name'], '流媒体');
+      expect(appended.single['proxies'], ['Proxy', 'DIRECT']);
+    });
+
+    test('is left alone when the profile defines it', () async {
+      final config = await build(
+        rawConfig: {
+          'proxy-groups': [
+            {'name': 'Proxy', 'type': 'select'},
+            {'name': '流媒体', 'type': 'select', 'proxies': ['HK']},
+          ],
+          'rules': ['MATCH,Proxy'],
+        },
+      );
+      expect(config['proxy-groups'], hasLength(2));
+      expect(config['x-append-proxy-groups'], isNull);
+    });
+
+    test('falls back to DIRECT with no main group', () async {
+      final config = await build(
+        rawConfig: {'proxies': <Object?>[], 'proxy-groups': <Object?>[]},
+      );
+      final groups = config['proxy-groups'] as List;
+      expect(groups.single['name'], '流媒体');
+      expect(groups.single['proxies'], ['DIRECT']);
+    });
+  });
+
   test('lastMatchTarget reads the last MATCH rule that names a target', () {
     expect(
       lastMatchTarget(['MATCH,A', 'DOMAIN,x.test,B', 'match,C', 'MATCH,']),

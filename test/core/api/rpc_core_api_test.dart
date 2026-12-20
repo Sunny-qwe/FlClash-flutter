@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fake_channel.dart';
 
 void main() {
+  composePatchTests();
   late FakeFrameChannel channel;
   late RpcCoreApi api;
 
@@ -314,6 +315,45 @@ void main() {
       containsPair('changesOnly', true),
     );
     await subscription.cancel();
+  });
+}
+
+void composePatchTests() {
+  test('overlay becomes replace entries, rules prepend, groups append', () {
+    final patch = composePatchOf({
+      'mode': 'rule',
+      'secret': '',
+      'proxies': null,
+      'rules': ['DOMAIN,youtube.com,流媒体'],
+      'x-append-proxy-groups': [
+        {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
+      ],
+    });
+    expect(patch, contains({'op': 'delete', 'path': '/external-controller'}));
+    expect(patch, contains({'op': 'replace', 'path': '/mode', 'value': 'rule'}));
+    expect(patch, contains({'op': 'replace', 'path': '/secret', 'value': ''}));
+    expect(
+      patch.last,
+      {'op': 'prepend', 'path': '/rules', 'value': ['DOMAIN,youtube.com,流媒体']},
+    );
+    expect(
+      patch.where((entry) => entry['path'] == '/proxy-groups').single['op'],
+      'append',
+    );
+    expect(
+      patch.where((entry) => entry['path'] == '/x-append-proxy-groups'),
+      isEmpty,
+    );
+    expect(patch.where((entry) => entry['path'] == '/proxies'), isEmpty);
+  });
+
+  test('recipe restricts the source inbounds and system keys', () {
+    final recipe = composeRecipeOf('/p.yaml', const {});
+    expect(recipe['source'], {
+      'path': '/p.yaml',
+      'inbounds': false,
+      'system': false,
+    });
   });
 }
 

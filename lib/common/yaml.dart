@@ -67,6 +67,10 @@ Map<String, dynamic> overlayOfBuiltConfig(String yamlString) {
 String extensionConfigYaml(String content) {
   final config = loadPlainYaml(content);
   if (config is! Map<String, Object?>) return content;
+  // Overlay-only instruction for the compose patch (task.dart
+  // ensureStreamingGroup); the extension receives it through the
+  // setup overlay, never as a config section.
+  config.remove('x-append-proxy-groups');
   for (final section in ['proxy-providers', 'rule-providers']) {
     final providers = config[section];
     if (providers is! Map<String, Object?>) continue;

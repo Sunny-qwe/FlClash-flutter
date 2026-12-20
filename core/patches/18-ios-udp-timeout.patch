@@ -1,8 +1,8 @@
 diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
-index fd22e2f6..3796e214 100644
+index 62735d84..a3cee09d 100644
 --- a/crates/tun/src/options.rs
 +++ b/crates/tun/src/options.rs
-@@ -171,6 +171,13 @@ pub struct TunOptions {
+@@ -172,6 +172,13 @@ pub struct TunOptions {
      pub wintun_path: Option<PathBuf>,
  }
  
@@ -15,18 +15,35 @@ index fd22e2f6..3796e214 100644
 +#[cfg(not(target_os = "ios"))]
  pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(300);
  
- impl Default for TunOptions {
-diff --git a/crates/tunnel/src/runtime.rs b/crates/tunnel/src/runtime.rs
-index 2d282d73..d6c91b55 100644
---- a/crates/tunnel/src/runtime.rs
-+++ b/crates/tunnel/src/runtime.rs
-@@ -34,6 +34,9 @@ use crate::tcp;
- use crate::udp::UdpNat;
- use crate::upstream::TunnelUpstream;
+ pub(crate) const UDP_FLOWS: usize = 16_384;
+diff --git a/crates/tunnel/src/udp/idle.rs b/crates/tunnel/src/udp/idle.rs
+index f7328ee1..cd79190a 100644
+--- a/crates/tunnel/src/udp/idle.rs
++++ b/crates/tunnel/src/udp/idle.rs
+@@ -1,5 +1,13 @@
+ use std::time::Duration;
  
++/// iOS: short-lived UDP NAT sprays (P2P/CDN hole-punching opening hundreds
++/// of one-shot ports) otherwise pin idle sockets and connection entries for
++/// 5 minutes under the ~50 MiB extension cap. Active flows refresh their
++/// deadline on every packet, so 30 s reclaims dead probes quickly; query
++/// and QUIC flows already idle out at or below this.
 +#[cfg(target_os = "ios")]
-+pub const DEFAULT_UDP_TIMEOUT: Duration = Duration::from_secs(30);
++pub(super) const UDP_IDLE: Duration = Duration::from_secs(30);
 +#[cfg(not(target_os = "ios"))]
- pub const DEFAULT_UDP_TIMEOUT: Duration = Duration::from_secs(60);
+ pub(super) const UDP_IDLE: Duration = Duration::from_secs(300);
+ pub(super) const QUERY_IDLE: Duration = Duration::from_secs(10);
+ pub(super) const QUIC_IDLE: Duration = Duration::from_secs(30);
+@@ -41,11 +49,7 @@ mod tests {
+         }
+         assert_eq!(idle_for(443, b"q"), Duration::from_secs(30));
+         for port in [80, 500, 4500, 5353, 27015] {
+-            assert_eq!(
+-                idle_for(port, b"q"),
+-                Duration::from_secs(300),
+-                "port {port}"
+-            );
++            assert_eq!(idle_for(port, b"q"), UDP_IDLE, "port {port}");
+         }
+     }
  
- /// The routing program and services for one applied config.

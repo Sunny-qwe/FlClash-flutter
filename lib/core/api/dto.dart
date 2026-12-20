@@ -809,6 +809,36 @@ class ProfileOutbounds {
   );
 }
 
+/// `profile.preview`: what a compose recipe would make, without applying
+/// it. `document` is the made config's YAML text, present only when asked.
+@immutable
+class ProfilePreviewDto {
+  final List<OutboundRef> proxies;
+  final List<OutboundRef> proxyGroups;
+  final int rules;
+  final List<String> matchRules;
+  final String? document;
+  final String? digest;
+
+  const ProfilePreviewDto({
+    this.proxies = const [],
+    this.proxyGroups = const [],
+    this.rules = 0,
+    this.matchRules = const [],
+    this.document,
+    this.digest,
+  });
+
+  factory ProfilePreviewDto.fromJson(JsonMap json) => ProfilePreviewDto(
+    proxies: _list(json['proxies'], OutboundRef.fromJson),
+    proxyGroups: _list(json['proxyGroups'], OutboundRef.fromJson),
+    rules: json['rules'] as int? ?? 0,
+    matchRules: _strings(json['matchRules']),
+    document: json['document'] as String?,
+    digest: json['digest'] as String?,
+  );
+}
+
 @immutable
 class NodeInfo {
   final String name;

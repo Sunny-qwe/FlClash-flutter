@@ -1,5 +1,5 @@
 diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
-index 2cfc7cbe..78e9bc1a 100644
+index 2cfc7cbe..0ffca22f 100644
 --- a/crates/config/src/mitm/module/surge.rs
 +++ b/crates/config/src/mitm/module/surge.rs
 @@ -144,17 +144,48 @@ fn declarations(lines: &[&str], def: &mut ModuleDef) -> Declarations {
@@ -60,7 +60,7 @@ index 2cfc7cbe..78e9bc1a 100644
                  None if reader.def.format == ModuleFormat::QuantumultX => {
                      reader.ignore(number, IgnoreReason::Unreadable, None)
                  }
-@@ -683,3 +715,42 @@ mod tests {
+@@ -683,3 +715,46 @@ mod tests {
          );
      }
  }
@@ -100,14 +100,18 @@ index 2cfc7cbe..78e9bc1a 100644
 +        assert_eq!(def.format, ModuleFormat::QuantumultX);
 +        assert_eq!(def.lists.url_rewrite.len(), 1);
 +        assert_eq!(def.lists.hostname.len(), 1);
-+        assert!(def.ignored.is_empty(), "unexpected ignored lines: {:?}", def.ignored);
++        assert!(
++            def.ignored.is_empty(),
++            "unexpected ignored lines: {:?}",
++            def.ignored
++        );
 +    }
 +}
 diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
-index 0a9e0efa..5be67c18 100644
+index 1285e31d..a0e1ce34 100644
 --- a/crates/config/src/proxy/parse.rs
 +++ b/crates/config/src/proxy/parse.rs
-@@ -264,7 +264,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
+@@ -292,7 +292,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
      let uuid = f.req_string("uuid")?;
      let cipher = f.req_string("cipher")?;
      let mut tls = tls_opts(f, "servername", caps)?;
@@ -122,7 +126,7 @@ index 0a9e0efa..5be67c18 100644
      let network = f.string("network")?;
      // Templates may keep these VMess options when a different network is selected.
      f.has("mekya-opts");
-@@ -291,7 +297,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
+@@ -320,7 +326,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
      let (server, port) = server_port(f)?;
      let uuid = f.req_string("uuid")?;
      let mut tls = tls_opts(f, "servername", caps)?;
@@ -136,13 +140,13 @@ index 0a9e0efa..5be67c18 100644
 +    };
      let network = f.string("network")?;
      let transport = transport(f, &network, caps)?;
-     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
+     ignore_ws_reality(f, &tls, &transport);
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index 76d5373c..a51398e3 100644
+index e57b0398..e7deb234 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
-@@ -123,18 +123,44 @@ pub(super) fn tls_without_reality(
-     tls_fields(f, name_key, caps)
+@@ -162,18 +162,44 @@ pub(super) fn ignore_ws_reality(f: &mut Fields<'_>, tls: &TlsOpts, transport: &T
+     }
  }
  
 +/// Subscription panels often emit Xray's `fingerprint: chrome` instead of Clash's
@@ -188,7 +192,7 @@ index 76d5373c..a51398e3 100644
          reality: None,
          jls: None,
          ech: ech_opts(f, caps)?,
-@@ -158,3 +184,58 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
+@@ -197,3 +223,60 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
          ..TlsOpts::default()
      })
  }
@@ -215,7 +219,9 @@ index 76d5373c..a51398e3 100644
 +            },
 +            "flow": "xtls-rprx-vision",
 +        });
-+        let ProxyParse::Ok(def) = parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap() else {
++        let ProxyParse::Ok(def) =
++            parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap()
++        else {
 +            panic!("expected parsed vless proxy");
 +        };
 +        let ProxyKind::Vless(vless) = def.kind else {
@@ -248,10 +254,10 @@ index 76d5373c..a51398e3 100644
 +    }
 +}
 diff --git a/crates/tunnel/src/sniff/mod.rs b/crates/tunnel/src/sniff/mod.rs
-index 95ae8429..f82453a5 100644
+index 5771444c..89abafb3 100644
 --- a/crates/tunnel/src/sniff/mod.rs
 +++ b/crates/tunnel/src/sniff/mod.rs
-@@ -21,4 +21,4 @@ mod testkit;
+@@ -21,4 +21,4 @@ pub(crate) mod testkit;
  pub use concord_dns::{DomainMatch, IpMatch};
  pub(crate) use dispatcher::QuicPlan;
  pub use dispatcher::{Dispatcher, DispatcherConfig, SniffTarget, SnifferEntry, SnifferKind};
@@ -294,10 +300,10 @@ index c5cc538d..62169d97 100644
 +    assert_eq!(peek_initial_sni(b"not-quic"), None);
 +}
 diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index 4464ebc0..ad0aea5a 100644
+index 058a79a1..67d20a1e 100644
 --- a/crates/tunnel/src/udp/mod.rs
 +++ b/crates/tunnel/src/udp/mod.rs
-@@ -39,7 +39,7 @@ use self::sweep::start_scanner;
+@@ -42,7 +42,7 @@ use self::sweep::start_scanner;
  use crate::flow::{FlowState, pre_handle};
  use crate::route::{Decision, route};
  use crate::runtime::{Inner, Runtime};
@@ -307,62 +313,62 @@ index 4464ebc0..ad0aea5a 100644
  use crate::target::datagram_target;
  use crate::tcp::{failed_record, new_record, server_host};
 diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
-index 4053fd7c..cf749b11 100644
+index 4d086f17..458421a5 100644
 --- a/crates/tunnel/src/udp/nat.rs
 +++ b/crates/tunnel/src/udp/nat.rs
-@@ -297,6 +297,7 @@ fn prepare_flow_state(
-     inner: &Inner,
-     runtime: &Runtime,
-     meta: FlowMeta,
+@@ -313,7 +313,12 @@ pub(super) fn deliver(
+     }
+ }
+ 
+-fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, Option<QuicPlan>)> {
++fn prepare_flow_state(
++    inner: &Inner,
++    runtime: &Runtime,
++    meta: FlowMeta,
 +    payload: &[u8],
- ) -> Option<(FlowState, Option<QuicPlan>)> {
++) -> Option<(FlowState, Option<QuicPlan>)> {
      let mut state = FlowState::new(meta);
      if !state.valid() {
-@@ -312,10 +313,19 @@ fn prepare_flow_state(
+         tracing::warn!(
+@@ -327,6 +332,20 @@ fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, O
          tracing::debug!("[Metadata PreHandle] error: {err}");
          return None;
      }
--    if let Some(slot) = inner.interceptor.load_full()
--        && slot.0.drop_quic(&handled.intercept())
--    {
--        return None;
 +    if let Some(slot) = inner.interceptor.load_full() {
-+        let mut intercept = handled.intercept();
++        let mut intercept = state.intercept();
 +        if slot.0.drop_quic(&intercept) {
 +            return None;
 +        }
-+        if intercept.host.is_none()
++        if intercept.domain().is_empty()
 +            && let Some(sni) = peek_initial_sni(payload)
 +        {
-+            intercept.host = Some(sni.into());
++            intercept.name.sniff_unnamed(&sni);
 +            if slot.0.drop_quic(&intercept) {
 +                return None;
 +            }
 +        }
-     }
++    }
  
      let plan = runtime
-@@ -348,7 +358,7 @@ fn start_flow(
+         .sniffer
+@@ -358,7 +377,7 @@ fn start_flow(
      payload: UdpPayload<'_>,
      reply: Arc<dyn UdpReply>,
  ) {
--    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta) else {
+-    let Some((state, plan)) = prepare_flow_state(&runtime, meta) else {
 +    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta, payload.as_slice()) else {
          return;
      };
      let epoch = CloseEpoch::capture(inner);
-@@ -386,6 +396,14 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
-             return Ok(());
-         }
-         let _ = pre_handle(&mut init.state, &init.runtime.dns);
-+        if let Some(slot) = inner.interceptor.load_full()
-+            && slot.0.drop_quic(&init.state.intercept())
-+        {
+@@ -400,7 +419,10 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
+         if let Some(slot) = inner.interceptor.load_full()
+             && slot.0.drop_quic(&init.state.intercept())
+         {
+-            return Err(io::Error::other("QUIC dropped for MITM"));
 +            return Err(io::Error::new(
 +                io::ErrorKind::ConnectionAborted,
 +                "QUIC blocked by MITM",
 +            ));
-+        }
+         }
          connect(&inner, &mut init).await
      };
-     let set_up = until_cancelled(&closing, set_up);

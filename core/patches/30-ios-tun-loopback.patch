@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
-index 63424733..c5a69bc3 100644
+index 453ed8b6..6bd9b45e 100644
 --- a/crates/api/src/control/tun.rs
 +++ b/crates/api/src/control/tun.rs
 @@ -46,6 +46,7 @@ impl Control {
@@ -19,10 +19,10 @@ index 63424733..c5a69bc3 100644
                          )
                          .await
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index 39e281a8..53cf0d15 100644
+index 9f6da5ca..231627c3 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
-@@ -2901,6 +2901,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
+@@ -2888,6 +2888,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
              address: vec![],
              dns: vec![],
              congestion_controller: None,
@@ -30,7 +30,7 @@ index 39e281a8..53cf0d15 100644
          })
          .await
          .unwrap_err();
-@@ -2980,6 +2981,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
+@@ -2967,6 +2968,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
              address: vec!["nonsense".to_string()],
              dns: vec![],
              congestion_controller: None,
@@ -38,8 +38,20 @@ index 39e281a8..53cf0d15 100644
          })
          .await
          .unwrap_err();
+diff --git a/crates/api/tests/host_profile.rs b/crates/api/tests/host_profile.rs
+index 52bc7c6e..0f547ea9 100644
+--- a/crates/api/tests/host_profile.rs
++++ b/crates/api/tests/host_profile.rs
+@@ -58,6 +58,7 @@ async fn a_host_owned_tun_takes_no_device_name_on_any_platform() {
+                 address: vec![],
+                 dns: vec![],
+                 congestion_controller: None,
++                loopback: None,
+             })
+             .await
+             .unwrap_err();
 diff --git a/crates/engine/src/engine/tun_tests.rs b/crates/engine/src/engine/tun_tests.rs
-index 60e083f7..8421c900 100644
+index e439b348..82c4c768 100644
 --- a/crates/engine/src/engine/tun_tests.rs
 +++ b/crates/engine/src/engine/tun_tests.rs
 @@ -189,6 +189,7 @@ fn inherited() -> InheritedTun {
@@ -51,10 +63,10 @@ index 60e083f7..8421c900 100644
  }
  
 diff --git a/crates/engine/src/tun.rs b/crates/engine/src/tun.rs
-index 65ce1de8..7ac68808 100644
+index fad28f35..0f109df4 100644
 --- a/crates/engine/src/tun.rs
 +++ b/crates/engine/src/tun.rs
-@@ -225,6 +225,17 @@ pub(crate) fn vpn_options(
+@@ -235,6 +235,17 @@ pub(crate) fn vpn_options(
              .dns_hijack
              .push(std::net::SocketAddr::new(ip, 53).to_string());
      }
@@ -72,7 +84,7 @@ index 65ce1de8..7ac68808 100644
      let congestion = congestion_of(tun.congestion_controller.as_deref().unwrap_or_default());
      Ok((options, congestion))
  }
-@@ -322,6 +333,7 @@ pub struct InheritedTun {
+@@ -332,6 +343,7 @@ pub struct InheritedTun {
      pub address: Vec<String>,
      pub dns: Vec<String>,
      pub congestion_controller: Option<String>,
@@ -80,33 +92,41 @@ index 65ce1de8..7ac68808 100644
  }
  
  impl Engine {
-@@ -435,8 +447,10 @@ mod tests {
+@@ -458,8 +470,10 @@ mod tests {
              address: vec!["172.19.0.1/30".into(), " fdfe:dcba:9876::1/126".into()],
              dns: vec!["172.19.0.2".into()],
              congestion_controller: Some("bbr".into()),
 +            loopback: Some("10.7.0.1".into()),
          };
-         let (options, _) = vpn_options(&tun).unwrap();
+         let (options, _) = vpn_options(&tun, &ResourceProfile::default()).unwrap();
 +        assert_eq!(options.loopback, Some("10.7.0.1".parse().unwrap()));
          assert_eq!(options.mtu, 1480);
          assert_eq!(
              options.inet4_address,
-@@ -458,6 +472,7 @@ mod tests {
-                 address: vec![address.into()],
-                 dns: vec![dns.into()],
-                 congestion_controller: None,
-+                loopback: None,
-             })
-             .is_err()
-         };
-@@ -475,6 +490,7 @@ mod tests {
+@@ -500,6 +514,7 @@ mod tests {
                  address: Vec::new(),
                  dns: Vec::new(),
                  congestion_controller: None,
 +                loopback: None,
              };
-             assert_eq!(vpn_options(&tun).unwrap().0.mtu, DEFAULT_MTU);
-         }
+             let (handed, _) = vpn_options(&tun, &resources).unwrap();
+             assert_eq!(handed.limits, limits);
+@@ -515,6 +530,7 @@ mod tests {
+                 address: vec![address.into()],
+                 dns: vec![dns.into()],
+                 congestion_controller: None,
++                loopback: None,
+             };
+             vpn_options(&tun, &ResourceProfile::default()).is_err()
+         };
+@@ -532,6 +548,7 @@ mod tests {
+                 address: Vec::new(),
+                 dns: Vec::new(),
+                 congestion_controller: None,
++                loopback: None,
+             };
+             assert_eq!(
+                 vpn_options(&tun, &ResourceProfile::default())
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
 index a7abccc4..d98ad3ea 100644
 --- a/crates/proto/src/types/live.rs
@@ -121,11 +141,11 @@ index a7abccc4..d98ad3ea 100644
  
      pub struct NetworkUpdateParams {
 diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
-index 3796e214..48bf0756 100644
+index a3cee09d..f24f103c 100644
 --- a/crates/tun/src/options.rs
 +++ b/crates/tun/src/options.rs
-@@ -169,6 +169,8 @@ pub struct TunOptions {
-     pub max_tcp_flows: usize,
+@@ -170,6 +170,8 @@ pub struct TunOptions {
+     pub limits: StackLimits,
      /// Absolute path of `wintun.dll`; the default is the copy compiled into the core.
      pub wintun_path: Option<PathBuf>,
 +    /// Optional L3 loopback reflection target (e.g. `10.7.0.1` for iOS LocalDev / SideStore).
@@ -133,28 +153,50 @@ index 3796e214..48bf0756 100644
  }
  
  /// On iOS NetworkExtension (~50 MiB jetsam cap), short-lived UDP NAT sprays
-@@ -206,6 +208,7 @@ impl Default for TunOptions {
+@@ -224,6 +226,7 @@ impl Default for TunOptions {
              auto_redirect: None,
-             max_tcp_flows: concord_netstack::StackConfig::default().max_connections,
+             limits: StackLimits::default(),
              wintun_path: None,
 +            loopback: None,
          }
      }
  }
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index c03e60e8..c66cb73d 100644
+index 88a361c0..2d1b5960 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
-@@ -398,6 +398,7 @@ async fn bring_up<D: Device>(
+@@ -242,7 +242,9 @@ async fn open(
+         DeviceSource::Adopt(fd) => TunDevice::adopt(fd),
+         // Channels bypass `open()` in `begin()`; a channel has no OS device
+         // to open, so reaching here would mean `begin()` stopped intercepting.
+-        DeviceSource::Channel(_) => unreachable!("channel devices start through bring_up, not open()"),
++        DeviceSource::Channel(_) => {
++            unreachable!("channel devices start through bring_up, not open()")
++        }
+     }
+     .map_err(|err| failed(StartStep::Device, &err))?;
+     let keeper = device
+@@ -389,6 +391,7 @@ async fn bring_up<D: Device>(
          mtu: options.effective_mtu(),
-         max_tcp_flows: options.max_tcp_flows,
+         limits: options.limits,
          broadcast: options.inet4_broadcast(),
 +        loopback: options.loopback,
          udp_timeout: options.udp_timeout,
          disable_icmp_forwarding: options.disable_icmp_forwarding,
          congestion,
+@@ -536,8 +539,8 @@ async fn begin(
+         };
+         let plan = route::plan(Os::Other, &options, &iface)
+             .map_err(|err| failed(StartStep::Routes, &err))?;
+-        let backend = platform_backend(&deps.tasks)
+-            .map_err(|err| failed(StartStep::Routes, &err))?;
++        let backend =
++            platform_backend(&deps.tasks).map_err(|err| failed(StartStep::Routes, &err))?;
+         let platform = Platform {
+             device_name: iface.name,
+             device_index: iface.index,
 diff --git a/crates/tun/src/stack/driver/dispatch.rs b/crates/tun/src/stack/driver/dispatch.rs
-index c5be84e5..e36e85af 100644
+index c5be84e5..dfaf8ed3 100644
 --- a/crates/tun/src/stack/driver/dispatch.rs
 +++ b/crates/tun/src/stack/driver/dispatch.rs
 @@ -75,8 +75,63 @@ fn is_echo_request(view: &IpView<'_>) -> bool {
@@ -221,7 +263,7 @@ index c5be84e5..e36e85af 100644
          let parsed = match parse_packet(packet) {
              Ok(parsed) => parsed,
              Err(reason) => return self.pool.stats.count_drop(reason),
-@@ -262,3 +317,44 @@ impl<D: Device> Driver<D> {
+@@ -262,3 +317,47 @@ impl<D: Device> Driver<D> {
          }
      }
  }
@@ -241,7 +283,10 @@ index c5be84e5..e36e85af 100644
 +        pkt[20..24].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
 +
 +        assert!(matches_loopback(target, &pkt));
-+        assert!(!matches_loopback(IpAddr::V4(Ipv4Addr::new(10, 7, 0, 2)), &pkt));
++        assert!(!matches_loopback(
++            IpAddr::V4(Ipv4Addr::new(10, 7, 0, 2)),
++            &pkt
++        ));
 +
 +        swap_ip_addrs_in_place(&mut pkt);
 +        assert_eq!(&pkt[12..16], &[10, 7, 0, 1]);
@@ -267,20 +312,20 @@ index c5be84e5..e36e85af 100644
 +    }
 +}
 diff --git a/crates/tun/src/stack/mod.rs b/crates/tun/src/stack/mod.rs
-index b0cbf3a5..08059028 100644
+index fa019ddd..2710a5e7 100644
 --- a/crates/tun/src/stack/mod.rs
 +++ b/crates/tun/src/stack/mod.rs
 @@ -139,6 +139,7 @@ pub struct StackOptions {
      pub mtu: usize,
-     pub max_tcp_flows: usize,
+     pub limits: crate::StackLimits,
      pub broadcast: Option<IpAddr>,
 +    pub loopback: Option<IpAddr>,
      pub udp_timeout: Duration,
      pub disable_icmp_forwarding: bool,
      pub congestion: Congestion,
-@@ -155,6 +156,7 @@ impl StackOptions {
+@@ -154,6 +155,7 @@ impl StackOptions {
              mtu: 1500,
-             max_tcp_flows: stack.max_connections,
+             limits: crate::StackLimits::default(),
              broadcast: None,
 +            loopback: None,
              udp_timeout: crate::options::UDP_TIMEOUT,

@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 97a9d778..a61a930f 100644
+index c598d580..3506d5d7 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -38,7 +38,7 @@ pub use config::Reload;
@@ -12,10 +12,10 @@ index 97a9d778..a61a930f 100644
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/body.rs b/crates/mitm/src/body.rs
-index 8b544e74..66bf8628 100644
+index a0051023..9d608834 100644
 --- a/crates/mitm/src/body.rs
 +++ b/crates/mitm/src/body.rs
-@@ -427,6 +427,7 @@ impl ExchangeBody {
+@@ -435,6 +435,7 @@ impl ExchangeBody {
              .is_none_or(HeaderMap::is_empty)
              .then_some(data.len() as u64);
          let held = self.lease_mut();
@@ -23,7 +23,7 @@ index 8b544e74..66bf8628 100644
          let sibling = held.sibling();
          let lease = std::mem::replace(held, sibling);
          self.state = BodyState::Whole {
-@@ -483,6 +484,7 @@ impl BodyState {
+@@ -491,6 +492,7 @@ impl BodyState {
  /// still holds.
  fn fall_back(mut source: ResumedBody, wire: Vec<u8>) -> BodyState {
      source.head = freeze(wire);
@@ -31,7 +31,7 @@ index 8b544e74..66bf8628 100644
      if source.head.is_empty() {
          source.lease.release();
      }
-@@ -527,13 +529,19 @@ pub(crate) async fn collect_body(
+@@ -535,13 +537,19 @@ pub(crate) async fn collect_body(
      }
      let held = wire.capacity();
      let decoder: Box<dyn Read + Send + '_> = match coding {
@@ -291,7 +291,7 @@ index 498c666e..5591cd2b 100644
          tokio::time::timeout(std::time::Duration::from_secs(2), async {
              while lock(&pool.state).waiters.len() < expected {
 diff --git a/crates/mitm/src/body_tests.rs b/crates/mitm/src/body_tests.rs
-index 073f2074..75bb3186 100644
+index 68b3045b..2c2eeb3b 100644
 --- a/crates/mitm/src/body_tests.rs
 +++ b/crates/mitm/src/body_tests.rs
 @@ -508,7 +508,7 @@ async fn gzip_header_fields_multi_member_and_irregular_chunks_cap_exact() {
@@ -329,7 +329,7 @@ index 073f2074..75bb3186 100644
      assert_eq!(pool.used(), 0);
  }
 diff --git a/crates/mitm/src/clienthello.rs b/crates/mitm/src/clienthello.rs
-index cdd866aa..06ee7e1d 100644
+index cdd866aa..1d25c10d 100644
 --- a/crates/mitm/src/clienthello.rs
 +++ b/crates/mitm/src/clienthello.rs
 @@ -94,6 +94,10 @@ impl Peeker {
@@ -343,8 +343,21 @@ index cdd866aa..06ee7e1d 100644
      pub fn into_parts(self) -> (BoxStream, Bytes) {
          let ahead = if self.lease.accounted() == 0 {
              Bytes::from(self.buf)
+@@ -239,9 +243,9 @@ fn parse_client_hello(body: &[u8], served: &[&str]) -> Option<ClientHello> {
+                 while let Some((&len, tail)) = rest.split_first() {
+                     let (proto, next) = tail.split_at_checked(usize::from(len))?;
+                     if hello.offered.len() < 8 {
+-                        hello
+-                            .offered
+-                            .push(String::from_utf8_lossy(&proto[..proto.len().min(32)]).into_owned());
++                        hello.offered.push(
++                            String::from_utf8_lossy(&proto[..proto.len().min(32)]).into_owned(),
++                        );
+                     }
+                     if served.iter().any(|known| known.as_bytes() == proto) {
+                         hello.alpn = Alpn::Served;
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index b46d8f1c..3eca9c14 100644
+index ddf5de91..25d25718 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
 @@ -425,9 +425,20 @@ impl MitmEngine {
@@ -371,7 +384,18 @@ index b46d8f1c..3eca9c14 100644
          let core = Arc::new(Core {
              section: Section::of(config.decrypt_tls, &config.ca_fingerprint),
              config,
-@@ -647,8 +658,9 @@ async fn read_hello(
+@@ -509,7 +520,9 @@ impl MitmEngine {
+         if hello.alpn == Alpn::Unserved {
+             tracing::info!(
+                 "[MITM] decline {server_name}:{} reason=alpn-unserved offered={:?} served={protocols:?} h2={}",
+-                flow.port, hello.offered, core.config.h2
++                flow.port,
++                hello.offered,
++                core.config.h2
+             );
+             return declined(peeker);
+         }
+@@ -646,8 +659,9 @@ async fn read_hello(
      match timeout_at(deadline, peek_client_hello(peeker, served)).await {
          Ok(Ok(hello)) => Some(hello),
          Ok(Err(err)) => {
@@ -383,10 +407,10 @@ index b46d8f1c..3eca9c14 100644
                  flow.port,
                  flow.meta.src
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 85f4b0c1..d5db54a1 100644
+index 964b8f52..ed180c51 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
-@@ -2084,7 +2084,7 @@ async fn a_body_holding_budget_does_not_queue_for_more() {
+@@ -2089,7 +2089,7 @@ async fn a_body_holding_budget_does_not_queue_for_more() {
      let pool = core.shared.bodies.clone();
      let mut lease = crate::body_pool::BodyLease::empty(pool.clone());
      assert!(lease.ensure(8));
@@ -396,7 +420,7 @@ index 85f4b0c1..d5db54a1 100644
          core,
          crate::session::Scheme::Http,
 diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
-index 060635ef..e196cb45 100644
+index 42c3396b..95b8a2d0 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
 @@ -33,19 +33,20 @@ use crate::target::TargetUrl;
@@ -443,7 +467,7 @@ index 060635ef..e196cb45 100644
          }
          granted
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index c3aeeb04..375189cc 100644
+index c3aeeb04..b2a09026 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
 @@ -469,13 +469,13 @@ async fn timeout_frame_keeps_its_charge() {
@@ -500,7 +524,7 @@ index c3aeeb04..375189cc 100644
      );
      assert_eq!(
          upfront_reservation(Some(4096), Coding::Identity, limit),
-@@ -910,7 +914,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
+@@ -910,8 +914,7 @@ fn upfront_reservation_never_takes_half_the_ios_pool() {
      );
      assert_eq!(
          upfront_reservation(Some(512 << 10), Coding::Identity, limit),
@@ -508,17 +532,20 @@ index c3aeeb04..375189cc 100644
 +        16 << 10
      );
      assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
- 
+-
+ }
 diff --git a/crates/mitm/src/script_tests.rs b/crates/mitm/src/script_tests.rs
-index 26c5a908..213827ca 100644
+index e3c38074..8f33c150 100644
 --- a/crates/mitm/src/script_tests.rs
 +++ b/crates/mitm/src/script_tests.rs
-@@ -891,7 +891,7 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
+@@ -891,7 +891,9 @@ async fn a_body_encoded_twice_over_two_fields_passes_untouched_and_takes_no_budg
      };
      untouched(client.get("/p").await);
      let bodies = rig.mitm.engine().unwrap().core.shared.bodies.clone();
 -    let _full = bodies.try_acquire(bodies.limit() - bodies.used()).unwrap();
-+    let _full = bodies.try_acquire(bodies.body_cap() - bodies.used()).unwrap();
++    let _full = bodies
++        .try_acquire(bodies.body_cap() - bodies.used())
++        .unwrap();
      let started = std::time::Instant::now();
      untouched(client.get("/p").await);
      assert!(

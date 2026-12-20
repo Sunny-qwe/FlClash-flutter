@@ -15,9 +15,9 @@ The two layout/path adaptations are noted below.
 ## What is here
 
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
-  `999a740b86935482b8622dadd722342caf58b8f7` (concord-net/concord).
+  `597a1daa411e65fbe7f4f1d2610ea8c276a20956` (concord-net/concord).
   CI checks the checkout's HEAD against this file before applying patches.
-- `patches/` — 22 patches, applied in order (`01`–`22`). Base `01`–`13`
+- `patches/` — 31 patches, applied in order (`01`–`36`, gaps where upstream absorbed 03/06/16/23/31). Base `01`–`13`
   match concord-ios (the historical `patches/README.md` describes the base):
   `01` bins/ios crate (`cdylib` + `rlib`, the `concord_ios` dylib target),
   `02` packet channel, `03`–`07` iOS build fixes, `08` QUIC IPv4 fallback,
@@ -67,7 +67,7 @@ The two layout/path adaptations are noted below.
 ## Build order (CI)
 
 1. Checkout upstream Concord at `UPSTREAM_REF` into `core/upstream/`.
-2. `git apply` all 22 patches in order.
+2. `git apply` all 31 patches in order.
 3. Install CA certificates (`tools/fetch-ca-bundle.sh`).
 4. Setup Go 1.27.3, run `core/tools/build-tsnet-ios.sh`.
 5. `cargo build --release --target aarch64-apple-ios -p concord-ios`

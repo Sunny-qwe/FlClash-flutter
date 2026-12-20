@@ -1,5 +1,5 @@
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 013837d3..963f91e7 100644
+index 54447d35..6d318651 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -6,7 +6,7 @@ use concord_api::{Control, ControlService, DelayTarget, Delivery, Origin, Reload
@@ -11,7 +11,7 @@ index 013837d3..963f91e7 100644
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -53,6 +53,7 @@ impl Routes {
+@@ -55,6 +55,7 @@ impl Routes {
                  stream::respond(request, values, &self.sessions)
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
@@ -19,7 +19,7 @@ index 013837d3..963f91e7 100644
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -78,7 +79,7 @@ impl Routes {
+@@ -82,7 +83,7 @@ impl Routes {
              (
                  _,
                  []
@@ -28,7 +28,7 @@ index 013837d3..963f91e7 100644
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
-@@ -99,6 +100,44 @@ impl Routes {
+@@ -103,6 +104,44 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  

@@ -29,7 +29,7 @@ index 2929e0f8..4d903980 100644
              let session =
                  via_outbound(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
-index 7d2bcd1d..1024be2a 100644
+index 342d5479..e0dca029 100644
 --- a/crates/dns/src/doh3.rs
 +++ b/crates/dns/src/doh3.rs
 @@ -1,4 +1,5 @@
@@ -38,7 +38,7 @@ index 7d2bcd1d..1024be2a 100644
  use std::sync::{Arc, Mutex};
  
  use async_trait::async_trait;
-@@ -54,11 +55,24 @@ impl Doh3Client {
+@@ -54,11 +55,27 @@ impl Doh3Client {
          })
      }
  
@@ -54,7 +54,10 @@ index 7d2bcd1d..1024be2a 100644
 +        let ips = self.connector.resolve(&self.target.host, cx).await?;
 +        let mut last = io::Error::from(io::ErrorKind::NotFound);
 +        for ip in ips {
-+            match self.dial_at(cx, SocketAddr::new(ip, self.target.port)).await {
++            match self
++                .dial_at(cx, SocketAddr::new(ip, self.target.port))
++                .await
++            {
 +                Ok(session) => return Ok(session),
 +                Err(err) => last = err,
 +            }
@@ -62,13 +65,13 @@ index 7d2bcd1d..1024be2a 100644
 +        Err(last)
 +    }
 +
-+    async fn dial_at(&self, cx: Cx, peer: SocketAddr) -> io::Result<Session> {
++    async fn dial_at(&self, _cx: Cx, peer: SocketAddr) -> io::Result<Session> {
 +        let (socket, peer) = self.connector.quic_socket_for(peer).await?;
          let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
              quinn::EndpointConfig::default(),
              None,
 diff --git a/crates/dns/src/doq.rs b/crates/dns/src/doq.rs
-index fe140809..fa704fce 100644
+index fe140809..4674bdc7 100644
 --- a/crates/dns/src/doq.rs
 +++ b/crates/dns/src/doq.rs
 @@ -1,4 +1,5 @@
@@ -101,7 +104,7 @@ index fe140809..fa704fce 100644
 +        Err(last)
 +    }
 +
-+    async fn dial_at(&self, cx: Cx, peer: SocketAddr) -> io::Result<Session> {
++    async fn dial_at(&self, _cx: Cx, peer: SocketAddr) -> io::Result<Session> {
 +        let (socket, peer) = self.connector.quic_socket_for(peer).await?;
          let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
              quinn::EndpointConfig::default(),

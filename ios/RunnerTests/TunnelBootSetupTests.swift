@@ -9,6 +9,18 @@ final class TunnelBootSetupTests: XCTestCase {
   private func object(_ data: Data) throws -> [String: Any] {
     try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
   }
+  /// The setup dict inside new-shape config.apply params.
+  private func applyInner(_ apply: [String: Any]) throws -> [String: Any] {
+    try XCTUnwrap(TunnelBootSetup.applySetup(apply))
+  }
+  private func applySourcePath(_ apply: [String: Any]) throws -> String? {
+    let inner = try applyInner(apply)
+    let compose = inner["compose"] as? [String: Any]
+    return (compose?["source"] as? [String: Any])?["path"] as? String
+  }
+  private func patchEntry(_ apply: [String: Any], _ path: String) -> [String: Any]? {
+    TunnelBootSetup.applyPatch(apply).first { ($0["path"] as? String) == path }
+  }
 
   func testForwardedFirstStartAndLifecycleSyncApplyNewestSelectionNotPersistedNode() throws {
     let suite = "test.boot-selection.\(UUID().uuidString)"
@@ -45,14 +57,17 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertEqual(setup.selection, ["Proxy": "本次新节点", "Fallback": "DIRECT"])
     let apply = TunnelBootSetup.applyParams(
       configURL: staged, overlay: setup.overlay, selection: setup.selection, options: setup.options)
-    let profile = try XCTUnwrap(apply["profile"] as? [String: Any])
-    XCTAssertEqual(profile["path"] as? String, staged.path)
-    XCTAssertNotEqual(profile["path"] as? String, source.path)
-    XCTAssertNil(profile["overlay"], "Concord ProfileRef only accepts path; overlay must be top-level")
-    XCTAssertEqual(apply["overlay"] as? NSDictionary, overlay as NSDictionary)
-    XCTAssertEqual((apply["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
-    XCTAssertEqual(apply["selection"] as? [String: String], ["Proxy": "本次新节点", "Fallback": "DIRECT"])
-    XCTAssertFalse((apply["selection"] as? [String: String])?.values.contains("persisted-old-node") ?? true)
+    XCTAssertEqual(try applySourcePath(apply), staged.path)
+    XCTAssertNotEqual(try applySourcePath(apply), source.path)
+    XCTAssertNil(apply["profile"], "concord 597a1daa takes a compose source, not a profile ref")
+    XCTAssertNil(apply["overlay"])
+    XCTAssertEqual(patchEntry(apply, "/mode")?["value"] as? String, "global")
+    XCTAssertEqual(patchEntry(apply, "/mixed-port")?["value"] as? Int, 7890)
+    XCTAssertEqual(patchEntry(apply, "/secret")?["op"] as? String, "delete")
+    let inner = try applyInner(apply)
+    XCTAssertEqual((inner["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
+    XCTAssertEqual(inner["selection"] as? [String: String], ["Proxy": "本次新节点", "Fallback": "DIRECT"])
+    XCTAssertFalse((inner["selection"] as? [String: String])?.values.contains("persisted-old-node") ?? true)
   }
 
   func testStagedSetupJSONPreservesOverlayAndSelectionForFallbackApply() throws {
@@ -71,22 +86,24 @@ final class TunnelBootSetupTests: XCTestCase {
     let setup = TunnelBootSetup(setup: try object(Data(contentsOf: setupURL)))
     let apply = TunnelBootSetup.applyParams(
       configURL: config, overlay: setup.overlay, selection: setup.selection, options: setup.options)
-    XCTAssertEqual(apply["selection"] as? [String: String], ["Proxy": "forwarded-node", "日本组": "节点B"])
-    XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
-    XCTAssertEqual(apply["overlay"] as? NSDictionary, overlay as NSDictionary)
-    XCTAssertEqual((apply["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
-    XCTAssertEqual((apply["profile"] as? [String: Any])?["path"] as? String, config.path)
-    XCTAssertNil(apply["base"], "config.apply takes profile, not the startup-only base key")
+    let inner = try applyInner(apply)
+    XCTAssertEqual(inner["selection"] as? [String: String], ["Proxy": "forwarded-node", "日本组": "节点B"])
+    XCTAssertNil(apply["overlay"])
+    XCTAssertEqual(patchEntry(apply, "/mode")?["value"] as? String, "rule")
+    XCTAssertEqual(patchEntry(apply, "/rules")?["op"] as? String, "prepend")
+    XCTAssertEqual((inner["options"] as? [String: Any])?["testUrl"] as? String, "https://example.com")
+    XCTAssertEqual(try applySourcePath(apply), config.path)
+    XCTAssertNil(apply["base"], "config.apply takes a source, not the startup-only base key")
   }
 
   func testMissingSelectionIsExplicitlyEmptyAndCannotRestorePersistedSelection() throws {
     let setup = TunnelBootSetup(setup: ["base": ["path": "/old/path", "overlay": [:]]])
     let apply = TunnelBootSetup.applyParams(configURL: URL(fileURLWithPath: "/new/config.yaml"),
                                            overlay: setup.overlay, selection: setup.selection)
-    XCTAssertEqual(apply["selection"] as? [String: String], [:])
-    XCTAssertEqual((apply["profile"] as? [String: Any])?["path"] as? String, "/new/config.yaml")
+    XCTAssertEqual(try applyInner(apply)["selection"] as? [String: String], [:])
+    XCTAssertEqual(try applySourcePath(apply), "/new/config.yaml")
     XCTAssertNil(apply["overlay"])
-    XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
+    XCTAssertNil(apply["profile"])
   }
 
   func testMalformedOptionalSetupFieldsDoNotInjectOldSelectionOrOverlay() {
@@ -96,9 +113,9 @@ final class TunnelBootSetupTests: XCTestCase {
     XCTAssertNil(setup.options)
     let apply = TunnelBootSetup.applyParams(configURL: URL(fileURLWithPath: "/new/config.yaml"),
                                            overlay: setup.overlay, selection: setup.selection)
-    XCTAssertEqual(apply["selection"] as? [String: String], [:])
+    XCTAssertEqual(try applyInner(apply)["selection"] as? [String: String], [:])
     XCTAssertNil(apply["overlay"])
-    XCTAssertNil((apply["profile"] as? [String: Any])?["overlay"])
+    XCTAssertNil(apply["profile"])
   }
 
   func testSanitizeForwardedConfigPatchStripsControllerAndTunKeys() throws {
@@ -146,9 +163,19 @@ final class TunnelBootSetupTests: XCTestCase {
       "hostCredential": "user:pass",
     ]
     let applyParams: [String: Any] = [
-      "profile": ["path": "/group/core-rpc/profiles/test.yaml"],
-      "selection": ["Proxy": "NodeA"],
-      "host": hostInput,
+      "source": ["compose": [
+        "compose": [
+          "source": ["path": "/group/core-rpc/profiles/test.yaml",
+                     "inbounds": false, "system": false],
+          "patch": [
+            ["op": "replace", "path": "/tun", "value": ["enable": false]],
+            ["op": "replace", "path": "/secret", "value": "app-secret"],
+            ["op": "replace", "path": "/mode", "value": "rule"],
+          ],
+        ] as [String: Any],
+        "selection": ["Proxy": "NodeA"],
+        "host": hostInput,
+      ] as [String: Any]],
     ]
     let request: [String: Any] = [
       "jsonrpc": "2.0",
@@ -158,12 +185,16 @@ final class TunnelBootSetupTests: XCTestCase {
     ]
     let sanitized = TunnelBootSetup.sanitizeForwardedRequest(request)
     let params = try XCTUnwrap(sanitized["params"] as? [String: Any])
-    let host = try XCTUnwrap(params["host"] as? [String: Any])
+    let inner = try applyInner(params)
+    let host = try XCTUnwrap(inner["host"] as? [String: Any])
     XCTAssertEqual(host["hostCredential"] as? String, "user:pass")
     XCTAssertNil(host["externalController"])
     XCTAssertNil(host["secret"])
     XCTAssertNil(host["externalControllerCors"])
-    XCTAssertEqual(params["selection"] as? [String: String], ["Proxy": "NodeA"])
+    XCTAssertEqual(inner["selection"] as? [String: String], ["Proxy": "NodeA"])
+    XCTAssertNil(patchEntry(params, "/tun"), "the extension owns the inherited utun")
+    XCTAssertNil(patchEntry(params, "/secret"))
+    XCTAssertEqual(patchEntry(params, "/mode")?["value"] as? String, "rule")
   }
 
   func testSanitizeForwardedNonConfigRequestIsUnchanged() throws {
@@ -330,15 +361,21 @@ final class TunnelBootSetupTests: XCTestCase {
 
   func testMitmApplySummaryReadsFinalParams() {
     let summary = TunnelBootSetup.mitmApplySummary([
-      "overlay": [
-        "mitm": [
-          "enable": true,
-          "decrypt-tls": true,
-          "ca-fingerprint": "AA:BB:CC:DD:EE:FF:00:11",
-          "hostname": ["-*.excluded.example", "api.example.test"],
+      "source": ["compose": [
+        "compose": [
+          "source": ["path": "/p.yaml", "inbounds": false, "system": false],
+          "patch": [[
+            "op": "replace", "path": "/mitm",
+            "value": [
+              "enable": true,
+              "decrypt-tls": true,
+              "ca-fingerprint": "AA:BB:CC:DD:EE:FF:00:11",
+              "hostname": ["-*.excluded.example", "api.example.test"],
+            ] as [String: Any],
+          ]],
         ] as [String: Any],
-      ] as [String: Any],
-      "options": ["testUrl": "https://example.com"],
+        "options": ["testUrl": "https://example.com"],
+      ] as [String: Any]],
     ])
     XCTAssertEqual(
       summary,
@@ -352,10 +389,25 @@ final class TunnelBootSetupTests: XCTestCase {
     // all 443 decryption; absent leaves the config's pin in charge.
     // The summary must not collapse the two.
     XCTAssertEqual(
-      TunnelBootSetup.mitmApplySummary(["options": ["mitmTrustedCa": ""]]),
+      TunnelBootSetup.mitmApplySummary(
+        ["source": ["compose": ["options": ["mitmTrustedCa": ""]]]]),
       "mitm=absent, trustedCa=empty")
     XCTAssertEqual(
       TunnelBootSetup.mitmApplySummary([:]),
       "mitm=absent, trustedCa=absent")
+  }
+
+  func testAppendProxyGroupsOverlayBecomesAppendPatchEntry() {
+    let group: [String: Any] = ["name": "流媒体", "type": "select",
+                                "proxies": ["Proxy", "DIRECT"]]
+    let apply = TunnelBootSetup.applyParams(
+      configURL: URL(fileURLWithPath: "/new/config.yaml"),
+      overlay: ["x-append-proxy-groups": [group], "rules": ["DOMAIN,youtube.com,流媒体"]],
+      selection: [:])
+    let append = patchEntry(apply, "/proxy-groups")
+    XCTAssertEqual(append?["op"] as? String, "append")
+    XCTAssertEqual((append?["value"] as? [[String: Any]])?.first?["name"] as? String, "流媒体")
+    XCTAssertNil(patchEntry(apply, "/x-append-proxy-groups"))
+    XCTAssertEqual(patchEntry(apply, "/rules")?["op"] as? String, "prepend")
   }
 }

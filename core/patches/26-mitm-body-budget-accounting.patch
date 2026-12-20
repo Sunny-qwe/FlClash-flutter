@@ -1,5 +1,5 @@
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index a8761f32..13c25e05 100644
+index b3a5e1ae..0c9791bb 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -38,7 +38,7 @@ pub use config::Reload;
@@ -219,10 +219,10 @@ index f1a3722e..cdd866aa 100644
      async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
          let pool = crate::body_pool::BodyPool::new(1 << 16);
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 102027f0..f42b3cfb 100644
+index 273f4a29..2c75e77e 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -666,7 +666,10 @@ impl ConnInterceptor for MitmEngine {
+@@ -663,7 +663,10 @@ impl ConnInterceptor for MitmEngine {
              let head = head.into();
              return Offer::Declined { stream, head };
          }
@@ -235,7 +235,7 @@ index 102027f0..f42b3cfb 100644
          match sniff(&mut peeker).await {
              Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
 diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
-index c8833055..060635ef 100644
+index 527c5922..42c3396b 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
 @@ -32,6 +32,23 @@ use crate::session::{PoolKey, Routed, Sender, Session};

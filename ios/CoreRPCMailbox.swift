@@ -512,7 +512,12 @@ extension CoreRPCMailbox {
     private func stagedProfileName(_ item: Envelope) -> String? {
       guard let frame = (try? JSONSerialization.jsonObject(with: item.payload)) as? [String: Any],
             let params = frame["params"] as? [String: Any],
-            let profile = params["profile"] as? [String: Any], let path = profile["path"] as? String else { return nil }
+            let source = params["source"] as? [String: Any] else { return nil }
+      let inner = (source["compose"] as? [String: Any])
+        ?? (source["whole"] as? [String: Any])
+      let recipeSource = (inner?["compose"] as? [String: Any])?["source"] as? [String: Any]
+      guard let path = (recipeSource?["path"] as? String)
+        ?? (inner?["path"] as? String) else { return nil }
       let url = URL(fileURLWithPath: path)
       return url.deletingLastPathComponent() == box.profiles ? url.lastPathComponent : nil
     }
@@ -557,8 +562,22 @@ extension CoreRPCMailbox {
     guard var frame = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
           frame["method"] as? String == "config.apply" else { return (payload, nil) }
     var params = frame["params"] as? [String: Any] ?? [:]
-    let profile = params["profile"] as? [String: Any]
-    let path = profile?["path"] as? String ?? appHome.map { $0 + "/config.yaml" }
+    // Concord 597a1daa: the profile path lives in the apply source —
+    // a compose recipe's source, or a whole file's path (relative to
+    // the core home, here the app home it was written in).
+    var source = params["source"] as? [String: Any] ?? [:]
+    // fallback/replay name no file to stage.
+    if source["fallback"] != nil || source["replay"] != nil {
+      return (payload, nil)
+    }
+    var inner = (source["compose"] as? [String: Any])
+      ?? (source["whole"] as? [String: Any]) ?? [:]
+    var recipe = inner["compose"] as? [String: Any]
+    var recipeSource = recipe?["source"] as? [String: Any]
+    let namedPath = (recipeSource?["path"] as? String) ?? (inner["path"] as? String)
+    let path = namedPath.map { named in
+      named.hasPrefix("/") ? named : appHome.map { $0 + "/" + named } ?? named
+    } ?? appHome.map { $0 + "/config.yaml" }
     guard let path else { throw Failure.notReady }
     let source = URL(fileURLWithPath: path)
     let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -576,9 +595,17 @@ extension CoreRPCMailbox {
           stored.reduce(0, { $0 + $1.1 }) + data.count <= Self.maximumStoredBytes else { throw Failure.full }
     let target = profiles.appendingPathComponent(boot.uuidString + "-" + UUID().uuidString + ".yaml")
     try writeData(data, to: target)
-    var forwarded = profile ?? [:]
-    forwarded["path"] = target.path
-    params["profile"] = forwarded
+    if recipe != nil {
+      recipeSource = recipeSource ?? [:]
+      recipeSource?["path"] = target.path
+      recipe?["source"] = recipeSource
+      inner["compose"] = recipe
+      source["compose"] = inner
+    } else {
+      inner["path"] = target.path
+      source["whole"] = inner
+    }
+    params["source"] = source
     frame["params"] = params
     do { return (try JSONSerialization.data(withJSONObject: frame), target) }
     catch { try? remove(target); throw error }

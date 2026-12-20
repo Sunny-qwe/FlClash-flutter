@@ -59,7 +59,7 @@ pub type ConcordRelease = unsafe extern "C" fn(context: *mut c_void);
 // patched upstream tree + crates/ffi). Declared here so Swift calls one
 // wrapper layer; see the module docs for where each symbol comes from.
 extern "C" {
-    fn concord_start() -> c_int;
+    fn concord_start(options: *const c_void) -> c_int;
     fn concord_open_callback(
         deliver: ConcordDeliver,
         context: *mut c_void,
@@ -78,8 +78,8 @@ extern "C" {
 /// failure. Later calls only report whether it runs.
 #[no_mangle]
 pub extern "C" fn concord_ios_start() -> c_int {
-    // SAFETY: `concord_start` takes no arguments and is safe to call.
-    unsafe { concord_start() }
+    // SAFETY: null options select the core's default iOS host profile.
+    unsafe { concord_start(std::ptr::null()) }
 }
 
 /// Opens a JSON-RPC session whose messages are handed to `deliver` with

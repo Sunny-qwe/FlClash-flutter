@@ -1,0 +1,150 @@
+diff --git a/crates/controller/src/ios_host.rs b/crates/controller/src/ios_host.rs
+new file mode 100644
+index 00000000..49500053
+--- /dev/null
++++ b/crates/controller/src/ios_host.rs
+@@ -0,0 +1,74 @@
++use concord_api::{Control, ControlService};
++use concord_proto::{ApiError, types::*};
++use serde::de::DeserializeOwned;
++use serde::{Deserialize, Serialize};
++use serde_json::Value;
++
++#[derive(Deserialize)]
++pub(crate) struct HostRequest {
++    pub method: String,
++    #[serde(default)]
++    pub params: Value,
++}
++
++fn decode<T: DeserializeOwned>(params: Value) -> Result<T, ApiError> {
++    if !params.is_object() {
++        return Err(ApiError::invalid_params("params must be an object"));
++    }
++    serde_json::from_value(params).map_err(|error| ApiError::invalid_params(error.to_string()))
++}
++
++fn encode(value: impl Serialize) -> Result<Value, ApiError> {
++    serde_json::to_value(value).map_err(|error| ApiError::internal(error.to_string()))
++}
++
++pub(crate) async fn invoke(control: &Control, request: HostRequest) -> Result<Value, ApiError> {
++    let params = request.params;
++    match request.method.as_str() {
++        "config.general" => encode(control.config_general(decode::<Empty>(params)?).await?),
++        "config.patch" => encode(
++            control
++                .config_patch(decode::<ConfigPatchParams>(params)?)
++                .await?,
++        ),
++        "core.stats" => encode(
++            control
++                .core_stats(decode::<CoreStatsParams>(params)?)
++                .await?,
++        ),
++        "ruleSet.inspect" => encode(
++            control
++                .rule_set_inspect(decode::<RuleSetCompileParams>(params)?)
++                .await?,
++        ),
++        "mesh.status" => encode(control.mesh_status(decode::<MeshParams>(params)?).await?),
++        "mesh.login" => encode(control.mesh_login(decode::<MeshParams>(params)?).await?),
++        "mesh.logout" => encode(control.mesh_logout(decode::<MeshParams>(params)?).await?),
++        "mesh.setExitNode" => encode(
++            control
++                .mesh_set_exit_node(decode::<MeshExitNodeParams>(params)?)
++                .await?,
++        ),
++        "mesh.ping" => encode(control.mesh_ping(decode::<MeshPingParams>(params)?).await?),
++        _ => Err(ApiError::unsupported_method(request.method)),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn host_params_preserve_camel_case_and_validate_shape() {
++        let params: MeshExitNodeParams =
++            decode(json!({"network": "tailscale", "exitNode": "auto:any"})).unwrap();
++        assert_eq!(params.exit_node, "auto:any");
++        assert!(
++            decode::<MeshExitNodeParams>(json!({"network": "tailscale", "exit_node": "x"}))
++                .is_err()
++        );
++        assert!(decode::<Empty>(json!([])).is_err());
++        assert!(decode::<MeshParams>(json!({"network": "other"})).is_err());
++    }
++}
+diff --git a/crates/controller/src/lib.rs b/crates/controller/src/lib.rs
+index 1f18ed2c..3decf138 100644
+--- a/crates/controller/src/lib.rs
++++ b/crates/controller/src/lib.rs
+@@ -4,6 +4,8 @@
+ //! state beyond its listener and the sessions on it.
+ 
+ mod http;
++#[cfg(any(target_os = "ios", test))]
++mod ios_host;
+ mod patch;
+ mod routes;
+ mod shapes;
+diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
+index e6fdc52e..d234aa4d 100644
+--- a/crates/controller/src/routes.rs
++++ b/crates/controller/src/routes.rs
+@@ -39,6 +39,8 @@ impl Routes {
+         let path = segments(request.uri().path());
+         let path: Vec<&str> = path.iter().map(String::as_str).collect();
+         match (&method, path.as_slice()) {
++            #[cfg(target_os = "ios")]
++            (&Method::POST, ["ios", "features"]) => self.ios_features(request).await,
+             (&Method::GET, []) => {
+                 json(&json!({ "hello": self.control.info().server.implementation }))
+             }
+@@ -107,6 +109,23 @@ impl Routes {
+         stream::respond(request, values, &self.sessions)
+     }
+ 
++    #[cfg(target_os = "ios")]
++    async fn ios_features(&self, request: Request<Incoming>) -> Response<Body> {
++        let settings = self.control.external_controller().borrow().clone();
++        if settings.address != "127.0.0.1:9090" || settings.secret.is_empty() {
++            return crate::http::unauthorized();
++        }
++        let Some(call) = read_json::<crate::ios_host::HostRequest>(request).await else {
++            return bad_request();
++        };
++        match crate::ios_host::invoke(&self.control, call).await {
++            Ok(result) => json(&json!({"jsonrpc": "2.0", "id": 1, "result": result})),
++            Err(error) => json(&json!({"jsonrpc": "2.0", "id": 1, "error": {
++                "code": error.code(), "message": error.message, "data": error.data
++            }})),
++        }
++    }
++
+     /// Service availability through the core's own prober
+     /// (`probe.services`): each check is pinned to `proxy`, exactly
+     /// like FlClash's `checkServices` — an empty `proxy` lets the
+@@ -166,7 +185,10 @@ impl Routes {
+         ];
+         if params.urls.is_empty()
+             || params.urls.len() > SOURCES.len()
+-            || params.urls.iter().any(|url| !SOURCES.contains(&url.as_str()))
++            || params
++                .urls
++                .iter()
++                .any(|url| !SOURCES.contains(&url.as_str()))
+             || params.timeout.is_some_and(|ms| ms == 0 || ms > 30_000)
+         {
+             return bad_request();
+@@ -177,7 +199,6 @@ impl Routes {
+         }
+     }
+ 
+-
+     async fn catalog(&self) -> Option<Catalog> {
+         let groups = self.control.proxy_groups(Empty {}).await.ok()?;
+         let states = self

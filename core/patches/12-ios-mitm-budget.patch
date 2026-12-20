@@ -1,5 +1,5 @@
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 1c9ee230..6bbf060a 100644
+index 1c9ee230..16827abf 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
 @@ -8,7 +8,12 @@ pub(crate) const DEFAULT_SCRIPT_CONCURRENCY: i64 = 4;
@@ -28,27 +28,14 @@ index 1c9ee230..6bbf060a 100644
  
  pub use concord_config::mitm::MitmLimits as RawLimits;
  
-@@ -53,6 +63,9 @@ pub struct Limits {
+@@ -52,7 +62,32 @@ pub struct Limits {
+ }
  
  impl Limits {
-     pub const fn defaults() -> Self {
-+        if cfg!(target_os = "ios") {
-+            return Self::ios_defaults();
-+        }
-         let c = DEFAULT_SCRIPT_CONCURRENCY;
-         Limits {
-             max_body_size: DEFAULT_MAX_BODY_SIZE,
-@@ -65,6 +78,30 @@ impl Limits {
-             capture_bytes: DEFAULT_CAPTURE_BYTES,
-         }
-     }
-+
 +    /// iOS (app + Network Extension) defaults: the extension lives under a
 +    /// ~50 MiB memory cap, so the per-field MITM caps are small — body
 +    /// buffer 1 MiB + script memory 6 MiB + capture 7_051_648 B (~6.73 MiB)
-+    /// stays well inside it, with headroom for the rest of the core. The
-+    /// derived defaults in `resolve_limits` reproduce body_buffer and
-+    /// script_memory from max_body_size and script_concurrency alone.
++    /// stays well inside it, with headroom for the rest of the core.
 +    /// Sessions: 96, not 64 — a slot is held for a connection's whole life
 +    /// (idle-held up to the session idle timeout), and per-request clients
 +    /// burst past 64 (48 declines on device, 2026-12-12). An idle session
@@ -66,35 +53,37 @@ index 1c9ee230..6bbf060a 100644
 +            capture_bytes: 7_051_648,
 +        }
 +    }
- }
- 
- fn check_usize_bound(field: &'static str, value: i64) -> Result<usize, LimitError> {
++
+     pub const fn defaults() -> Self {
++        if cfg!(target_os = "ios") {
++            return Self::ios_defaults();
++        }
+         let c = DEFAULT_SCRIPT_CONCURRENCY;
+         Limits {
+             max_body_size: DEFAULT_MAX_BODY_SIZE,
 diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
-index 893fd5a1..24251af5 100644
+index 893fd5a1..ea5d280e 100644
 --- a/crates/mitm/src/limits_tests.rs
 +++ b/crates/mitm/src/limits_tests.rs
-@@ -19,6 +19,19 @@ fn defaults_follow_combo_1() {
-     assert_eq!(limits.capture_bytes, 64 << 20);
+@@ -203,3 +203,16 @@ async fn script_pool_checked_add_rejects_usize_max_overflow_and_cancel_head_adva
+     assert_eq!(pool.active_count(), 0);
+     assert_eq!(pool.in_flight_bytes(), 0);
  }
- 
++
 +#[test]
-+fn ios_defaults_fit_the_extension_cap() {
++fn ios_limits_keep_the_extension_budget() {
 +    let limits = Limits::ios_defaults();
 +    assert_eq!(limits.max_body_size, 512 << 10);
-+    assert_eq!(limits.script_concurrency, 1);
++    assert_eq!(limits.certificate_cache, 128);
++    assert_eq!(limits.capture_entries, 128);
 +    assert_eq!(limits.body_buffer, 1 << 20);
 +    assert_eq!(limits.script_memory, 6 << 20);
-+    assert_eq!(limits.certificate_cache, 128);
-+    assert_eq!(limits.max_sessions, 96);
-+    assert_eq!(limits.capture_entries, 128);
 +    assert_eq!(limits.capture_bytes, 7_051_648);
++    assert_eq!(limits.script_concurrency, 1);
++    assert_eq!(limits.max_sessions, 96);
 +}
-+
- #[test]
- fn capture_bytes_is_its_own_default_whatever_else_is_written() {
-     let raw = concord_config::parse_raw_str(
 diff --git a/crates/mitm/src/session.rs b/crates/mitm/src/session.rs
-index 2541a9d3..3720a500 100644
+index 2541a9d3..0a9ea5d5 100644
 --- a/crates/mitm/src/session.rs
 +++ b/crates/mitm/src/session.rs
 @@ -31,7 +31,15 @@ use crate::capture::Cap;
@@ -105,9 +94,9 @@ index 2541a9d3..3720a500 100644
  const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 +/// iOS: a session slot is held for the connection's whole life, and clients
 +/// that open a connection per request (BodianMusic's bd-api batch) leave
-+/// each one idle-held afterwards; 30 s of that saturates the 64-session
-+/// limit in bursts (48 declines, 2026-12-12). Closing idle sooner only
-+/// costs a reconnect the client already makes.
++/// each one idle-held afterwards; 30 s of that saturates the session limit
++/// in bursts (48 declines, 2026-12-12). Closing idle sooner only costs a
++/// reconnect the client already makes.
 +#[cfg(target_os = "ios")]
 +const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
  const MAX_IDLE_PER_HOST: usize = 2;

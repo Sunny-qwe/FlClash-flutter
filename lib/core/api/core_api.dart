@@ -211,8 +211,20 @@ abstract interface class CoreApi {
 
   /// A null [profilePath] applies the config.yaml already in the home directory.
   /// A null [host] keeps the host settings in force; [hostSettingsOf] makes one.
+  /// Concord 597a1daa takes the profile as a compose recipe: each overlay
+  /// key replaces its section, overlay rules are prepended, and the
+  /// source's inbounds/system keys are restricted.
   Future<List<WarningInfo>> applyConfig({
     String? profilePath,
+    JsonMap? overlay,
+    Map<String, String> selection = const {},
+    required CoreOptionsArg options,
+    JsonMap? host,
+  });
+
+  /// `config.compose`: a recipe update over the config in force — the
+  /// overlay travels as patch entries, as in [applyConfig].
+  Future<List<WarningInfo>> composeConfig({
     JsonMap? overlay,
     Map<String, String> selection = const {},
     required CoreOptionsArg options,
@@ -233,6 +245,9 @@ abstract interface class CoreApi {
     String? outputFile,
   });
 
+  /// Concord 597a1daa removed the old read/outbounds/build methods;
+  /// these three are `profile.preview` underneath (document parsed back
+  /// for [readConfig], as the Swift app does).
   Future<ConfigReadOutput> readConfig(String profilePath, {String? outputFile});
 
   Future<ProfileInspect> inspectProfile(String profilePath);
@@ -243,6 +258,14 @@ abstract interface class CoreApi {
     String profilePath,
     JsonMap overlay, {
     String? outputFile,
+  });
+
+  /// `profile.preview`: what [overlay] over the profile would make,
+  /// without applying it. [document] asks for the made YAML text.
+  Future<ProfilePreviewDto> previewProfile(
+    String profilePath,
+    JsonMap overlay, {
+    bool document = false,
   });
 
   Future<void> clearEffect(int profileId);

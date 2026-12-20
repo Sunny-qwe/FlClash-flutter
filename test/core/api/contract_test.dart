@@ -93,10 +93,14 @@ final Map<String, _Call> _calls = {
   'config.general': (api) => api.general(),
   'config.validate': (api) => api.validateConfig('/p.yaml'),
   'config.decrypt': (api) => api.decryptConfig('/p.yaml', 'key'),
-  'config.read': (api) => api.readConfig('/p.yaml'),
+  'config.compose': (api) => api.composeConfig(
+    overlay: const {'rules': <Object?>[]},
+    selection: const {'g': 'p'},
+    options: const CoreOptionsArg(testUrl: 'http://t'),
+  ),
   'profile.inspect': (api) => api.inspectProfile('/p.yaml'),
-  'profile.outbounds': (api) => api.profileOutbounds('/p.yaml'),
-  'profile.build': (api) => api.buildProfile('/p.yaml', const {'rules': []}),
+  'profile.preview': (api) =>
+      api.previewProfile('/p.yaml', const {'rules': []}, document: true),
   'profile.clearEffect': (api) => api.clearEffect(1),
   'proxy.groups': (api) => api.proxyGroups(),
   'proxy.watch': (api) => _first(api.watchProxies()),
@@ -122,6 +126,17 @@ final Map<String, _Call> _calls = {
   'ruleSet.dump': (api) => api.dumpRuleSet('/p.yaml', outputFile: '/out'),
   'rule.list': (api) => api.ruleList(),
   'ruleSet.compile': (api) => api.compileRuleSet('r', url: 'http://u'),
+  'ruleSet.inspect': (api) => api.inspectRuleSet('r', url: 'http://u'),
+  'mesh.status': (api) => api.tailnetStatus(),
+  'mesh.watch': (api) => _first(api.watchTailnet()),
+  'mesh.setExitNode': (api) => api.setExitNode('100.64.0.1'),
+  'mesh.logout': (api) => api.logoutTailnet(),
+  'mesh.login': (api) => api.loginTailnet(),
+  'mesh.ping': (api) =>
+      api.pingPeer('100.64.0.1', timeout: const Duration(seconds: 5)),
+  'usage.take': (api) => api.takeUsage(),
+  'usage.ack': (api) => api.ackUsage(1),
+  'usage.stop': (api) => api.stopUsage(),
   'geo.update': (api) => api.updateGeo('geoip'),
   'traffic.watch': (api) => _first(
     api.watchTraffic(intervalMs: 1000, onlyProxy: true, changesOnly: true),
@@ -143,15 +158,6 @@ final Map<String, _Call> _calls = {
       .watchEvents(delays: true, state: true)
       .first
       .timeout(const Duration(seconds: 2)),
-  'route.check': (api) => api.checkRoutes([
-    [const RouteHitDto(host: 'h', proxy: 'p', exit: 'e')],
-  ], timeout: const Duration(seconds: 5)),
-  'probe.outboundIp': (api) => api.outboundIp(
-    'p',
-    ['http://u'],
-    timeout: 3000,
-    guard: const Duration(seconds: 5),
-  ),
   'probe.services': (api) => api.checkServices(
     'p',
     ['google'],

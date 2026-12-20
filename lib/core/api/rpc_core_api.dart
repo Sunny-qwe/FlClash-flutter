@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
 
 import 'core_api.dart';
@@ -19,6 +21,62 @@ JsonMap _output(String? file) => file == null
 JsonMap _object(Object? value) => value as JsonMap;
 
 const _tailnet = {'network': 'tailscale'};
+
+/// Overlay key carrying proxy-groups to append to the profile's own
+/// (task.dart's missing-`流媒体` fallback): a plain `proxy-groups`
+/// overlay key would replace the profile's groups wholesale, so the
+/// patch builder turns this into an `append` entry instead. The Swift
+/// extension's TunnelBootSetup.composePatch does the same.
+const appendProxyGroupsKey = 'x-append-proxy-groups';
+
+const _controllerKeys = [
+  'external-controller',
+  'external-controller-tls',
+  'external-controller-unix',
+  'external-controller-pipe',
+  'secret',
+];
+
+String _pointer(String key) =>
+    '/${key.replaceAll('~', '~0').replaceAll('/', '~1')}';
+
+/// The old overlay as concord 597a1daa compose patch entries: each key
+/// replaces its section, rules go first, appended groups are appended,
+/// and the profile's own controller/secret never survive (the old
+/// overlay dropped them; the app's values travel in the overlay or the
+/// config.patch that follows). Mirrors the Swift app's composeRecipe.
+List<JsonMap> composePatchOf(JsonMap overlay) {
+  final patch = <JsonMap>[
+    for (final key in _controllerKeys)
+      if (!overlay.containsKey(key)) {'op': 'delete', 'path': _pointer(key)},
+  ];
+  final keys = overlay.keys.toList()..sort();
+  for (final key in keys) {
+    // A null overlay value means "absent" (profile.inspect's light
+    // config nulls proxies/proxy-groups/rule/sub-rules); replacing
+    // with null would wipe the profile's own section.
+    if (key == 'rules' || key == appendProxyGroupsKey) continue;
+    if (overlay[key] == null) continue;
+    patch.add({'op': 'replace', 'path': _pointer(key), 'value': overlay[key]});
+  }
+  final appended = overlay[appendProxyGroupsKey];
+  if (appended is List && appended.isNotEmpty) {
+    patch.add({'op': 'append', 'path': '/proxy-groups', 'value': appended});
+  }
+  final rules = overlay['rules'];
+  if (rules is List && rules.isNotEmpty) {
+    patch.add({'op': 'prepend', 'path': '/rules', 'value': rules});
+  }
+  return patch;
+}
+
+/// The compose recipe for a profile + old-style overlay, over a source
+/// whose inbounds/system keys are restricted (profile ports/listeners
+/// never open on their own).
+JsonMap composeRecipeOf(String profilePath, JsonMap overlay) => {
+  'source': {'path': profilePath, 'inbounds': false, 'system': false},
+  'patch': composePatchOf(overlay),
+};
 
 /// [CoreApi] over a JSON-RPC session.
 final class RpcCoreApi implements CoreApi {
@@ -165,12 +223,50 @@ final class RpcCoreApi implements CoreApi {
     required CoreOptionsArg options,
     JsonMap? host,
   }) {
+    // Concord 597a1daa: config.apply takes a source — a compose recipe
+    // for a profile + overlay, or the home's config.yaml whole when no
+    // profile is named (the old null-profile apply).
+    final setup = <String, Object?>{
+      'selection': selection,
+      'options': options.toJson(),
+      'host': ?host,
+    };
+    final source = switch ((profilePath, overlay)) {
+      (final path?, final overlay?) => {
+        'compose': {'compose': composeRecipeOf(path, overlay), ...setup},
+      },
+      (final path?, null) => {
+        'compose': {'compose': composeRecipeOf(path, const {}), ...setup},
+      },
+      (null, final overlay?) => {
+        'compose': {
+          'compose': composeRecipeOf('config.yaml', overlay),
+          ...setup,
+        },
+      },
+      (null, null) => {
+        'whole': {'path': 'config.yaml', ...setup},
+      },
+    };
     return _call(
       'config.apply',
       (r) => warningsOf(_object(r)),
+      params: {'source': source},
+    );
+  }
+
+  @override
+  Future<List<WarningInfo>> composeConfig({
+    JsonMap? overlay,
+    Map<String, String> selection = const {},
+    required CoreOptionsArg options,
+    JsonMap? host,
+  }) {
+    return _call(
+      'config.compose',
+      (r) => warningsOf(_object(r)),
       params: {
-        if (profilePath != null) 'profile': _profile(profilePath),
-        'overlay': ?overlay,
+        'compose': {'patch': composePatchOf(overlay ?? const {})},
         'selection': selection,
         'options': options.toJson(),
         'host': ?host,
@@ -212,14 +308,47 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
+  Future<ProfilePreviewDto> previewProfile(
+    String profilePath,
+    JsonMap overlay, {
+    bool document = false,
+  }) => _call(
+    'profile.preview',
+    (r) => ProfilePreviewDto.fromJson(_object(r)),
+    params: {
+      'compose': composeRecipeOf(profilePath, overlay),
+      'document': document,
+    },
+  );
+
+  @override
   Future<ConfigReadOutput> readConfig(
     String profilePath, {
     String? outputFile,
-  }) => _call(
-    'config.read',
-    (r) => ConfigReadOutput.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath), ..._output(outputFile)},
-  );
+  }) async {
+    final preview = await previewProfile(
+      profilePath,
+      const {},
+      document: true,
+    );
+    final document = preview.document;
+    if (document == null || document.isEmpty) {
+      throw StateError('profile.preview 没有返回配置文档');
+    }
+    final parsed = loadPlainYaml(document);
+    final config = parsed is Map
+        ? parsed.map((key, value) => MapEntry(key.toString(), value))
+        : <String, Object?>{};
+    if (outputFile != null) {
+      await File(outputFile).writeAsString(document);
+      return ConfigReadOutput(
+        config: config,
+        file: outputFile,
+        size: document.length,
+      );
+    }
+    return ConfigReadOutput(config: config);
+  }
 
   @override
   Future<ProfileInspect> inspectProfile(String profilePath) => _call(
@@ -229,26 +358,32 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
-  Future<ProfileOutbounds> profileOutbounds(String profilePath) => _call(
-    'profile.outbounds',
-    (r) => ProfileOutbounds.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath)},
-  );
+  Future<ProfileOutbounds> profileOutbounds(String profilePath) async {
+    final preview = await previewProfile(profilePath, const {});
+    return ProfileOutbounds(
+      proxies: preview.proxies,
+      proxyGroups: preview.proxyGroups,
+    );
+  }
 
   @override
   Future<TextOutput> buildProfile(
     String profilePath,
     JsonMap overlay, {
     String? outputFile,
-  }) => _call(
-    'profile.build',
-    (r) => TextOutput.fromJson(_object(r)),
-    params: {
-      'profile': _profile(profilePath),
-      'overlay': overlay,
-      ..._output(outputFile),
-    },
-  );
+  }) async {
+    final preview = await previewProfile(
+      profilePath,
+      overlay,
+      document: true,
+    );
+    final document = preview.document ?? '';
+    if (outputFile != null) {
+      await File(outputFile).writeAsString(document);
+      return TextOutput(file: outputFile, size: document.length);
+    }
+    return TextOutput(text: document, size: document.length);
+  }
 
   @override
   Future<void> clearEffect(int profileId) =>

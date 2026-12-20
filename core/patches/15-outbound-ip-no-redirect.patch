@@ -1,8 +1,8 @@
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index e3223fe6..7a049c94 100644
+index f109d821..e6fdc52e 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -150,7 +150,7 @@ impl Routes {
+@@ -153,7 +153,7 @@ impl Routes {
          };
          // This HTTP surface is for the app's echo sources, not an arbitrary
          // authenticated URL fetcher. Exact matches exclude userinfo, local IPs,
@@ -50,10 +50,10 @@ index 133e1479..a0a4e0ba 100644
              let Some(next) = next else {
                  return Ok(Head {
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
-index 7f75cb98..1e932c91 100644
+index 3d6df248..def7d75f 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
-@@ -233,6 +233,9 @@ impl Prober {
+@@ -234,6 +234,9 @@ impl Prober {
          request.headers = vec![("User-Agent".to_string(), BROWSER_USER_AGENT.to_string())];
          request.timeout = timeout;
          request.max_body = MAX_BODY;
@@ -63,19 +63,23 @@ index 7f75cb98..1e932c91 100644
          let result = self.run_probe(ctx, request).await?;
          if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
              return None;
-@@ -250,6 +253,7 @@ impl Prober {
-                 .map(|route| route_token(result.core_epoch, url, &route, Measured::now(self.born))),
-             reused: false,
-         })
-+
-     }
- }
- 
 diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
-index 9f6b28fa..8671751e 100644
+index 9f6b28fa..28ae474a 100644
 --- a/crates/engine/src/probe/tests/outbound_ip.rs
 +++ b/crates/engine/src/probe/tests/outbound_ip.rs
-@@ -345,3 +345,80 @@ async fn the_chains_name_the_node_under_a_group() {
+@@ -66,8 +66,10 @@ async fn an_answer_reached_through_a_redirect_offers_nothing_to_reuse() {
+ 
+     let direct = lookup(&prober, "node-a", &urls(&[&end]), 4000).await;
+     assert!(direct.route.is_some(), "{direct:?}");
++    // iOS patch 15: echo sources are allowlisted, so a redirect to another
++    // origin is refused outright rather than followed without a route.
+     let followed = lookup(&prober, "node-a", &urls(&[&start]), 4000).await;
+-    assert_eq!(followed.body, "ip=203.0.113.7", "{followed:?}");
++    assert_eq!(followed.error, Some("failed"), "{followed:?}");
+     assert_eq!(followed.route, None);
+ }
+ 
+@@ -345,3 +347,79 @@ async fn the_chains_name_the_node_under_a_group() {
  
      assert_eq!(answer.chains, ["node-of-group-x", "group-x"]);
  }
@@ -155,4 +159,3 @@ index 9f6b28fa..8671751e 100644
 +    assert_eq!(answer.core_epoch, 7);
 +    assert_eq!(answer.route_version, 42);
 +}
-+

@@ -1,0 +1,71 @@
+diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
+index 4795624b..a262e4ad 100644
+--- a/bins/ios/src/platform.rs
++++ b/bins/ios/src/platform.rs
+@@ -1,17 +1,19 @@
+-use std::net::SocketAddr;
++use std::net::{IpAddr, SocketAddr};
+ 
+ use async_trait::async_trait;
+ use concord_common::{FlowKey, ProcessInfo, RawSocket};
+-use concord_platform::{FdPressure, InterfaceInfo, Platform, Protection};
++use concord_platform::{FdPressure, InterfaceInfo, NativePlatform, Platform, Protection};
+ 
+ pub struct IosPlatform {
+     pressure: FdPressure,
++    interfaces: NativePlatform,
+ }
+ 
+ impl IosPlatform {
+     pub fn new() -> Self {
+         IosPlatform {
+             pressure: FdPressure::new(),
++            interfaces: NativePlatform::new(),
+         }
+     }
+ }
+@@ -39,4 +41,20 @@ impl Platform for IosPlatform {
+     fn fd_pressure(&self) -> bool {
+         self.pressure.should_block()
+     }
++
++    fn is_local_ip(&self, ip: IpAddr) -> bool {
++        self.interfaces.is_local_ip(ip)
++    }
++
++    fn local_prefixes(&self) -> Vec<(IpAddr, u8)> {
++        self.interfaces.local_prefixes()
++    }
++
++    fn set_excluded_interfaces(&self, names: Vec<String>) {
++        self.interfaces.set_excluded_interfaces(names);
++    }
++
++    fn network_changed(&self) {
++        self.interfaces.network_changed();
++    }
+ }
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 9dcd8ba5..4dae50dc 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -13,9 +13,9 @@ use crate::convert::{self, Blame, api_error};
+ use crate::service::ServiceInfo;
+ use crate::stream::Subscription;
+ 
++use crate::channels::PacketChannels;
+ #[cfg(unix)]
+ use crate::fds::AdoptedFds;
+-use crate::channels::PacketChannels;
+ 
+ mod compose;
+ mod config;
+@@ -38,7 +38,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "597a1daa";
+-const PATCHES: &str = "01-33";
++const PATCHES: &str = "01-36";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
