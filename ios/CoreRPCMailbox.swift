@@ -579,8 +579,8 @@ extension CoreRPCMailbox {
       named.hasPrefix("/") ? named : appHome.map { $0 + "/" + named } ?? named
     } ?? appHome.map { $0 + "/config.yaml" }
     guard let path else { throw Failure.notReady }
-    let source = URL(fileURLWithPath: path)
-    let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    let fileURL = URL(fileURLWithPath: path)
+    let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { throw Failure.notReady }
     defer { close(fd) }
     var st = stat()
