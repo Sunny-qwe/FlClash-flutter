@@ -47,7 +47,7 @@ class ThemeView extends StatelessWidget {
           ],
           const _FontFamilyItem(),
           const SizedBox(height: infoSectionSpacing),
-          const _TextScaleFactorItem(),
+          const ThemeTextScaleItem(),
         ],
       ),
     );
@@ -859,17 +859,17 @@ class _FontFamilyItem extends ConsumerWidget {
   }
 }
 
-class _TextScaleFactorItem extends ConsumerStatefulWidget {
-  const _TextScaleFactorItem();
+class ThemeTextScaleItem extends ConsumerStatefulWidget {
+  const ThemeTextScaleItem();
 
   static const _step = 0.05;
 
   @override
-  ConsumerState<_TextScaleFactorItem> createState() =>
-      _TextScaleFactorItemState();
+  ConsumerState<ThemeTextScaleItem> createState() =>
+      ThemeTextScaleItemState();
 }
 
-class _TextScaleFactorItemState extends ConsumerState<_TextScaleFactorItem> {
+class ThemeTextScaleItemState extends ConsumerState<ThemeTextScaleItem> {
   double? _draft;
 
   void _update(TextScale Function(TextScale textScale) update) {
@@ -893,7 +893,7 @@ class _TextScaleFactorItemState extends ConsumerState<_TextScaleFactorItem> {
     final percent = '${(scale * 100).round()}%';
     final level = context.raisedSurfaceLevel;
     final divisions =
-        ((maxTextScale - minTextScale) / _TextScaleFactorItem._step).round();
+        ((maxTextScale - minTextScale) / ThemeTextScaleItem._step).round();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

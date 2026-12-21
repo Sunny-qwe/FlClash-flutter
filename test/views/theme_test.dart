@@ -229,7 +229,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.byTooltip('Add'),
+        find.byTooltip('Add').hitTestable(),
         200,
         scrollable: find.byType(Scrollable).first,
       );
@@ -345,7 +345,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(readSetting().floatingNavigationBar, isFalse);
 
-      await tester.tap(find.text('Floating'));
+      await tester.tap(find.text('Floating').last);
       await tester.pumpAndSettle();
       expect(readSetting().floatingNavigationBar, isTrue);
     });
@@ -384,6 +384,10 @@ void main() {
   });
 
   group('font family', () {
+    Finder onCard(String text) => find
+        .descendant(of: find.byType(PressSurface), matching: find.text(text))
+        .first;
+
     setUp(() {
       final reader = systemFontFamiliesReader;
       addTearDown(() => systemFontFamiliesReader = reader);
@@ -411,7 +415,7 @@ void main() {
     }
 
     Future<void> openFonts(WidgetTester tester) async {
-      await tester.tap(find.text('Aa').first);
+      await tester.tap(onCard('Aa'));
       await tester.pumpAndSettle();
       await pumpSettled(tester);
     }
@@ -422,7 +426,7 @@ void main() {
       await pumpThemeView(tester);
 
       expect(readTheme().fontFamily, isNull);
-      expect(find.text('Default'), findsOneWidget);
+      expect(onCard('Default'), findsOneWidget);
 
       await openFonts(tester);
       expect(
@@ -451,7 +455,7 @@ void main() {
       };
       await pumpThemeView(tester);
 
-      await tester.tap(find.text('Aa').first);
+      await tester.tap(onCard('Aa'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(reads, 1);
@@ -518,7 +522,7 @@ void main() {
       systemFontFamiliesReader = () => families.future;
       await pumpThemeView(tester);
 
-      await tester.tap(find.text('Aa').first);
+      await tester.tap(onCard('Aa'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(fontsIllustration, findsOneWidget);
@@ -537,11 +541,11 @@ void main() {
       await pumpThemeView(tester);
 
       expect(
-        tester.widget<Text>(find.text('Beta Serif')).style?.fontFamily,
+        tester.widget<Text>(onCard('Beta Serif')).style?.fontFamily,
         'Beta Serif',
       );
       expect(
-        tester.widget<Text>(find.text('Aa').first).style?.fontFamily,
+        tester.widget<Text>(onCard('Aa')).style?.fontFamily,
         'Beta Serif',
       );
     });
@@ -554,7 +558,7 @@ void main() {
         return families;
       };
       await pumpThemeView(tester);
-      await tester.tap(find.text('Aa').first);
+      await tester.tap(onCard('Aa'));
       for (var i = 0; i < 20 && !loaded; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
@@ -595,6 +599,11 @@ void main() {
   });
 
   group('text scale', () {
+    Finder percent(String value) => find.descendant(
+      of: find.byType(ThemeTextScaleItem),
+      matching: find.text(value),
+    );
+
     testWidgets('follows the system until custom is picked', (tester) async {
       await pumpThemeView(tester);
 
@@ -627,7 +636,7 @@ void main() {
             )
             .first;
 
-        expect(find.text('100%'), findsOneWidget);
+        expect(percent('100%'), findsOneWidget);
         expect(
           tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
               10,
@@ -644,8 +653,8 @@ void main() {
             10;
         expect(readTheme().textScale.scale, before);
         expect(draftScale, greaterThan(1.0));
-        expect(find.text('100%'), findsNothing);
-        expect(find.text('${(draftScale * 100).round()}%'), findsOneWidget);
+        expect(percent('100%'), findsNothing);
+        expect(percent('${(draftScale * 100).round()}%'), findsOneWidget);
 
         await gesture.up();
         await tester.pumpAndSettle();
@@ -662,13 +671,13 @@ void main() {
 
       await pumpThemeView(tester);
 
-      expect(find.text('120%'), findsOneWidget);
+      expect(percent('120%'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Reset').last);
       await tester.pumpAndSettle();
 
       expect(readTheme().textScale.scale, 1);
-      expect(find.text('100%'), findsOneWidget);
+      expect(percent('100%'), findsOneWidget);
     });
   });
 }
