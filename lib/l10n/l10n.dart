@@ -528,6 +528,36 @@ abstract class AppLocalizations {
   /// **'Update'**
   String get update;
 
+  /// No description provided for @updatingProfiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Updating profiles'**
+  String get updatingProfiles;
+
+  /// No description provided for @testingDelay.
+  ///
+  /// In en, this message translates to:
+  /// **'Testing latency'**
+  String get testingDelay;
+
+  /// No description provided for @profileResources.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile resources'**
+  String get profileResources;
+
+  /// No description provided for @resourcesBasic.
+  ///
+  /// In en, this message translates to:
+  /// **'Basic'**
+  String get resourcesBasic;
+
+  /// No description provided for @resourcesAdvanced.
+  ///
+  /// In en, this message translates to:
+  /// **'Advanced'**
+  String get resourcesAdvanced;
+
   /// No description provided for @add.
   ///
   /// In en, this message translates to:

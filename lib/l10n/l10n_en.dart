@@ -220,6 +220,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get update => 'Update';
 
   @override
+  String get updatingProfiles => 'Updating profiles';
+
+  @override
+  String get testingDelay => 'Testing latency';
+
+  @override
+  String get profileResources => 'Profile resources';
+
+  @override
+  String get resourcesBasic => 'Basic';
+
+  @override
+  String get resourcesAdvanced => 'Advanced';
+
+  @override
   String get add => 'Add';
 
   @override

@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 final _compactFormat = NumberFormat.compact(locale: 'en');
 
 extension NumExt on num {
+  String get percentText => '${(this * 100).round()}%';
+
   String get compact => _compactFormat.format(this);
 
   String fixed({int decimals = 2}) {

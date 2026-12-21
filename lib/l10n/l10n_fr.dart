@@ -221,6 +221,21 @@ class AppLocalizationsFr extends AppLocalizations {
   String get update => 'Mettre à jour';
 
   @override
+  String get updatingProfiles => 'Mise à jour des profils en cours';
+
+  @override
+  String get testingDelay => 'Test de latence en cours';
+
+  @override
+  String get profileResources => 'Ressources de profil';
+
+  @override
+  String get resourcesBasic => 'De base';
+
+  @override
+  String get resourcesAdvanced => 'Avancées';
+
+  @override
   String get add => 'Ajouter';
 
   @override

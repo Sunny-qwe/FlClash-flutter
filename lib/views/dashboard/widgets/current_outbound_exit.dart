@@ -279,22 +279,54 @@ class _CountryBadgeState extends State<_CountryBadge>
                 ring: _focused ? focusRingSide(colorScheme) : null,
                 child: child,
               ),
-              child: code == null || code.isEmpty
-                  ? GlyphIcon(
-                      AppGlyphs.proxies,
-                      size: size * 0.42,
-                      color: foreground,
-                    )
-                  : Text(
-                      code.toUpperCase(),
-                      maxLines: 1,
-                      style: AppTextStyle.footnote
-                          .of(context, emphasized: true)
-                          .copyWith(
-                            color: foreground,
-                            letterSpacing: 0.04 * AppTextStyle.footnote.size,
-                          ),
+              // Upstream v0.9.7 turns the exit flag over when the country
+              // changes; this fork's badge carries the country code instead
+              // of a flag, so the code flips over the same way. The outbound
+              // IP above stays the card's big text.
+              child: AnimatedSwitcher(
+                duration: context.disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 450),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.center,
+                  children: [...previous, ?current],
+                ),
+                transitionBuilder: (child, animation) => AnimatedBuilder(
+                  animation: animation,
+                  builder: (_, child) => Opacity(
+                    opacity: animation.value.clamp(0.0, 1.0),
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.identity()
+                        ..setEntry(3, 2, 0.004)
+                        ..rotateY((1 - animation.value) * math.pi / 2),
+                      child: child,
                     ),
+                  ),
+                  child: child,
+                ),
+                child: code == null || code.isEmpty
+                    ? GlyphIcon(
+                        key: const ValueKey('unknown'),
+                        AppGlyphs.proxies,
+                        size: size * 0.42,
+                        color: foreground,
+                      )
+                    : Text(
+                        code.toUpperCase(),
+                        key: ValueKey(code.toUpperCase()),
+                        maxLines: 1,
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(
+                              color: foreground,
+                              letterSpacing:
+                                  0.04 * AppTextStyle.footnote.size,
+                            ),
+                      ),
+              ),
             ),
           ),
         ),

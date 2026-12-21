@@ -222,6 +222,21 @@ class AppLocalizationsRu extends AppLocalizations {
   String get update => 'Обновить';
 
   @override
+  String get updatingProfiles => 'Обновление профилей';
+
+  @override
+  String get testingDelay => 'Проверка задержки';
+
+  @override
+  String get profileResources => 'Ресурсы профилей';
+
+  @override
+  String get resourcesBasic => 'Основные';
+
+  @override
+  String get resourcesAdvanced => 'Расширенные';
+
+  @override
   String get add => 'Добавить';
 
   @override

@@ -220,6 +220,21 @@ class AppLocalizationsJa extends AppLocalizations {
   String get update => '更新';
 
   @override
+  String get updatingProfiles => 'プロファイルを更新中';
+
+  @override
+  String get testingDelay => '遅延をテスト中';
+
+  @override
+  String get profileResources => 'プロファイルリソース';
+
+  @override
+  String get resourcesBasic => '基本';
+
+  @override
+  String get resourcesAdvanced => '詳細';
+
+  @override
   String get add => '追加';
 
   @override

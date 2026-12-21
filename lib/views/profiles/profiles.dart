@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'add.dart';
 import 'edit.dart';
 import 'preview.dart';
+import 'resources.dart';
 
 double get _profileItemHeight {
   final measure = globalState.measure;
@@ -43,7 +44,11 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
     if (_isUpdating == true) {
       return;
     }
-    _isUpdating = true;
+    if (mounted) {
+      setState(() => _isUpdating = true);
+    } else {
+      _isUpdating = true;
+    }
     final appLocalizations = context.appLocalizations;
     final profilesAction = ref.read(profilesActionProvider.notifier);
     final List<UpdatingMessage> messages = [];
@@ -62,33 +67,56 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
     });
     await Future.wait(updateProfiles);
     dialogs.showFailures(messages);
-    _isUpdating = false;
+    if (mounted) {
+      setState(() => _isUpdating = false);
+    } else {
+      _isUpdating = false;
+    }
   }
 
-  List<IconButtonData> _buildActions(List<Profile> profiles) {
-    return profiles.isNotEmpty
-        ? [
-            IconButtonData(
-              glyph: AppGlyphs.sync,
-              onPressed: () {
-                _updateProfiles(profiles);
-              },
-              tooltip: context.appLocalizations.update,
-            ),
-            IconButtonData(
-              glyph: AppGlyphs.sort,
-              onPressed: () {
-                showNestedSheet(
-                  context,
-                  builder: (_) {
-                    return ReorderableProfilesSheet(profiles: profiles);
-                  },
-                );
-              },
-              tooltip: context.appLocalizations.profilesSort,
-            ),
-          ]
-        : [];
+  List<IconButtonData> _buildActions(List<Profile> profiles, bool mobile) {
+    final resources = IconButtonData(
+      glyph: AppGlyphs.resourceBox,
+      onPressed: () =>
+          BaseNavigator.push(context, const ProfileResourcesView()),
+      tooltip: context.appLocalizations.profileResources,
+    );
+    if (profiles.isEmpty) {
+      return [resources];
+    }
+    return [
+      // On mobile the list itself pulls to update (upstream v0.9.7).
+      if (!mobile)
+        IconButtonData(
+          glyph: AppGlyphs.sync,
+          onPressed: () => _updateProfiles(profiles),
+          tooltip: context.appLocalizations.update,
+        ),
+      IconButtonData(
+        glyph: AppGlyphs.sort,
+        onPressed: () {
+          showNestedSheet(
+            context,
+            builder: (_) {
+              return ReorderableProfilesSheet(profiles: profiles);
+            },
+          );
+        },
+        tooltip: context.appLocalizations.profilesSort,
+      ),
+      resources,
+    ];
+  }
+
+  Widget _addButton(bool isMobile) {
+    final appLocalizations = context.appLocalizations;
+    return AddProfileMenu(
+      builder: (open) => IconButton(
+        tooltip: appLocalizations.addProfile,
+        onPressed: open,
+        icon: GlyphIcon(isMobile ? AppGlyphs.add : AppGlyphs.addCircle),
+      ),
+    );
   }
 
   @override
@@ -100,21 +128,18 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
         final state = ref.watch(profilesStateProvider);
         final spacing = cardSpacingOf(context, ref.watch(viewModeProvider));
         final picker = widget.picker;
+        final isMobile =
+            getViewMode(MediaQuery.sizeOf(context).width) == ViewMode.mobile;
+        final refresh = !picker && state.profiles.isNotEmpty;
         return Scaffold(
-          isLoading: isLoading,
+          isLoading: isLoading || (!isMobile && _isUpdating),
           title: appLocalizations.profiles,
-          iconActions: picker ? const [] : _buildActions(state.profiles),
+          iconActions: picker
+              ? const []
+              : _buildActions(state.profiles, isMobile),
           actions: state.profiles.isEmpty || picker
               ? null
-              : [
-                  AddProfileMenu(
-                    builder: (open) => IconButton(
-                      tooltip: appLocalizations.addProfile,
-                      onPressed: open,
-                      icon: const GlyphIcon(AppGlyphs.addCircle),
-                    ),
-                  ),
-                ],
+              : [_addButton(isMobile)],
           body: NullStatusSwitcher(
             isEmpty: state.profiles.isEmpty,
             nullStatus: NullStatus(
@@ -134,7 +159,11 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
               profiles: state.profiles,
               currentProfileId: state.currentProfileId,
               spacing: spacing,
-              revealsSelected: !picker,
+              picker: picker,
+              refreshing: refresh && _isUpdating,
+              onRefresh: isMobile && refresh
+                  ? () => _updateProfiles(state.profiles)
+                  : null,
             ),
           ),
         );
@@ -148,13 +177,17 @@ class _ProfilesGrid extends ConsumerStatefulWidget {
     required this.profiles,
     required this.currentProfileId,
     required this.spacing,
-    required this.revealsSelected,
+    required this.picker,
+    required this.onRefresh,
+    required this.refreshing,
   });
 
   final List<Profile> profiles;
   final int? currentProfileId;
   final double spacing;
-  final bool revealsSelected;
+  final bool picker;
+  final Future<void> Function()? onRefresh;
+  final bool refreshing;
 
   @override
   ConsumerState<_ProfilesGrid> createState() => _ProfilesGridState();
@@ -168,7 +201,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_revealed ||
-        !widget.revealsSelected ||
+        widget.picker ||
         !PageActivityScope.isActiveOf(context)) {
       return;
     }
@@ -261,28 +294,38 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
     final profiles = widget.profiles;
     final grid = WidthBuilder(
       builder: (_, width) {
-        return GridView.builder(
+        return RefreshScrollView(
           key: profilesStoreKey,
-          controller: _controller,
+          controller: _controller!,
+          bounces: !widget.picker,
+          label: context.appLocalizations.update,
+          refreshingLabel: context.appLocalizations.updatingProfiles,
+          onArmed: HapticFeedback.selectionClick,
+          onRefresh: widget.onRefresh,
+          refreshing: widget.refreshing,
           padding: _padding,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: _columnsFor(width),
-            mainAxisSpacing: widget.spacing,
-            crossAxisSpacing: widget.spacing,
-            mainAxisExtent: _profileItemHeight,
+          semanticChildCount: profiles.length,
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: _columnsFor(width),
+              mainAxisSpacing: widget.spacing,
+              crossAxisSpacing: widget.spacing,
+              mainAxisExtent: _profileItemHeight,
+            ),
+            itemCount: profiles.length,
+            itemBuilder: (context, index) {
+              final profile = profiles[index];
+              return ProfileItem(
+                key: ValueKey(profile.id),
+                profile: profile,
+                groupValue: widget.currentProfileId,
+                onChanged: (profileId) {
+                  ref.read(currentProfileIdProvider.notifier).value =
+                      profileId;
+                },
+              );
+            },
           ),
-          itemCount: profiles.length,
-          itemBuilder: (context, index) {
-            final profile = profiles[index];
-            return ProfileItem(
-              key: ValueKey(profile.id),
-              profile: profile,
-              groupValue: widget.currentProfileId,
-              onChanged: (profileId) {
-                ref.read(currentProfileIdProvider.notifier).value = profileId;
-              },
-            );
-          },
         );
       },
     );

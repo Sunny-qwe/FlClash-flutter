@@ -219,6 +219,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get update => '更新';
 
   @override
+  String get updatingProfiles => '正在更新订阅';
+
+  @override
+  String get testingDelay => '正在测试延迟';
+
+  @override
+  String get profileResources => '配置资源';
+
+  @override
+  String get resourcesBasic => '基础';
+
+  @override
+  String get resourcesAdvanced => '进阶';
+
+  @override
   String get add => '添加';
 
   @override

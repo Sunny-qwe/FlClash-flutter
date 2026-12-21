@@ -197,23 +197,73 @@ class LiveStatusButton extends ConsumerWidget {
     final isSeparateCore = separateCore ?? coreLib == null;
     final statuses = watchLiveStatuses(ref, separateCore: isSeparateCore);
     final top = statuses.firstOrNull;
-    return FadeScaleBox(
-      alignment: Alignment.centerRight,
-      child: switch (top) {
-        null => const SizedBox.shrink(),
-        _ when _isRunningCore(top) => _RunningCoreButton(
-          key: const ValueKey(CoreStatus.connected),
-          onPressed: () => _open(context, separateCore: isSeparateCore),
-        ),
-        _ => _LiveStatusPill(
-          key: ValueKey(top.pillKind),
-          status: top,
-          count: statuses.where((it) => !_isRunningCore(it)).length,
-          onPressed: () => _open(context, separateCore: isSeparateCore),
-        ),
-      },
+    return _FocusHandOff(
+      leaving: top == null,
+      child: FadeScaleBox(
+        alignment: Alignment.centerRight,
+        child: switch (top) {
+          null => const SizedBox.shrink(),
+          _ when _isRunningCore(top) => _RunningCoreButton(
+            key: const ValueKey(CoreStatus.connected),
+            onPressed: () => _open(context, separateCore: isSeparateCore),
+          ),
+          _ => _LiveStatusPill(
+            key: ValueKey(top.pillKind),
+            status: top,
+            count: statuses.where((it) => !_isRunningCore(it)).length,
+            onPressed: () => _open(context, separateCore: isSeparateCore),
+          ),
+        },
+      ),
     );
   }
+}
+
+// A closing deck hands focus back to the button while it fades out, and once a
+// focused node unmounts Flutter picks whichever node held focus before it.
+// (Upstream v0.9.7.)
+class _FocusHandOff extends StatefulWidget {
+  const _FocusHandOff({required this.leaving, required this.child});
+
+  final bool leaving;
+  final Widget child;
+
+  @override
+  State<_FocusHandOff> createState() => _FocusHandOffState();
+}
+
+class _FocusHandOffState extends State<_FocusHandOff> {
+  final _node = FocusNode(canRequestFocus: false, skipTraversal: true);
+
+  @override
+  void didUpdateWidget(_FocusHandOff oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.leaving && !oldWidget.leaving) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handOff());
+    }
+  }
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  void _handOff() {
+    if (!mounted || !widget.leaving) return;
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused == null || !focused.ancestors.contains(_node)) return;
+    focused.nextFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: _node,
+    includeSemantics: false,
+    descendantsAreTraversable: !widget.leaving,
+    onFocusChange: (_) => _handOff(),
+    child: widget.child,
+  );
 }
 
 class _RunningCoreButton extends StatelessWidget {

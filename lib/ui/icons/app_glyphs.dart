@@ -130,6 +130,31 @@ abstract final class AppGlyphs {
     ], role: GlyphRole.detail),
   ]);
 
+  static const resourceBox = Glyph([
+    GlyphPolyline(
+      [
+        GlyphVertex(4, 11, 1),
+        GlyphVertex(20, 11, 1),
+        GlyphVertex(20, 19, 2.5),
+        GlyphVertex(4, 19, 2.5),
+      ],
+      closed: true,
+      role: GlyphRole.line,
+    ),
+    GlyphPolyline([
+      GlyphVertex(6.5, 11),
+      GlyphVertex(6.5, 8, 1),
+      GlyphVertex(11, 8, 1),
+      GlyphVertex(11, 11),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(13, 11),
+      GlyphVertex(13, 5, 1),
+      GlyphVertex(17.5, 5, 1),
+      GlyphVertex(17.5, 11),
+    ], role: GlyphRole.line),
+  ]);
+
   static const logs = Glyph([
     GlyphBox(3, 4.5, 21, 19.5, 3.5),
     GlyphPolyline([

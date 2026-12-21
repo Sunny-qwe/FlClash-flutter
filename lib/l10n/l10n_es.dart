@@ -222,6 +222,21 @@ class AppLocalizationsEs extends AppLocalizations {
   String get update => 'Actualizar';
 
   @override
+  String get updatingProfiles => 'Actualizando perfiles';
+
+  @override
+  String get testingDelay => 'Comprobando la latencia';
+
+  @override
+  String get profileResources => 'Recursos de perfil';
+
+  @override
+  String get resourcesBasic => 'Básicos';
+
+  @override
+  String get resourcesAdvanced => 'Avanzados';
+
+  @override
   String get add => 'Añadir';
 
   @override

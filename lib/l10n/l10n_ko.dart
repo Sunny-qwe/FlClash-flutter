@@ -219,6 +219,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get update => '업데이트';
 
   @override
+  String get updatingProfiles => '프로필 업데이트 중';
+
+  @override
+  String get testingDelay => '지연 시간 테스트 중';
+
+  @override
+  String get profileResources => '프로필 리소스';
+
+  @override
+  String get resourcesBasic => '기본';
+
+  @override
+  String get resourcesAdvanced => '고급';
+
+  @override
   String get add => '추가';
 
   @override
