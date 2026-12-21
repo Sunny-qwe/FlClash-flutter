@@ -462,8 +462,25 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
         : <String, dynamic>{};
     rawConfig['ntp'] = {...rawNtp, ...ntpOverride};
   }
-  if (appendSystemDns) {
-    rawConfig['dns']['append-system'] = true;
+  // Concord v0.1.1 removed dns.append-system: the host appends system://
+  // to nameserver itself, so a module replacing the list now drops it. A
+  // profile's own append-system: true keeps its old meaning.
+  final dnsConfig = rawConfig['dns'] as Map<String, dynamic>;
+  final profileAppendSystem = dnsConfig.remove('append-system') == true;
+  if (appendSystemDns || profileAppendSystem) {
+    final nameserver = dnsConfig['nameserver'];
+    final servers = switch (nameserver) {
+      final List list => List<dynamic>.from(list),
+      final String server => <dynamic>[server],
+      _ => <dynamic>[],
+    };
+    bool isSystem(Object? server) =>
+        server is String &&
+        (server.trim() == 'system' || server.trim() == 'system://');
+    if (!servers.any(isSystem)) {
+      servers.add('system://');
+    }
+    dnsConfig['nameserver'] = servers;
   }
   if (data.safeMode) {
     rawConfig['listeners'] = [];

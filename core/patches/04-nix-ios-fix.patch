@@ -25,7 +25,7 @@ index d81f8dcd..1bc5b14b 100644
 +exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/nix-0.31.3-ios", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
  
  [workspace.package]
- version = "0.1.0"
+ version = "0.1.1"
 @@ -350,5 +350,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
