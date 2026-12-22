@@ -1,7 +1,16 @@
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index e7deb234..a4d87a42 100644
+index e7deb234..d0e059d1 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
+@@ -46,7 +46,7 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+     let Some(mut r) = f.sub("reality-opts")? else {
+         return Ok(None);
+     };
+-    let out = RealityOpts {
++    let mut out = RealityOpts {
+         public_key: r.req_string("public-key")?,
+         short_id: r.string("short-id")?,
+         support_x25519_mlkem768: r.boolean("support-x25519mlkem768")?,
 @@ -57,6 +57,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
          if key.map(|k| k.len()) != Ok(32) {
              return Err(Fail::Hard(ConfigError::new("invalid REALITY public key")));
