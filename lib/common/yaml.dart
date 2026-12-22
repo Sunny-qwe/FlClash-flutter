@@ -18,8 +18,30 @@ class Yaml {
 
 final yaml = Yaml();
 
+final _unquotedShortId = RegExp(
+  r'''((?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)(?:short-id|"short-id"|'short-id')[ \t]*:[ \t]*)([A-Za-z0-9_+.\-]+)([ \t]*(?=$|\r|\n|,|}|\]|#))''',
+  multiLine: true,
+);
+
+/// Keeps unquoted `short-id` scalars as strings when parsed by `package:yaml`,
+/// matching Concord's `yaml.rs` rule (otherwise `01234567` becomes `1234567`
+/// with its leading zero stripped and `1e5` becomes `100000.0`).
+String quoteUnquotedShortIds(String content) {
+  if (!content.contains('short-id')) return content;
+  return content.replaceAllMapped(_unquotedShortId, (match) {
+    final prefix = match.group(1)!;
+    final value = match.group(2)!;
+    final suffix = match.group(3)!;
+    if (value == 'null' || value == 'Null' || value == 'NULL' || value == '~') {
+      return match.group(0)!;
+    }
+    return '$prefix"$value"$suffix';
+  });
+}
+
 /// Applies `<<` merge keys as mihomo does; package:yaml keeps them as keys.
-Object? loadPlainYaml(String content) => _plainYaml(loadYaml(content));
+Object? loadPlainYaml(String content) =>
+    _plainYaml(loadYaml(quoteUnquotedShortIds(content)));
 
 /// The `mitm.hostname` entries of a built config map (an overlay or a
 /// parsed profile), as strings. Empty when the section or the list is

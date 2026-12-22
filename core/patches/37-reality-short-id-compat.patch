@@ -1,0 +1,73 @@
+diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
+index e7deb234..a4d87a42 100644
+--- a/crates/config/src/proxy/parse/tls.rs
++++ b/crates/config/src/proxy/parse/tls.rs
+@@ -57,6 +57,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+         if key.map(|k| k.len()) != Ok(32) {
+             return Err(Fail::Hard(ConfigError::new("invalid REALITY public key")));
+         }
++        let mut short_id = out.short_id.trim();
++        if let Some(rest) = short_id
++            .strip_prefix("0x")
++            .or_else(|| short_id.strip_prefix("0X"))
++            && !rest.is_empty()
++            && rest.bytes().all(|b| b.is_ascii_hexdigit())
++        {
++            short_id = rest;
++        }
++        out.short_id = if short_id.len() < 16
++            && !short_id.len().is_multiple_of(2)
++            && short_id.bytes().all(|b| b.is_ascii_hexdigit())
++        {
++            format!("0{short_id}")
++        } else {
++            short_id.to_string()
++        };
+         let hex_ok = out.short_id.len().is_multiple_of(2)
+             && out.short_id.len() <= 16
+             && out.short_id.bytes().all(|b| b.is_ascii_hexdigit());
+@@ -279,4 +296,44 @@ mod reality_compat_tests {
+         };
+         assert!(!vless.tls.enabled);
+     }
++
++    #[test]
++    fn reality_short_id_normalizes_whitespace_prefix_and_odd_hex() {
++        for (raw_sid, expected) in [
++            (" 0123abcd ", "0123abcd"),
++            ("0x0123abcd", "0123abcd"),
++            ("0Xab", "ab"),
++            ("1234567", "01234567"),
++            ("0", "00"),
++            ("abc", "0abc"),
++            ("", ""),
++        ] {
++            let raw = json!({
++                "name": "sid-compat",
++                "type": "vless",
++                "server": "198.51.100.1",
++                "port": 443,
++                "uuid": "11111111-2222-3333-4444-555555555555",
++                "servername": "dl.google.com",
++                "client-fingerprint": "chrome",
++                "reality-opts": {
++                    "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
++                    "short-id": raw_sid,
++                },
++            });
++            let ProxyParse::Ok(def) =
++                parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap()
++            else {
++                panic!("expected parsed vless proxy for {raw_sid:?}");
++            };
++            let ProxyKind::Vless(vless) = def.kind else {
++                panic!("expected vless kind");
++            };
++            assert_eq!(
++                vless.tls.reality.unwrap().short_id,
++                expected,
++                "raw_sid={raw_sid:?}"
++            );
++        }
++    }
+ }

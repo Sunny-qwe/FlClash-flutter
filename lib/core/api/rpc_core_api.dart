@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:path/path.dart' as p;
 
 import 'core_api.dart';
 import 'core_client.dart';
@@ -81,8 +82,16 @@ JsonMap composeRecipeOf(String profilePath, JsonMap overlay) => {
 /// [CoreApi] over a JSON-RPC session.
 final class RpcCoreApi implements CoreApi {
   final CoreClient client;
+  String? _home;
 
   RpcCoreApi(this.client);
+
+  String get _defaultConfigPath {
+    final home = _home;
+    return home == null || home.isEmpty
+        ? 'config.yaml'
+        : p.join(home, 'config.yaml');
+  }
 
   Future<T> _call<T>(
     String method,
@@ -120,6 +129,7 @@ final class RpcCoreApi implements CoreApi {
 
   @override
   Future<void> init({required String home, int? sdkInt}) {
+    _home = home;
     return _command('core.init', params: {'home': home, 'sdkInt': ?sdkInt});
   }
 
@@ -240,12 +250,12 @@ final class RpcCoreApi implements CoreApi {
       },
       (null, final overlay?) => {
         'compose': {
-          'compose': composeRecipeOf('config.yaml', overlay),
+          'compose': composeRecipeOf(_defaultConfigPath, overlay),
           ...setup,
         },
       },
       (null, null) => {
-        'whole': {'path': 'config.yaml', ...setup},
+        'whole': {'path': _defaultConfigPath, ...setup},
       },
     };
     return _call(

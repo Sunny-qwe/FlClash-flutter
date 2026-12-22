@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/core/api/core_api.dart';
 import 'package:fl_clash/core/api/core_client.dart';
 import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/core/api/errors.dart';
@@ -127,6 +128,10 @@ void main() {
             'next': 3,
             'unmatched': [2],
           });
+        case 'core.init':
+          channel.answer(message['id'], {});
+        case 'config.apply':
+          channel.answer(message['id'], {'warnings': <Object?>[]});
         case 'mitm.body':
           channel.fail(message['id'], {
             'code': -32000,
@@ -315,6 +320,31 @@ void main() {
       containsPair('changesOnly', true),
     );
     await subscription.cancel();
+  });
+
+  test('applyConfig resolves null profilePath against core.init home', () async {
+    await api.init(home: '/app-home');
+    await api.applyConfig(options: const CoreOptionsArg(testUrl: 'http://t'));
+    final wholeParams =
+        channel.lastCall('config.apply')['params']! as Map<String, Object?>;
+    final wholeSource = wholeParams['source']! as Map<String, Object?>;
+    final whole = wholeSource['whole']! as Map<String, Object?>;
+    expect(whole['path'], '/app-home${Platform.pathSeparator}config.yaml');
+
+    await api.applyConfig(
+      overlay: const {'mode': 'rule'},
+      options: const CoreOptionsArg(testUrl: 'http://t'),
+    );
+    final composeParams =
+        channel.lastCall('config.apply')['params']! as Map<String, Object?>;
+    final composeSource = composeParams['source']! as Map<String, Object?>;
+    final compose = composeSource['compose']! as Map<String, Object?>;
+    final recipe = compose['compose']! as Map<String, Object?>;
+    final recipeSource = recipe['source']! as Map<String, Object?>;
+    expect(
+      recipeSource['path'],
+      '/app-home${Platform.pathSeparator}config.yaml',
+    );
   });
 }
 

@@ -112,4 +112,32 @@ rules:
       expect(overlayOfBuiltConfig('- just\n- a\n- list'), isEmpty);
     });
   });
+
+  group('quoteUnquotedShortIds', () {
+    test('keeps unquoted REALITY short-id scalars as strings', () {
+      const yaml = '''
+proxies:
+  - name: a
+    reality-opts:
+      short-id: 01234567
+  - name: b
+    reality-opts:
+      short-id: 00
+  - {name: c, reality-opts: {public-key: k, short-id: 1e5}}
+  - name: d
+    reality-opts:
+      short-id: null
+''';
+      final parsed = loadPlainYaml(yaml) as Map<String, Object?>;
+      final proxies = parsed['proxies'] as List<Object?>;
+      final a = (proxies[0] as Map)['reality-opts'] as Map;
+      final b = (proxies[1] as Map)['reality-opts'] as Map;
+      final c = (proxies[2] as Map)['reality-opts'] as Map;
+      final d = (proxies[3] as Map)['reality-opts'] as Map;
+      expect(a['short-id'], '01234567');
+      expect(b['short-id'], '00');
+      expect(c['short-id'], '1e5');
+      expect(d['short-id'], isNull);
+    });
+  });
 }
