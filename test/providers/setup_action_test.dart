@@ -2423,6 +2423,14 @@ void main() {
       await setupAction.applyProfile();
       expect(pushed, hasLength(1));
 
+      // Unchanged md5 must still rematerialize a missing config.yaml
+      // (v0.1.80 wrote it only inside the apply, so this launch path
+      // kept "file not found: config.yaml").
+      await configFile.delete();
+      await setupAction.applyProfile();
+      expect(pushed, hasLength(1));
+      expect(await configFile.readAsString(), contains('mixed-port'));
+
       digest = 'second';
       await setupAction.applyProfile();
       expect(pushed, hasLength(2));

@@ -431,7 +431,14 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // with a forked CA (Swift 251 mirrorCAFiles at
     // TunnelManager.start:603; MuYu syncIOSSharedFiles at
     // setupConfig). Best-effort: a mirror failure only logs.
-    await mirrorMitmCAFiles();
+    try {
+      await mirrorMitmCAFiles();
+    } catch (error) {
+      commonPrint.log(
+        'mirror MITM CA: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
     // A sync that could not be built must not run with empty file lists:
     // the Runner sweeps what no module names, so an empty list would
     // delete every module text from the App Group and the extension Core
@@ -537,7 +544,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
         clearProfile: clearProfile,
       );
       final syncError =
-          await service?.syncStateJson(json.encode(jsonMap)) ?? '';
+          await service?.syncStateJson(json.encode(jsonSafe(jsonMap))) ?? '';
       if (syncError.isNotEmpty) {
         commonPrint.log(
           'sync shared state failed: $syncError',
@@ -1498,6 +1505,20 @@ class SetupAction extends _$SetupAction with ServiceListener {
     };
     final yamlString = realProfile?.yaml ?? '';
     final yamlMd5 = realProfile?.md5 ?? '';
+    // Materialize config.yaml before anything that can return or throw
+    // (md5-unchanged early return, extension sync): the null-profile
+    // apply and the proxies preview read it whole, and v0.1.80 wrote it
+    // only inside the apply, so an unchanged-md5 launch with the file
+    // missing (v0.1.79 never wrote it) stayed "file not found:
+    // config.yaml" with empty proxies. A failed build (empty yaml)
+    // keeps the last-good file instead of truncating it.
+    if (yamlString.isNotEmpty) {
+      final configFilePath = await appPath.configFilePath;
+      await File(configFilePath).writeAsStringAtomically(yamlString);
+      commonPrint.log(
+        'config.yaml materialized: ${yamlString.length} chars',
+      );
+    }
     // The module files travel with the config: the extension Core reads
     // them out of the App Group when it applies this config, so they must
     // already be there. A file the sync cannot build leaves the previous
@@ -1564,13 +1585,6 @@ class SetupAction extends _$SetupAction with ServiceListener {
     await globalState.loadingRun(
       () async {
         try {
-          // Always materialize config.yaml: the null-profile apply and
-          // the proxies preview read it whole, and a base-only setup
-          // left it missing ("file not found: config.yaml").
-          {
-            final configFilePath = await appPath.configFilePath;
-            await File(configFilePath).writeAsStringAtomically(yamlString);
-          }
           final profileId = profile?.id;
           if (profileId != null) {
             // A Core that ran elevated may have left these root-owned; it
