@@ -20,6 +20,7 @@ export 'input_entries.dart';
 export 'input_limits.dart';
 export 'iterable.dart';
 export 'javascript.dart';
+export 'json_safe.dart';
 export 'keyboard.dart';
 export 'l10n_labels.dart';
 export 'layout.dart';

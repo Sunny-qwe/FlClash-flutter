@@ -1564,7 +1564,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
     await globalState.loadingRun(
       () async {
         try {
-          if (setupParams.base == null) {
+          // Always materialize config.yaml: the null-profile apply and
+          // the proxies preview read it whole, and a base-only setup
+          // left it missing ("file not found: config.yaml").
+          if (yamlString.isNotEmpty) {
             final configFilePath = await appPath.configFilePath;
             await File(configFilePath).writeAsStringAtomically(yamlString);
           }

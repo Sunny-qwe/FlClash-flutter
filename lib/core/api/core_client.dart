@@ -327,7 +327,7 @@ final class CoreClient {
     final queued = _sendTail;
     final large = _encodesToAtLeast(message, coreOffloadBytes);
     if (queued == null && !large) {
-      _channel.send(_encoder.convert(message));
+      _channel.send(_encoder.convert(jsonSafe(message)));
       return;
     }
     late final Future<void> sent;
@@ -335,7 +335,7 @@ final class CoreClient {
         .then((_) async {
           final frame = large
               ? await _encodeOffIsolate(message)
-              : _encoder.convert(message);
+              : _encoder.convert(jsonSafe(message));
           if (_closed || !(isWanted?.call() ?? true)) {
             return;
           }
@@ -352,7 +352,7 @@ final class CoreClient {
 
   /// Static, so the closure carries only [message] to the isolate.
   static Future<List<int>> _encodeOffIsolate(Map<String, Object?> message) =>
-      Isolate.run(() => _encoder.convert(message));
+      Isolate.run(() => _encoder.convert(jsonSafe(message)));
 
   void _notify(String method, Map<String, Object?> params) {
     if (_closed) {

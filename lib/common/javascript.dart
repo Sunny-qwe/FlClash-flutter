@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/exception.dart';
+import 'package:fl_clash/common/json_safe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/plugins/app.dart' show evaluateIosScript;
@@ -35,7 +36,7 @@ Future<Map<String, dynamic>> handleEvaluate(
   try {
     result = await scriptEvaluator(
       script: scriptContent,
-      config: json.encode(config),
+      config: json.encode(jsonSafe(config)),
     );
   } on MessageException {
     rethrow;
@@ -62,10 +63,10 @@ Future<ClashConfig> evaluateOutbounds(
   return compute(_outboundsOf, result);
 }
 
-String _encodeConfig(Map<String, dynamic> config) => json.encode({
+String _encodeConfig(Map<String, dynamic> config) => json.encode(jsonSafe({
   ...config,
   'proxy-providers': config['proxy-providers'] ?? {},
-});
+}));
 
 ClashConfig _outboundsOf(String result) {
   final config = _decodeConfig(result);
