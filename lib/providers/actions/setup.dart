@@ -1514,11 +1514,21 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // the empty config (fail-closed: the Core must not keep serving
     // the previous profile), just earlier than v0.1.80 did.
     if (yamlString.isNotEmpty || profileFailed) {
-      final configFilePath = await appPath.configFilePath;
-      await File(configFilePath).writeAsStringAtomically(yamlString);
-      commonPrint.log(
-        'config.yaml materialized: ${yamlString.length} chars',
-      );
+      try {
+        final configFilePath = await appPath.configFilePath;
+        await File(configFilePath).writeAsStringAtomically(yamlString);
+        commonPrint.log(
+          'config.yaml materialized: ${yamlString.length} chars',
+        );
+      } catch (error) {
+        // Same verdict the in-apply write gave: setup failed, the
+        // Core is never called with a config file it cannot read.
+        commonPrint.log(
+          'config.yaml write failed: ${compactError(error)}',
+          logLevel: LogLevel.error,
+        );
+        return _SetupTaskResult.failed;
+      }
     }
     // The module files travel with the config: the extension Core reads
     // them out of the App Group when it applies this config, so they must
