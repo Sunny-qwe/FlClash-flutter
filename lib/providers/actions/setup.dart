@@ -1510,9 +1510,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
     // apply and the proxies preview read it whole, and v0.1.80 wrote it
     // only inside the apply, so an unchanged-md5 launch with the file
     // missing (v0.1.79 never wrote it) stayed "file not found:
-    // config.yaml" with empty proxies. A failed build (empty yaml)
-    // keeps the last-good file instead of truncating it.
-    if (yamlString.isNotEmpty) {
+    // config.yaml" with empty proxies. A failed build still writes
+    // the empty config (fail-closed: the Core must not keep serving
+    // the previous profile), just earlier than v0.1.80 did.
+    if (yamlString.isNotEmpty || profileFailed) {
       final configFilePath = await appPath.configFilePath;
       await File(configFilePath).writeAsStringAtomically(yamlString);
       commonPrint.log(
