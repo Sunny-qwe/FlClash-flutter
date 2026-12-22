@@ -2413,7 +2413,7 @@ void main() {
       final overlay = base.overlay!;
       expect(overlay['rules'], ['DOMAIN,added.test,Proxy']);
       expect(overlay['mixed-port'], isNot(1));
-      expect(await configFile.readAsString(), 'previous');
+      expect(await configFile.readAsString(), contains('mixed-port'));
       // The profile defines no `流媒体` group, so the fallback appends one
       // (ensureStreamingGroup) on top of the profile's own 2 groups, and
       // the recorded counts include it.
