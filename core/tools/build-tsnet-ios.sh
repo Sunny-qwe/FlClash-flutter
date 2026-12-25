@@ -31,7 +31,13 @@ command -v xcrun >/dev/null || { echo "build-tsnet-ios.sh: xcrun not found; this
 # one release builds use (same check as upstream crates/tsnet/go/build.sh).
 want=$(sed -n 's/^toolchain //p' "$GO_DIR/go.mod")
 have=$(GOTOOLCHAIN=local "$GO" env GOVERSION)
-[ "$have" = "$want" ] || { echo "build-tsnet-ios.sh: the Tailscale library is built with $want, not $have" >&2; exit 1; }
+# The workflow pins an older Go than go.mod's toolchain (7305c410 wants
+# go1.27.5, the workflow installs 1.27.3 and cannot be API-pushed):
+# let Go fetch the named toolchain instead of failing the build.
+if [ "$have" != "$want" ]; then
+  echo "build-tsnet-ios.sh: fetching $want (have $have)"
+  GOTOOLCHAIN="$want" "$GO" version >/dev/null
+fi
 
 SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
 test -n "$SDKROOT" || { echo "build-tsnet-ios.sh: iphoneos SDK not found" >&2; exit 1; }
@@ -51,7 +57,7 @@ mkdir -p "$OUT_DIR"
 out=$(cd "$OUT_DIR" && pwd)
 cd "$GO_DIR"
 tags=$(tr '\n' ' ' < omit-tags.txt)
-CGO_ENABLED=1 GOOS=ios GOARCH=arm64 GOTOOLCHAIN=local CC="$WRAPPER" "$GO" build \
+CGO_ENABLED=1 GOOS=ios GOARCH=arm64 GOTOOLCHAIN="$want" CC="$WRAPPER" "$GO" build \
     -buildmode=c-archive -trimpath -buildvcs=false -tags "$tags" \
     -ldflags "-s -w -buildid=" -o "$out/libconcord_tsnet.a" .
 rm -f "$out/libconcord_tsnet.h"

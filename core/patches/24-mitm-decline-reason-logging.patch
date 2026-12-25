@@ -244,8 +244,7 @@ index e3e0376b..84534ae3 100644
          let Some(slot) = core.enter_session(&host_of(flow)) else {
              return declined(peeker);
          };
--        let session = Session::new(core.clone(), Scheme::Http, host_of(flow), flow.clone());
-+        let session = Session::new(core.clone(), Scheme::Http, host, flow.clone());
+         let session = Session::new(core.clone(), Scheme::Http, host_of(flow), flow.clone());
          let io = peeker.into_replay();
          Offer::Serve(Box::pin(async move {
              let _slot = slot;

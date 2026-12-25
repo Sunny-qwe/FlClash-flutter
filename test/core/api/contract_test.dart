@@ -93,7 +93,6 @@ final Map<String, _Call> _calls = {
   'config.general': (api) => api.general(),
   'config.validate': (api) => api.validateConfig('/p.yaml'),
   'config.decrypt': (api) => api.decryptConfig('/p.yaml', 'key'),
-  ),
   'profile.inspect': (api) => api.inspectProfile('/p.yaml'),
   'proxy.groups': (api) => api.proxyGroups(),
   'proxy.watch': (api) => _first(api.watchProxies()),
