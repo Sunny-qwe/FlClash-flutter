@@ -78,7 +78,7 @@ index 88f1c640..4f591003 100644
                  None if reader.def.format == ModuleFormat::QuantumultX => {
                      reader.ignore(number, IgnoreReason::Unreadable, None)
                  }
-@@ -760,3 +792,46 @@ mod tests {
+@@ -760,3 +792,48 @@ mod tests {
          );
      }
  }
@@ -108,13 +108,15 @@ index 88f1c640..4f591003 100644
 +        let env = Environment {
 +            system: String::new(),
 +            language: String::new(),
++            system_version: String::new(),
 +        };
 +        let input = ModuleInput {
 +            arguments: &args,
 +            attachments: &attach,
 +            environment: &env,
++            limit: super::ModuleLimit::default(),
 +        };
-+        let def = read_module(text, &input);
++        let def = read_module(text, &input).expect("module reads");
 +        assert_eq!(def.format, ModuleFormat::QuantumultX);
 +        assert_eq!(def.lists.url_rewrite.len(), 1);
 +        assert_eq!(def.lists.hostname.len(), 1);
