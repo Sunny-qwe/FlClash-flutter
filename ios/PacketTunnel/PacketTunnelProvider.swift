@@ -37,12 +37,11 @@ import UserNotifications
 //      callback, on a core thread; all state lives on `coreQueue`.
 //   3. core.hello (protocol 1, concord-proto PROTOCOL_VERSION),
 //      core.init {"home": <app-group dir>},
-//      config.apply {"source": {"compose": {"compose":
-//                      {"source": {"path": <staged tunnel-profile.yaml>,
-//                                  "inbounds": false, "system": false},
-//                       "patch": <built config as compose entries>},
-//                      "selection": …, "options": …}}}
-//      (concord 597a1daa; TunnelBootSetup.applyParams builds it),
+//      config.apply {"source": {"whole": {"path": <assembled
+//                      tunnel-assembled.yaml>, "selection": …,
+//                      "options": …}}}
+//      (concord 7305c410 removed recipes; TunnelBootSetup.assemble
+//      makes the whole file, applyParams builds the params),
 //      engine.start.
 //   4. Configure the tunnel interface (NEPacketTunnelNetworkSettings)
 //      from tunnel.json / defaults FIRST (MuYu's order: the utun
@@ -1066,10 +1065,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// The `ca-fingerprint` the applied overlay pins, if it carries a
     /// mitm section at all.
-    private func overlayMitmFingerprint(_ applyParams: [String: Any]) -> String? {
-        let mitm = TunnelBootSetup.applyPatch(applyParams).first {
-            ($0["op"] as? String) == "replace" && ($0["path"] as? String) == "/mitm"
-        }?["value"] as? [String: Any]
+    private func overlayMitmFingerprint(_ overlay: [String: Any]?) -> String? {
+        let mitm = overlay?["mitm"] as? [String: Any]
         return mitm?["ca-fingerprint"] as? String
     }
 
@@ -1422,6 +1419,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             source: "staged")
     }
 
+    /// The setup overlay staged beside the profile, for rebuilding
+    /// the assembled file a forwarded apply names.
+    private func stagedSetupOverlay(container: URL?) -> [String: Any]? {
+        guard let container,
+              let data = try? Data(contentsOf: container.appendingPathComponent(tunnelProfileSetupFileName)),
+              let setup = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return TunnelBootSetup(setup: setup).overlay
+    }
+
     private func bootCore(
         context: UnsafeMutableRawPointer,
         configURL: URL,
@@ -1495,16 +1502,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // legacy mitm.json capture flag into the options only when
         // present, keeping Flutter's forwarded options otherwise.
         let legacyCapture = (readSharedJSON(name: mitmFileName)?["capture"] as? Bool)
-        let applyParams = TunnelBootSetup.mergeLegacyIntoApplyParams(
-            TunnelBootSetup.applyParams(
-                configURL: configURL,
-                overlay: profileOverlay,
-                selection: selection,
-                options: bootOptions,
-                homePath: container.path),
-            legacyOverlay: buildApplyOverlay(),
-            capture: legacyCapture)
-        let overlay = TunnelBootSetup.overlayFromPatch(applyParams)
+        // Concord 7305c410 removed recipes: assemble the whole config
+        // here (Dart's built overlay + legacy fragments) and apply
+        // the file whole. No overlay forwarded: the staged profile
+        // applies as-is.
+        let assembled = TunnelBootSetup.assemble(
+            overlay: profileOverlay,
+            legacy: buildApplyOverlay(),
+            homePath: container.path)
+        var applyURL = configURL
+        if !assembled.isEmpty {
+            applyURL = try TunnelBootSetup.writeAssembled(assembled, in: container)
+        }
+        var applyOptions = bootOptions
+        if let legacyCapture {
+            var options = applyOptions ?? [:]
+            options["mitmCapture"] = legacyCapture
+            applyOptions = options
+        }
+        let applyParams = TunnelBootSetup.applyParams(
+            configURL: applyURL,
+            selection: selection,
+            options: applyOptions)
+        let overlay = assembled.isEmpty ? profileOverlay : assembled
         do {
             _ = try await sendCoreRequest(method: "config.apply", params: applyParams, timeoutSeconds: 60)
             appendStartupStep("config.apply: ok")
@@ -1518,14 +1538,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // missing/invalid), which is otherwise indistinguishable in
         // the log from a hostname-list problem. Best-effort: a failed
         // query only records itself, never fails the tunnel.
-        appendStartupStep("mitm.ca: overlay=\(Self.fingerprintPrefix(overlayMitmFingerprint(applyParams))), ext=\(await extensionCaFingerprintPrefix())")
+        appendStartupStep("mitm.ca: overlay=\(Self.fingerprintPrefix(overlayMitmFingerprint(overlay))), ext=\(await extensionCaFingerprintPrefix())")
         // The rest of the authority the applied params carry, from the
         // final params themselves (after the legacy merge): enable /
         // decrypt-tls / hostname exclusions and order / the
         // mitmTrustedCa option. Matching CA fingerprints with no
         // decryption leaves exactly these gates, and none of them is
         // visible from the app side.
-        appendStartupStep("mitm.overlay: \(TunnelBootSetup.mitmApplySummary(applyParams))")
+        appendStartupStep("mitm.overlay: \(TunnelBootSetup.mitmApplySummary(overlay: overlay, options: applyOptions))")
         do {
             _ = try await sendCoreRequest(method: "engine.start", params: [:], timeoutSeconds: 60)
             appendStartupStep("engine.start: ok")
@@ -2084,15 +2104,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let appGroupPath = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID)?.path
         request = TunnelBootSetup.sanitizeForwardedRequest(request, homePath: appGroupPath)
-        // A config.apply carrying no overlay patch of its own gets the
-        // legacy MITM + DNS fragments merged into its compose patch,
-        // and the mitm.json capture flag into its options. A request
-        // that already carries a patch keeps it.
+        // A forwarded whole-file apply names the assembled file in
+        // the app sandbox; rebuild it in the App Group from the
+        // staged setup overlay plus the legacy MITM + DNS fragments,
+        // and fold the mitm.json capture flag into its options.
         if (request["method"] as? String) == "config.apply" {
+            let container = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: appGroupID)
             request = TunnelBootSetup.mergeLegacyOverlay(
                 request,
-                overlay: buildApplyOverlay(),
-                capture: readSharedJSON(name: mitmFileName)?["capture"] as? Bool)
+                stagedOverlay: stagedSetupOverlay(container: container),
+                legacy: buildApplyOverlay(),
+                capture: readSharedJSON(name: mitmFileName)?["capture"] as? Bool,
+                container: container)
         }
         // delay.run is a stream, not a plain request: forward it, then
         // register the accumulator on the sub it returns so its Result /
@@ -3479,8 +3503,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             plan = try await mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
                 guard self.session != 0, self.channelTunFingerprint != nil, !self.isStopping else { return nil }
                 let method = request["method"] as? String ?? ""
-                let overlay = (request["params"] as? [String: Any])
-                    .map { TunnelBootSetup.overlayFromPatch($0) }
+                // A forwarded whole-file apply carries no overlay;
+                // the TUN triple reads from the staged setup overlay
+                // the assembled file was rebuilt from.
+                let overlay: [String: Any]? = method == "config.apply"
+                    ? stagedSetupOverlay(
+                        container: FileManager.default.containerURL(
+                            forSecurityApplicationGroupIdentifier: appGroupID))
+                    : nil
                 let patchParams = method == "config.patch" ? (request["params"] as? [String: Any]) : nil
                 let fingerprint = self.tunTripleFingerprint(overlay: overlay, patchParams: patchParams)
                 guard fingerprint != self.channelTunFingerprint else { return nil }

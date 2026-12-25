@@ -1,21 +1,32 @@
+From bba2f20cd754b2cf6fa72a2b5f0fa2f42c955537 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:18 +0000
+Subject: [PATCH] patch 27-mitm-address-sni-backfill.patch
+
+---
+ crates/api/src/control.rs       |  2 +-
+ crates/mitm/src/engine.rs       | 35 ++++++++++++---
+ crates/mitm/src/engine_tests.rs | 75 +++++++++++++++++++++++++++++++++
+ 3 files changed, 105 insertions(+), 7 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 0c9791bb..107a15cf 100644
+index d0aa8ccf..eb361e0d 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "b7828ab3";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-26";
 +const PATCHES: &str = "01-27";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 2c75e77e..1fc29829 100644
+index 48f1144d..5d28ed6b 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -129,6 +129,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -152,6 +152,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -46,7 +57,7 @@ index 2c75e77e..1fc29829 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -446,17 +470,16 @@ impl MitmEngine {
+@@ -464,17 +488,16 @@ impl MitmEngine {
              return declined(peeker);
          };
          let mut flow = flow.clone();
@@ -70,7 +81,7 @@ index 2c75e77e..1fc29829 100644
              );
              return declined(peeker);
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 6545cdfe..62fc2a7c 100644
+index fe07ce2c..41edd847 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
@@ -81,7 +92,7 @@ index 6545cdfe..62fc2a7c 100644
  use crate::testing::{
      Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
      flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
-@@ -1050,6 +1051,80 @@ async fn reads_the_server_name_when_only_the_address_is_known() {
+@@ -1051,6 +1052,80 @@ async fn reads_the_server_name_when_only_the_address_is_known() {
      assert_eq!(declined(&rig, unlisted, &wire).await, wire);
  }
  
@@ -162,3 +173,6 @@ index 6545cdfe..62fc2a7c 100644
  #[tokio::test]
  async fn marks_and_keeps_what_decrypting_a_client_refused() {
      let (_server, rig) = decrypting_rig().await;
+-- 
+2.43.0
+

@@ -1,21 +1,36 @@
+From 78fe010b1ad1a8fa6d777fda714a14b7243d67f9 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:18 +0000
+Subject: [PATCH] patch 25-mitm-host-backfill-and-upstream.patch
+
+---
+ crates/api/src/control.rs     |  2 +-
+ crates/dns/src/engine.rs      | 28 ++++++++++++++++++++++++++++
+ crates/dns/src/enhance.rs     |  2 +-
+ crates/dns/src/tests/mod.rs   | 26 ++++++++++++++++++++++++++
+ crates/mitm/src/engine.rs     |  5 +++++
+ crates/tunnel/src/flow.rs     |  3 +++
+ crates/tunnel/src/upstream.rs | 16 +++++++++++++++-
+ 7 files changed, 79 insertions(+), 3 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 8685ef0f..b3a5e1ae 100644
+index 90b7eef2..c6333249 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "b7828ab3";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-24";
 +const PATCHES: &str = "01-25";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 1ad3d21f..b739b957 100644
+index 0438375d..0a488a00 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -351,6 +351,34 @@ impl Resolver {
+@@ -341,6 +341,34 @@ impl Resolver {
          version: IpVersion,
          initiator: Initiator,
          view: &Scope,
@@ -51,10 +66,10 @@ index 1ad3d21f..b739b957 100644
          if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
              return Err(CoreError::Ipv6Disabled.into());
 diff --git a/crates/dns/src/enhance.rs b/crates/dns/src/enhance.rs
-index e07f2eb6..ba3eb677 100644
+index c7f6c5da..ebfc2f92 100644
 --- a/crates/dns/src/enhance.rs
 +++ b/crates/dns/src/enhance.rs
-@@ -63,7 +63,7 @@ impl Enhancer {
+@@ -67,7 +67,7 @@ impl Enhancer {
          self.insert_mappings([ip], host, query);
      }
  
@@ -64,11 +79,11 @@ index e07f2eb6..ba3eb677 100644
          ips: impl IntoIterator<Item = IpAddr>,
          host: &str,
 diff --git a/crates/dns/src/tests/mod.rs b/crates/dns/src/tests/mod.rs
-index a95bd460..fa98339e 100644
+index fdadd777..b9ee4c3b 100644
 --- a/crates/dns/src/tests/mod.rs
 +++ b/crates/dns/src/tests/mod.rs
-@@ -1200,6 +1200,32 @@ async fn redir_host_remembers_answers_and_hosts_answer_the_server_path() {
-     assert_eq!(server.hits(), 1);
+@@ -1265,6 +1265,32 @@ async fn a_disabled_fake_ip_mapping_forgets_answers_but_not_hosts() {
+     }
  }
  
 +#[tokio::test]
@@ -101,10 +116,10 @@ index a95bd460..fa98339e 100644
  async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
      let big: Handler = Arc::new(|req: &Message| {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index d1a7d5ec..273f4a29 100644
+index 84534ae3..11ea22a9 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -520,6 +520,11 @@ impl MitmEngine {
+@@ -538,6 +538,11 @@ impl MitmEngine {
          match accepted {
              Ok(Ok(tls)) => {
                  session.decrypted();
@@ -117,24 +132,24 @@ index d1a7d5ec..273f4a29 100644
                  let retired = ca.retired().clone();
                  return Offer::Serve(Box::pin(async move {
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index d1300b30..1d1fd5b4 100644
+index 72af09e0..6694b08e 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
-@@ -342,6 +342,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
-             } else {
-                 dns.hosts().search(&host, false)
-             };
-+            if !is_fake && flow.port == 443 {
+@@ -335,6 +335,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
+     if let (true, None, Some(ip)) = (dns.mapping_enabled(), &flow.host, flow.dst_ip) {
+         if let Some((host, query)) = dns.find_answer_by_ip(ip) {
+             flow.note_queries(query);
++            if !dns.is_fake_ip(ip) && flow.port == 443 {
 +                tracing::info!("[MITM] backfill {ip} -> {host} src={}", flow.meta.src);
 +            }
-             flow.host = Some(host);
-             if is_fake {
+             if dns.is_fake_ip(ip) {
                  flow.dst_ip = None;
+                 flow.dns_mode = Some(DnsMode::FakeIp);
 diff --git a/crates/tunnel/src/upstream.rs b/crates/tunnel/src/upstream.rs
-index 6c66782c..6ed99ec2 100644
+index 08afa1fc..8cfc7d95 100644
 --- a/crates/tunnel/src/upstream.rs
 +++ b/crates/tunnel/src/upstream.rs
-@@ -117,7 +117,21 @@ impl RoutePlan for Plan {
+@@ -108,7 +108,21 @@ impl RoutePlan for Plan {
          let inner = inner
              .upgrade()
              .ok_or_else(|| io_error("the tunnel is gone"))?;
@@ -157,3 +172,6 @@ index 6c66782c..6ed99ec2 100644
          tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
          let record = record_of(&flow, &decision, &remote);
          let all_closed = || DialFailure {
+-- 
+2.43.0
+

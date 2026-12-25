@@ -644,7 +644,7 @@ extension RunnerTests {
   func testPureFileAndInitializationMethodsStayOnAppCoreWhileVPNIsRunning() throws {
     let router = CoreFrameRouter()
     let local = ["core.hello", "core.init", "core.capabilities", "config.validate",
-                 "config.decrypt", "profile.inspect", "profile.preview",
+                 "config.decrypt", "profile.inspect",
                  "validate.proxies", "validate.filters", "convert.subscription", "convert.encodeLinks",
                  "convert.decodeLinks", "mitm.certificate", "mitm.generateCertificate",
                  "mitm.issueCertificate", "engine.state"]
@@ -656,7 +656,7 @@ extension RunnerTests {
       let reply = try frame(["id": 700 + index, "result": ["method": method]])
       XCTAssertNotNil(router.incoming(reply, source: .app, current: .tunnel), method)
     }
-    for (index, method) in ["config.apply", "config.compose", "config.patch", "config.general", "proxy.select", "traffic.watch", "core.stats"].enumerated() {
+    for (index, method) in ["config.apply", "config.patch", "config.general", "proxy.select", "traffic.watch", "core.stats"].enumerated() {
       let request = try frame(["id": 800 + index, "method": method])
       XCTAssertEqual(router.outgoing(request, current: .tunnel)?.0, .tunnel, method)
     }
@@ -667,7 +667,7 @@ extension RunnerTests {
   func testAppRuntimeRetirementRejectsLateRepliesWithoutRetiringFileOrTunnelWork() throws {
     let router = CoreFrameRouter()
     _ = router.outgoing(try frame(["id": 911, "method": "config.apply"]), current: .app)
-    _ = router.outgoing(try frame(["id": 912, "method": "profile.preview"]), current: .tunnel)
+    _ = router.outgoing(try frame(["id": 912, "method": "profile.inspect"]), current: .tunnel)
     _ = router.outgoing(try frame(["id": 913, "method": "core.init"]), current: .tunnel)
     _ = router.outgoing(try frame(["id": 914, "method": "engine.state"]), current: .app)
     _ = router.outgoing(try frame(["id": 915, "method": "proxy.select"]), current: .tunnel)

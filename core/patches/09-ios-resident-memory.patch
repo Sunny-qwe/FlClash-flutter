@@ -1,5 +1,14 @@
+From 66e7f94c4df4de5342843b30804a8dd182047d1b Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:15 +0000
+Subject: [PATCH] patch 09-ios-resident-memory.patch
+
+---
+ crates/platform/src/mem.rs | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index dc483bce..10bd09ef 100644
+index 9ad7e88e..93ff04d1 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
 @@ -122,6 +122,28 @@ pub fn resident_memory() -> u64 {
@@ -39,3 +48,6 @@ index dc483bce..10bd09ef 100644
      windows
  )))]
  pub fn resident_memory() -> u64 {
+-- 
+2.43.0
+

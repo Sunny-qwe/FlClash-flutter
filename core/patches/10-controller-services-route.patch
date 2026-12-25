@@ -1,3 +1,12 @@
+From d2c4b8a8816e810d92e8bff5c1c5c52b041cb938 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:16 +0000
+Subject: [PATCH] patch 10-controller-services-route.patch
+
+---
+ crates/controller/src/routes.rs | 43 +++++++++++++++++++++++++++++++--
+ 1 file changed, 41 insertions(+), 2 deletions(-)
+
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
 index 54447d35..6d318651 100644
 --- a/crates/controller/src/routes.rs
@@ -73,3 +82,6 @@ index 54447d35..6d318651 100644
      async fn catalog(&self) -> Option<Catalog> {
          let groups = self.control.proxy_groups(Empty {}).await.ok()?;
          let states = self
+-- 
+2.43.0
+

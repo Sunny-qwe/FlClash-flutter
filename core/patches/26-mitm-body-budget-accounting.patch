@@ -1,21 +1,35 @@
+From 8ad63421601e6dd20f580b4d337e9b8935b96ddc Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:18 +0000
+Subject: [PATCH] patch 26-mitm-body-budget-accounting.patch
+
+---
+ crates/api/src/control.rs        |  2 +-
+ crates/mitm/src/body_pool.rs     | 62 ++++++++++++++++++++++++++++++--
+ crates/mitm/src/clienthello.rs   | 46 ++++++++++++++++++++----
+ crates/mitm/src/engine.rs        |  5 ++-
+ crates/mitm/src/forward.rs       | 24 +++++++++----
+ crates/mitm/src/forward_tests.rs | 25 +++++++++++++
+ 6 files changed, 147 insertions(+), 17 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index b3a5e1ae..0c9791bb 100644
+index c6333249..d0aa8ccf 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "b7828ab3";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-25";
 +const PATCHES: &str = "01-26";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/body_pool.rs b/crates/mitm/src/body_pool.rs
-index bb8c711a..498c666e 100644
+index 100f41ea..9d83c169 100644
 --- a/crates/mitm/src/body_pool.rs
 +++ b/crates/mitm/src/body_pool.rs
-@@ -81,6 +81,9 @@ impl Drop for BodyPermit {
+@@ -83,6 +83,9 @@ impl Drop for BodyPermit {
  pub(crate) struct BodyLease {
      pool: Arc<BodyPool>,
      held: Vec<Arc<BodyPermit>>,
@@ -25,7 +39,7 @@ index bb8c711a..498c666e 100644
  }
  
  impl BodyLease {
-@@ -93,6 +96,15 @@ impl BodyLease {
+@@ -95,6 +98,15 @@ impl BodyLease {
          Self {
              pool,
              held: Vec::new(),
@@ -41,7 +55,7 @@ index bb8c711a..498c666e 100644
          }
      }
  
-@@ -109,7 +121,11 @@ impl BodyLease {
+@@ -111,7 +123,11 @@ impl BodyLease {
  
      /// An empty lease on the same pool, for a buffer freed on its own.
      pub(crate) fn sibling(&self) -> Self {
@@ -54,7 +68,7 @@ index bb8c711a..498c666e 100644
      }
  
      /// Gives back what this lease alone holds.
-@@ -133,7 +149,16 @@ impl BodyLease {
+@@ -150,7 +166,16 @@ impl BodyLease {
          if needed <= current {
              return true;
          }
@@ -72,7 +86,7 @@ index bb8c711a..498c666e 100644
              return false;
          };
          self.add_permit(acquired);
-@@ -210,6 +235,13 @@ impl BodyPool {
+@@ -232,6 +257,13 @@ impl BodyPool {
          self.try_take_locked(&mut lock(&self.state), bytes)
      }
  
@@ -86,7 +100,7 @@ index bb8c711a..498c666e 100644
      /// Waits its turn for `bytes`, for a caller that holds none: more than the limit is refused,
      /// here and by `set_limit`.
      pub(crate) async fn acquire(self: &Arc<Self>, bytes: usize) -> Option<BodyPermit> {
-@@ -353,6 +385,32 @@ mod tests {
+@@ -375,6 +407,32 @@ mod tests {
          assert_eq!(pool.used(), 0);
      }
  
@@ -219,10 +233,10 @@ index f1a3722e..cdd866aa 100644
      async fn the_budget_of_a_replayed_hello_returns_once_it_is_read() {
          let pool = crate::body_pool::BodyPool::new(1 << 16);
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 273f4a29..2c75e77e 100644
+index 11ea22a9..48f1144d 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -663,7 +663,10 @@ impl ConnInterceptor for MitmEngine {
+@@ -687,7 +687,10 @@ impl ConnInterceptor for MitmEngine {
              let head = head.into();
              return Offer::Declined { stream, head };
          }
@@ -235,10 +249,10 @@ index 273f4a29..2c75e77e 100644
          match sniff(&mut peeker).await {
              Sniffed::Tls(deadline) => return self.offer_tls(flow, peeker, deadline).await,
 diff --git a/crates/mitm/src/forward.rs b/crates/mitm/src/forward.rs
-index 527c5922..42c3396b 100644
+index 6fb3bdb7..8aae79e6 100644
 --- a/crates/mitm/src/forward.rs
 +++ b/crates/mitm/src/forward.rs
-@@ -32,6 +32,23 @@ use crate::session::{PoolKey, Routed, Sender, Session};
+@@ -33,6 +33,23 @@ use crate::shortage::{self, Shortage};
  use crate::target::TargetUrl;
  use http_body_util::{BodyExt, LengthLimitError, Limited};
  
@@ -262,10 +276,10 @@ index 527c5922..42c3396b 100644
  impl Session {
      /// Applies the rules to a request about to go upstream and prepares the response-phase plan
      /// for the final sent URL.
-@@ -229,12 +246,7 @@ impl Session {
+@@ -262,12 +279,7 @@ impl Session {
          length: Option<u64>,
          limit: i64,
-     ) -> bool {
+     ) -> Result<(), Shortage> {
 -        let cap = u64::try_from(limit).unwrap_or(0);
 -        let want = match length {
 -            Some(length) if coding == Coding::Identity => length,
@@ -273,14 +287,14 @@ index 527c5922..42c3396b 100644
 -        };
 -        let target = usize::try_from(want).unwrap_or(usize::MAX);
 +        let target = upfront_reservation(length, coding, limit);
-         let granted = if lease.accounted() > 0 {
+         if lease.accounted() > 0 {
              // Queueing while holding some can leave the head of the queue waiting for us.
-             lease.ensure(target)
+             lease.cover(target)
 diff --git a/crates/mitm/src/forward_tests.rs b/crates/mitm/src/forward_tests.rs
-index a4391225..c3aeeb04 100644
+index bd480194..8a4235d0 100644
 --- a/crates/mitm/src/forward_tests.rs
 +++ b/crates/mitm/src/forward_tests.rs
-@@ -890,3 +890,28 @@ async fn an_overflow_of_a_joined_body_sends_the_allocation_it_was_read_into() {
+@@ -891,3 +891,28 @@ async fn an_overflow_of_a_joined_body_sends_the_allocation_it_was_read_into() {
      assert_eq!(&frame[..], b"aaaaaaaa");
      assert_eq!(frame.as_ptr(), read_into);
  }
@@ -309,3 +323,6 @@ index a4391225..c3aeeb04 100644
 +    assert_eq!(upfront_reservation(Some(0), Coding::Identity, limit), 0);
 +
 +}
+-- 
+2.43.0
+

@@ -1,3 +1,14 @@
+From 6199b02df38de158ee8fd787db02b0aaaec23ce1 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:15 +0000
+Subject: [PATCH] patch 08-quic-ipv4-fallback.patch
+
+---
+ crates/dns/src/dialer.rs | 16 ++++++++--------
+ crates/dns/src/doh3.rs   | 25 +++++++++++++++++++++----
+ crates/dns/src/doq.rs    | 22 ++++++++++++++++++----
+ 3 files changed, 47 insertions(+), 16 deletions(-)
+
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
 index 2929e0f8..4d903980 100644
 --- a/crates/dns/src/dialer.rs
@@ -29,7 +40,7 @@ index 2929e0f8..4d903980 100644
              let session =
                  via_outbound(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
-index 342d5479..e0dca029 100644
+index 7eb1280c..30a362ec 100644
 --- a/crates/dns/src/doh3.rs
 +++ b/crates/dns/src/doh3.rs
 @@ -1,4 +1,5 @@
@@ -38,7 +49,7 @@ index 342d5479..e0dca029 100644
  use std::sync::{Arc, Mutex};
  
  use async_trait::async_trait;
-@@ -54,11 +55,27 @@ impl Doh3Client {
+@@ -60,11 +61,27 @@ impl Doh3Client {
          })
      }
  
@@ -109,3 +120,6 @@ index fe140809..4674bdc7 100644
          let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
              quinn::EndpointConfig::default(),
              None,
+-- 
+2.43.0
+

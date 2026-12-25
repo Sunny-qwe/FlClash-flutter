@@ -1,8 +1,31 @@
+From f6eff14fe4c9597bea901e8d7a3905532de7631d Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:20 +0000
+Subject: [PATCH] patch 37-reality-short-id-compat.patch
+
+---
+ crates/api/src/control.rs            |  2 +-
+ crates/config/src/proxy/parse/tls.rs | 59 +++++++++++++++++++++++++++-
+ 2 files changed, 59 insertions(+), 2 deletions(-)
+
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 10b73d54..8879cad7 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -36,7 +36,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "7305c410";
+-const PATCHES: &str = "01-36";
++const PATCHES: &str = "01-37";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index e7deb234..d0e059d1 100644
+index 735c6243..14c323eb 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
-@@ -46,7 +46,7 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+@@ -41,7 +41,7 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
      let Some(mut r) = f.sub("reality-opts")? else {
          return Ok(None);
      };
@@ -11,7 +34,7 @@ index e7deb234..d0e059d1 100644
          public_key: r.req_string("public-key")?,
          short_id: r.string("short-id")?,
          support_x25519_mlkem768: r.boolean("support-x25519mlkem768")?,
-@@ -57,6 +57,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+@@ -52,6 +52,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
          if key.map(|k| k.len()) != Ok(32) {
              return Err(Fail::Hard(ConfigError::new("invalid REALITY public key")));
          }
@@ -35,7 +58,7 @@ index e7deb234..d0e059d1 100644
          let hex_ok = out.short_id.len().is_multiple_of(2)
              && out.short_id.len() <= 16
              && out.short_id.bytes().all(|b| b.is_ascii_hexdigit());
-@@ -279,4 +296,44 @@ mod reality_compat_tests {
+@@ -268,4 +285,44 @@ mod reality_compat_tests {
          };
          assert!(!vless.tls.enabled);
      }
@@ -80,3 +103,6 @@ index e7deb234..d0e059d1 100644
 +        }
 +    }
  }
+-- 
+2.43.0
+

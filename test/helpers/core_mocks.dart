@@ -20,6 +20,14 @@ CoreMocks coreMocks() {
   final backend = MockCoreBackend();
   final api = MockCoreApi();
   when(() => backend.api).thenReturn(api);
+  // The host assembles the whole profile itself: a plain profile's
+  // build reads the full file through readConfig.
+  when(() => api.readConfig(any())).thenAnswer(
+    (_) async => const ConfigReadOutput(config: {}),
+  );
+  when(() => api.profileOutbounds(any())).thenAnswer(
+    (_) async => const ProfileOutbounds(proxies: [], proxyGroups: []),
+  );
   when(() => backend.crashes).thenAnswer((_) => const Stream<String>.empty());
   return (
     backend: backend,

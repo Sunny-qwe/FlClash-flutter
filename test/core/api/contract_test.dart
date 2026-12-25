@@ -93,15 +93,8 @@ final Map<String, _Call> _calls = {
   'config.general': (api) => api.general(),
   'config.validate': (api) => api.validateConfig('/p.yaml'),
   'config.decrypt': (api) => api.decryptConfig('/p.yaml', 'key'),
-  'config.compose': (api) => api.composeConfig(
-    overlay: const {'rules': <Object?>[]},
-    selection: const {'g': 'p'},
-    options: const CoreOptionsArg(testUrl: 'http://t'),
   ),
   'profile.inspect': (api) => api.inspectProfile('/p.yaml'),
-  'profile.preview': (api) =>
-      api.previewProfile('/p.yaml', const {'rules': []}, document: true),
-  'profile.clearEffect': (api) => api.clearEffect(1),
   'proxy.groups': (api) => api.proxyGroups(),
   'proxy.watch': (api) => _first(api.watchProxies()),
   'proxy.select': (api) => api.selectProxy('g', 'p'),

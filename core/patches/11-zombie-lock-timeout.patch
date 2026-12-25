@@ -1,8 +1,17 @@
+From a6f2d07a4e40a6e1c09ab9527d8b1386ce53c0c0 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:16 +0000
+Subject: [PATCH] patch 11-zombie-lock-timeout.patch
+
+---
+ crates/api/src/control/config.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
-index ce7b01a1..3af81249 100644
+index 05f7415b..9f18ee74 100644
 --- a/crates/api/src/control/config.rs
 +++ b/crates/api/src/control/config.rs
-@@ -364,9 +364,9 @@ impl Control {
+@@ -344,9 +344,9 @@ impl Control {
  
      pub(super) async fn config_general(&self, _params: Empty) -> Result<GeneralState, ApiError> {
          self.require_configured()?;
@@ -14,3 +23,6 @@ index ce7b01a1..3af81249 100644
              .map(convert::general_state)
              .ok_or_else(|| ApiError::conflict("initialized", "config.apply has not run"))
      }
+-- 
+2.43.0
+

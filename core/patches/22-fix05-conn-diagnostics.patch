@@ -1,8 +1,32 @@
+From ab9be3c5bc3baeeee80dad1f40700b6cda1fc4e8 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:17 +0000
+Subject: [PATCH] patch 22-fix05-conn-diagnostics.patch
+
+---
+ crates/api/src/control.rs       |   9 ++
+ crates/api/src/convert.rs       |  73 ++++++++++--
+ crates/common/src/conn.rs       |  61 ++++++++++-
+ crates/common/src/lib.rs        |   4 +-
+ crates/common/src/timing.rs     |  27 +++++
+ crates/net/src/relay.rs         |  89 ++++++++++++---
+ crates/net/src/relay/tests.rs   | 189 +++++++++++++++++++++++---------
+ crates/proto/src/types/live.rs  |  59 ++++++++++
+ crates/rpc/tests/rpc.rs         |   2 +
+ crates/tunnel/src/flow.rs       |   6 +
+ crates/tunnel/src/smart.rs      |  10 ++
+ crates/tunnel/src/table.rs      |  34 ++++++
+ crates/tunnel/src/tcp.rs        |  53 ++++++++-
+ crates/tunnel/src/tcp/record.rs |  30 ++++-
+ crates/tunnel/src/udp/recv.rs   |   1 +
+ schema/api.json                 | 128 +++++++++++++++++++++
+ 16 files changed, 692 insertions(+), 83 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 00a98387..8685ef0f 100644
+index 9a34cd63..90b7eef2 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -33,6 +33,13 @@ mod tun;
+@@ -31,6 +31,13 @@ mod tun;
  
  pub use config::Reload;
  
@@ -10,32 +34,23 @@ index 00a98387..8685ef0f 100644
 +/// that made it: the pinned upstream commit and the patch set applied on top.
 +/// Update both on every core rebase or patch-set change; the pin must match
 +/// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
-+const CORE_PIN: &str = "b7828ab3";
++const CORE_PIN: &str = "7305c410";
 +const PATCHES: &str = "01-24";
 +
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
  pub struct ControlOptions {
-@@ -97,6 +104,8 @@ impl Control {
-             state: EngineState::Created,
-             kind: None,
-             faults: Vec::new(),
-+            core_pin: Some(CORE_PIN.to_string()),
-+            patches: Some(PATCHES.to_string()),
-         });
-         Arc::new_cyclic(|control: &std::sync::Weak<Control>| {
-             let this = control.clone();
-@@ -197,6 +206,8 @@ impl Control {
-                 .into_iter()
-                 .map(convert::fault)
-                 .collect(),
+@@ -175,6 +182,8 @@ impl Control {
+             state,
+             kind: failed,
+             faults: standing.faults.into_iter().map(convert::fault).collect(),
 +            core_pin: Some(CORE_PIN.to_string()),
 +            patches: Some(PATCHES.to_string()),
          }
      }
  
 diff --git a/crates/api/src/convert.rs b/crates/api/src/convert.rs
-index 42b43408..ddf47430 100644
+index b12534b4..9e0d0b81 100644
 --- a/crates/api/src/convert.rs
 +++ b/crates/api/src/convert.rs
 @@ -3,9 +3,9 @@ use std::sync::atomic::Ordering;
@@ -50,7 +65,7 @@ index 42b43408..ddf47430 100644
 +    Origin, StateChange, TunnelMode as EngineMode,
  };
  use concord_engine::{
-     DelayRecord as EngineDelay, Failure, GeneralView, GroupView, NodeStateView, NodeView,
+     DelayRecord as EngineDelay, Failure, GeneralView, NodeStateView, ProviderHolds, ProviderView,
 @@ -13,12 +13,13 @@ use concord_engine::{
  };
  use concord_proto::ApiError;
@@ -58,20 +73,20 @@ index 42b43408..ddf47430 100644
 -    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndReason, ConnectionFailure,
 -    ConnectionFailureKind, ConnectionInfo, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry,
 -    DnsQueryResult, DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features,
--    FindProcessMode, GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo,
--    ProviderKind, ProxyState, ServiceFault, StateChangeKind, SubscriptionInfo, TunState,
--    TunnelMode, UrlHealth, UsageBatch, UsageEntry, Warning, WarningSubject,
+-    FindProcessMode, GeneralState, LogLevel, Network, ProviderInfo, ProviderKind, ProxyState,
+-    ServiceFault, StateChangeKind, TunState, TunnelMode, UrlHealth, UsageBatch, UsageEntry,
+-    Warning, WarningSubject,
 +    Capabilities, ChangeOrigin, ConnectionEnd, ConnectionEndDirection, ConnectionEndReason,
 +    ConnectionEndStage, ConnectionFailure, ConnectionFailureKind, ConnectionInfo,
 +    ConnectionStageBytes, ConnectionTiming, CoreEvent, DelayRecord, DnsEntry, DnsQueryResult,
 +    DnsQuestion, DnsRecord as WireRecord, FaultReason, FaultService, Features, FindProcessMode,
-+    GeneralState, GroupInfo, LogLevel, Network, NodeInfo, ProviderInfo, ProviderKind, ProxyState,
-+    ServiceFault, StateChangeKind, SubscriptionInfo, TunState, TunnelMode, UrlHealth, UsageBatch,
++    GeneralState, LogLevel, Network, ProviderInfo, ProviderKind, ProxyState,
++    ServiceFault, StateChangeKind, TunState, TunnelMode, UrlHealth, UsageBatch,
 +    UsageEntry, Warning, WarningSubject,
  };
  use serde_json::Value;
- use time::OffsetDateTime;
-@@ -290,12 +291,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
+ 
+@@ -286,12 +287,55 @@ pub fn connection_info(record: &ConnRecord) -> ConnectionInfo {
          rule_index: record.rule_index,
          upload: record.upload.load(Ordering::Relaxed),
          download: record.download.load(Ordering::Relaxed),
@@ -127,7 +142,7 @@ index 42b43408..ddf47430 100644
  fn connection_timing(timing: &ConnTiming) -> Option<ConnectionTiming> {
      Some(ConnectionTiming {
          accepted: unix_millis(timing.accepted()?),
-@@ -326,6 +370,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
+@@ -322,6 +366,17 @@ pub fn connection_end(id: u64, end: &ConnEnd) -> ConnectionEnd {
          },
          ended_at: unix_millis(end.at),
          message: end.message.clone(),
@@ -258,10 +273,10 @@ index cfa90f81..d40120e2 100644
          self.closed.load(Ordering::Relaxed)
      }
 diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
-index dfd0facd..53e555ff 100644
+index 9211e3a5..912915a5 100644
 --- a/crates/common/src/lib.rs
 +++ b/crates/common/src/lib.rs
-@@ -90,7 +90,9 @@ pub use timing::{ConnStep, ConnTiming};
+@@ -102,7 +102,9 @@ pub use timing::{ConnStep, ConnTiming};
  pub use window::{H2WindowLimit, QuicWindowLimit};
  
  #[cfg(feature = "io")]
@@ -1050,7 +1065,7 @@ index e2559b6f..70b91a34 100644
      assert!(matches!(half.bulk, Bulk::Pipe(_)));
  }
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 6eb64a01..a7abccc4 100644
+index ab6bae7a..e2fe7a21 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
 @@ -84,6 +84,15 @@ dto! {
@@ -1121,7 +1136,7 @@ index 6eb64a01..a7abccc4 100644
      }
  
      pub struct ServiceFault {
-@@ -436,6 +476,25 @@ pub enum ConnectionEndReason {
+@@ -445,6 +485,25 @@ pub enum ConnectionEndReason {
      Failed,
  }
  
@@ -1147,24 +1162,11 @@ index 6eb64a01..a7abccc4 100644
  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
  #[serde(rename_all = "snake_case")]
  pub enum FaultService {
-diff --git a/crates/rpc/src/session.rs b/crates/rpc/src/session.rs
-index 15a7a773..22d97469 100644
---- a/crates/rpc/src/session.rs
-+++ b/crates/rpc/src/session.rs
-@@ -534,6 +534,8 @@ mod tests {
-                     state: EngineState::Created,
-                     kind: None,
-                     faults: Vec::new(),
-+                    core_pin: None,
-+                    patches: None,
-                 },
-                 debug: false,
-             }
 diff --git a/crates/rpc/tests/rpc.rs b/crates/rpc/tests/rpc.rs
-index 2967b3f4..ef042e61 100644
+index baee1ef9..8abce480 100644
 --- a/crates/rpc/tests/rpc.rs
 +++ b/crates/rpc/tests/rpc.rs
-@@ -113,6 +113,8 @@ impl ControlService for Mock {
+@@ -116,6 +116,8 @@ impl ControlService for Mock {
                  state: EngineState::Created,
                  kind: None,
                  faults: Vec::new(),
@@ -1174,7 +1176,7 @@ index 2967b3f4..ef042e61 100644
              debug: self.debug,
          }
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index 19e20bbb..d1300b30 100644
+index b57421bf..72af09e0 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
 @@ -60,6 +60,11 @@ pub(crate) struct FlowState {
@@ -1198,7 +1200,7 @@ index 19e20bbb..d1300b30 100644
              timing: ConnTiming::start(),
              dns_queries: Vec::new(),
 diff --git a/crates/tunnel/src/smart.rs b/crates/tunnel/src/smart.rs
-index aa3778c6..7457ece6 100644
+index ecbb7eaa..6fff28c7 100644
 --- a/crates/tunnel/src/smart.rs
 +++ b/crates/tunnel/src/smart.rs
 @@ -34,6 +34,7 @@ impl Meter for SmartMeter<'_> {
@@ -1224,7 +1226,7 @@ index aa3778c6..7457ece6 100644
  }
  
  pub(crate) fn flow_end(outcome: &RelayOutcome, started: SystemTime) -> FlowEnd {
-@@ -604,6 +613,7 @@ rules: ['DOMAIN,nested.org,outer', 'MATCH,s']"
+@@ -609,6 +618,7 @@ rules: ['DOMAIN,nested.org,outer', 'MATCH,s']"
              download: 20,
              end,
              first_finished,
@@ -1233,10 +1235,10 @@ index aa3778c6..7457ece6 100644
      }
  
 diff --git a/crates/tunnel/src/table.rs b/crates/tunnel/src/table.rs
-index 1c311045..3a01f1b4 100644
+index aa357efb..1ecf0c9a 100644
 --- a/crates/tunnel/src/table.rs
 +++ b/crates/tunnel/src/table.rs
-@@ -124,6 +124,11 @@ pub struct Tracked {
+@@ -125,6 +125,11 @@ pub struct Tracked {
  impl Tracked {
      pub fn uploaded(self: &Arc<Self>, bytes: u64) {
          self.record.upload.fetch_add(bytes, Ordering::Relaxed);
@@ -1248,7 +1250,7 @@ index 1c311045..3a01f1b4 100644
          self.table
              .push(Direction::Upload, self.record.direct, bytes);
          self.mark_dirty();
-@@ -136,6 +141,35 @@ impl Tracked {
+@@ -137,6 +142,35 @@ impl Tracked {
          self.mark_dirty();
      }
  
@@ -1285,21 +1287,20 @@ index 1c311045..3a01f1b4 100644
          if self.listed.load(Ordering::Acquire)
              && self.table.events.wants_connection_counters()
 diff --git a/crates/tunnel/src/tcp.rs b/crates/tunnel/src/tcp.rs
-index 16e4488a..eef65c3f 100644
+index fbd13c83..5916667d 100644
 --- a/crates/tunnel/src/tcp.rs
 +++ b/crates/tunnel/src/tcp.rs
-@@ -12,8 +12,8 @@ use concord_common::stream_buffer::{ReadBufferOptions, StreamBuffer};
+@@ -8,7 +8,8 @@ use concord_common::query_trail::traced;
+ use concord_common::stream::PeekedStream;
  use concord_common::task::until_cancelled;
- use concord_common::waiters::Ticket;
  use concord_common::{
--    Address, Answer, BoxRead, BoxStream, BoxWrite, ConnEnd, ConnStep, EndReason, FlowMeta,
--    InboundInfo, InboundKind, Network, Stream,
-+    Address, Answer, BoxRead, BoxStream, BoxWrite, ConnEnd, ConnStep, DiagDirection, DiagStage,
-+    EndReason, FlowMeta, InboundInfo, InboundKind, Network, Stream,
+-    Address, Answer, BoxStream, ConnEnd, ConnStep, EndReason, FlowMeta, Network, Stream,
++    Address, Answer, BoxStream, ConnEnd, ConnStep, DiagDirection, DiagStage, EndReason, FlowMeta,
++    Network, Stream,
  };
- use concord_dns::UpstreamLookup;
  use concord_group::{SmartFlow, Touch};
-@@ -51,6 +51,15 @@ impl Meter for TrackedMeter<'_> {
+ use concord_net::{Direction, Meter, RelayEnd, RelayOutcome, relay};
+@@ -45,6 +46,15 @@ impl Meter for TrackedMeter<'_> {
  
      fn on_download(&self, bytes: u64) {
          self.0.downloaded(bytes);
@@ -1315,7 +1316,7 @@ index 16e4488a..eef65c3f 100644
      }
  }
  
-@@ -121,7 +130,43 @@ pub(crate) fn end_of(outcome: &RelayOutcome) -> ConnEnd {
+@@ -115,7 +125,43 @@ pub(crate) fn end_of(outcome: &RelayOutcome) -> ConnEnd {
              None => EndReason::Finished,
          }),
          RelayEnd::Cancelled => ConnEnd::new(EndReason::Core),
@@ -1360,7 +1361,7 @@ index 16e4488a..eef65c3f 100644
      }
  }
  
-@@ -346,6 +391,9 @@ pub(crate) async fn dial_decided(
+@@ -340,6 +386,9 @@ pub(crate) async fn dial_decided(
      decision: Decision,
  ) -> Result<Dialed, FailedDial> {
      let dst = stream_target(runtime, flow, &decision);
@@ -1370,48 +1371,6 @@ index 16e4488a..eef65c3f 100644
      dial_to(inner, runtime, flow, decision, dst, None).await
  }
  
-@@ -526,6 +574,7 @@ pub(crate) async fn associate_inner(
-     let deadline = Instant::now() + DIAL_TIMEOUT;
-     flow.timing.mark(ConnStep::DialStart);
-     let routed = decision.aim(&flow);
-+    flow.dial_target = Some(routed.clone());
-     let attempt = async {
-         let prepared = prepare(runtime, &flow, &mut decision, routed).await?;
-         let cx = prepared.dial_cx(&flow, &decision, deadline)?;
-@@ -586,6 +635,7 @@ impl PacketSession for MeteredSession {
-         let received = ready!(self.inner.poll_recv(cx, buf));
-         if received.is_ok() {
-             self.registration.tracked().downloaded(buf.len() as u64);
-+            self.registration.tracked().read_download(buf.len() as u64);
-         }
-         Poll::Ready(received)
-     }
-@@ -643,6 +693,7 @@ impl AsyncRead for MeteredStream {
-         let bytes = buf.filled().len().saturating_sub(before) as u64;
-         if bytes > 0 {
-             this.registration.tracked().downloaded(bytes);
-+            this.registration.tracked().read_download(bytes);
-         }
-         Poll::Ready(Ok(()))
-     }
-@@ -685,6 +736,9 @@ impl Stream for MeteredStream {
-         let buffer = ready!(self.inner.poll_read_buffer(cx, options))?;
-         if !buffer.is_empty() {
-             self.registration.tracked().downloaded(buffer.len() as u64);
-+            self.registration
-+                .tracked()
-+                .read_download(buffer.len() as u64);
-         }
-         Poll::Ready(Ok(buffer))
-     }
-@@ -752,6 +806,7 @@ impl AsyncRead for MeteredRead {
-         let bytes = buf.filled().len().saturating_sub(before) as u64;
-         if bytes > 0 {
-             this.registration.tracked().downloaded(bytes);
-+            this.registration.tracked().read_download(bytes);
-         }
-         Poll::Ready(Ok(()))
-     }
 diff --git a/crates/tunnel/src/tcp/record.rs b/crates/tunnel/src/tcp/record.rs
 index 07b58df5..5ebd0c38 100644
 --- a/crates/tunnel/src/tcp/record.rs
@@ -1471,7 +1430,7 @@ index 07b58df5..5ebd0c38 100644
  }
  
 diff --git a/crates/tunnel/src/udp/recv.rs b/crates/tunnel/src/udp/recv.rs
-index 8225e4b0..4985547a 100644
+index 2dfee452..44577872 100644
 --- a/crates/tunnel/src/udp/recv.rs
 +++ b/crates/tunnel/src/udp/recv.rs
 @@ -140,6 +140,7 @@ pub(super) fn arrived(
@@ -1483,10 +1442,10 @@ index 8225e4b0..4985547a 100644
  
  /// The address to answer the client from, keeping the flow it answers alive.
 diff --git a/schema/api.json b/schema/api.json
-index 4f4b70a8..209c0016 100644
+index e929a83e..d309ec21 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -1214,6 +1214,20 @@
+@@ -1186,6 +1186,20 @@
              "$ref": "#/$defs/ServiceFault"
            },
            "description": "Requested services that did not start, as of the last apply, patch, start or stop."
@@ -1507,7 +1466,7 @@ index 4f4b70a8..209c0016 100644
          }
        },
        "required": [
-@@ -4648,6 +4662,47 @@
+@@ -4361,6 +4375,47 @@
            "format": "uint64",
            "minimum": 0
          },
@@ -1555,7 +1514,7 @@ index 4f4b70a8..209c0016 100644
          "failure": {
            "anyOf": [
              {
-@@ -4700,6 +4755,38 @@
+@@ -4413,6 +4468,38 @@
          "udp"
        ]
      },
@@ -1594,7 +1553,7 @@ index 4f4b70a8..209c0016 100644
      "ConnectionFailure": {
        "type": "object",
        "properties": {
-@@ -4898,6 +4985,28 @@
+@@ -4611,6 +4698,28 @@
          "message": {
            "type": "string",
            "description": "The error's text for `timeout`, `reset` and `error`, for display only."
@@ -1623,7 +1582,7 @@ index 4f4b70a8..209c0016 100644
          }
        },
        "required": [
-@@ -4921,6 +5030,25 @@
+@@ -4634,6 +4743,25 @@
        ],
        "description": "Why a connection ended. `local`, `remote`: that side finished first. `finished`: both\ndid and nothing tells which first. `core`: the core closed it (`connection.close`, a\nconfig change, a full UDP table, a stop). `failed`: its dial failed, as `failure` says."
      },
@@ -1649,3 +1608,6 @@ index 4f4b70a8..209c0016 100644
      "ConnectionCloseParams": {
        "type": "object",
        "properties": {
+-- 
+2.43.0
+

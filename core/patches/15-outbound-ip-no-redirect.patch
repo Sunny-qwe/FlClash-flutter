@@ -1,3 +1,15 @@
+From ca121bc0f09b49bd02d4aa829089c4531d34ce94 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:16 +0000
+Subject: [PATCH] patch 15-outbound-ip-no-redirect.patch
+
+---
+ crates/controller/src/routes.rs              |  2 +-
+ crates/engine/src/probe/fetch.rs             |  6 ++
+ crates/engine/src/probe/outbound_ip.rs       |  3 +
+ crates/engine/src/probe/tests/outbound_ip.rs | 80 +++++++++++++++++++-
+ 4 files changed, 89 insertions(+), 2 deletions(-)
+
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
 index f109d821..e6fdc52e 100644
 --- a/crates/controller/src/routes.rs
@@ -12,10 +24,10 @@ index f109d821..e6fdc52e 100644
              "https://www.cloudflare.com/cdn-cgi/trace",
              "https://api.ip.sb/geoip",
 diff --git a/crates/engine/src/probe/fetch.rs b/crates/engine/src/probe/fetch.rs
-index 133e1479..a0a4e0ba 100644
+index d255e5b8..b60150c8 100644
 --- a/crates/engine/src/probe/fetch.rs
 +++ b/crates/engine/src/probe/fetch.rs
-@@ -41,6 +41,9 @@ pub struct ProbeRequest {
+@@ -36,6 +36,9 @@ pub struct ProbeRequest {
      pub max_body: usize,
      /// A followed redirect loses the Location that Netflix names its region in.
      pub no_redirect: bool,
@@ -25,7 +37,7 @@ index 133e1479..a0a4e0ba 100644
      /// Sees the latest frame of the body and 256 bytes before it.
      pub until: Option<Until>,
  }
-@@ -58,6 +61,7 @@ impl ProbeRequest {
+@@ -53,6 +56,7 @@ impl ProbeRequest {
              timeout: Duration::ZERO,
              max_body: 0,
              no_redirect: false,
@@ -33,24 +45,24 @@ index 133e1479..a0a4e0ba 100644
              until: None,
          }
      }
-@@ -241,6 +245,7 @@ impl Prober {
+@@ -229,6 +233,7 @@ impl Prober {
  
-     async fn exchange(&self, ctx: &Ctx, req: &ProbeRequest) -> Result<Head, Fail> {
+     async fn exchange(&self, req: &ProbeRequest) -> Result<Head, ProbeError> {
          let mut hop = HopTarget::parse(&req.url)?;
 +        let first_origin = hop.url.origin();
          let mut headers = req.headers.clone();
          let mut method = req.method.clone();
          let mut body = Bytes::from(req.body.clone());
-@@ -254,6 +259,7 @@ impl Prober {
+@@ -241,6 +246,7 @@ impl Prober {
                  None
              } else {
-                 redirect_target(&hop.url, parts.status, &parts.headers)
+                 redirect_target(&hop.url, &response)
 +                    .filter(|next| !req.same_origin_redirects_only || next.origin() == first_origin)
              };
              let Some(next) = next else {
                  return Ok(Head {
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
-index 3d6df248..def7d75f 100644
+index 269f467f..8eacf28d 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
 @@ -234,6 +234,9 @@ impl Prober {
@@ -60,7 +72,7 @@ index 3d6df248..def7d75f 100644
 +        // Echo sources are allowlisted by the controller. A source may redirect
 +        // within its own origin, but never to another (possibly local) host.
 +        request.same_origin_redirects_only = true;
-         let result = self.run_probe(ctx, request).await?;
+         let result = self.run_probe(ctx, request).await;
          if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
              return None;
 diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
@@ -159,3 +171,6 @@ index 9f6b28fa..28ae474a 100644
 +    assert_eq!(answer.core_epoch, 7);
 +    assert_eq!(answer.route_version, 42);
 +}
+-- 
+2.43.0
+

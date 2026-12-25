@@ -2356,7 +2356,7 @@ void main() {
       expect(shownGroups(), ['Proxy']);
     });
 
-    test('a profile file leaves its bulk sections in the Core and records '
+    test('a profile file is assembled whole in the host and records '
         'what the Core was handed', () async {
       final profile = Profile.normal(label: 'p');
       final mocks = coreMocks();
@@ -2379,8 +2379,39 @@ void main() {
         ));
         return const [];
       });
-      when(() => mocks.api.profileOutbounds(any())).thenAnswer(
-        (_) async => const ProfileOutbounds(proxies: [], proxyGroups: []),
+      // The host assembles the whole profile itself (concord
+      // 7305c410 removed recipes): readConfig returns the full file,
+      // bulk sections included.
+      when(() => mocks.api.readConfig(any())).thenAnswer(
+        (_) async => const ConfigReadOutput(
+          config: {
+            'mixed-port': 1,
+            'proxies': [
+              {'name': 'a', 'type': 'ss'},
+              {'name': 'b', 'type': 'ss'},
+              {'name': 'c', 'type': 'ss'},
+            ],
+            'proxy-groups': [
+              {
+                'name': 'Proxy',
+                'type': 'select',
+                'proxies': ['a', 'b', 'c'],
+              },
+              {
+                'name': 'Other',
+                'type': 'select',
+                'proxies': ['a'],
+              },
+            ],
+            'rules': [
+              'DOMAIN,youtube.com,流媒体',
+              'DOMAIN,one.test,Proxy',
+              'DOMAIN,two.test,Proxy',
+              'DOMAIN,three.test,Proxy',
+              'MATCH,Proxy',
+            ],
+          },
+        ),
       );
       final configFile = File(await appPath.configFilePath);
       await configFile.writeAsString('previous');
@@ -2411,13 +2442,24 @@ void main() {
       final base = pushed.single;
       expect(base.path, await appPath.getProfilePath(profile.id.toString()));
       final overlay = base.overlay!;
-      expect(overlay['rules'], ['DOMAIN,added.test,Proxy']);
+      expect(overlay['rules'], [
+        'DOMAIN,added.test,Proxy',
+        'DOMAIN,youtube.com,流媒体',
+        'DOMAIN,one.test,Proxy',
+        'DOMAIN,two.test,Proxy',
+        'DOMAIN,three.test,Proxy',
+        'MATCH,Proxy',
+      ]);
       expect(overlay['mixed-port'], isNot(1));
       expect(await configFile.readAsString(), contains('mixed-port'));
       // The profile defines no `流媒体` group, so the fallback appends one
-      // (ensureStreamingGroup) on top of the profile's own 2 groups, and
-      // the recorded counts include it.
-      expect(overlay['x-append-proxy-groups'], [containsPair('name', '流媒体')]);
+      // (ensureStreamingGroup) to the profile's own 2 groups in the
+      // assembled config, and the recorded counts include it.
+      expect(overlay['proxy-groups'], [
+        containsPair('name', 'Proxy'),
+        containsPair('name', 'Other'),
+        containsPair('name', '流媒体'),
+      ]);
       expect(globalState.lastConfigCounts, (groups: 3, proxies: 3, rules: 6));
 
       await setupAction.applyProfile();

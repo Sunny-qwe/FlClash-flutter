@@ -335,72 +335,83 @@ void main() {
       overlay: const {'mode': 'rule'},
       options: const CoreOptionsArg(testUrl: 'http://t'),
     );
-    final composeParams =
+    // Recipes are gone: the overlay is assembled into the whole file
+    // and applied whole from the home's config.yaml.
+    final assembledParams =
         channel.lastCall('config.apply')['params']! as Map<String, Object?>;
-    final composeSource = composeParams['source']! as Map<String, Object?>;
-    final compose = composeSource['compose']! as Map<String, Object?>;
-    final recipe = compose['compose']! as Map<String, Object?>;
-    final recipeSource = recipe['source']! as Map<String, Object?>;
+    final assembledSource =
+        assembledParams['source']! as Map<String, Object?>;
+    final assembled = assembledSource['whole']! as Map<String, Object?>;
     expect(
-      recipeSource['path'],
+      assembled['path'],
       '/app-home${Platform.pathSeparator}config.yaml',
     );
   });
 }
 
 void composePatchTests() {
-  test('overlay becomes replace entries, rules prepend, groups append', () {
-    final patch = composePatchOf({
-      'mode': 'rule',
-      'secret': '',
-      'proxies': null,
-      'rules': ['DOMAIN,youtube.com,流媒体'],
-      'x-append-proxy-groups': [
-        {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
-      ],
-    });
-    // Map literals are not == to the entries, so contains needs the
-    // deep-equality matcher spelled out.
-    expect(
-      patch,
-      contains(equals({'op': 'delete', 'path': '/external-controller'})),
-    );
-    expect(
-      patch,
-      contains(equals({'op': 'replace', 'path': '/mode', 'value': 'rule'})),
-    );
-    expect(
-      patch,
-      contains(equals({'op': 'replace', 'path': '/secret', 'value': ''})),
-    );
-    expect(
-      patch.last,
-      {'op': 'prepend', 'path': '/rules', 'value': ['DOMAIN,youtube.com,流媒体']},
-    );
-    expect(
-      patch.where((entry) => entry['path'] == '/proxy-groups').single,
-      {
-        'op': 'append',
-        'path': '/proxy-groups',
-        'value': [
+  test('overlay replaces, rules prepend, groups append, controller drops', () {
+    final assembled = assembleConfig(
+      profile: {
+        'mode': 'global',
+        'external-controller': '127.0.0.1:9090',
+        'secret': 'profile-secret',
+        'proxies': [
+          {'name': 'a', 'type': 'ss'},
+        ],
+        'proxy-groups': [
+          {'name': 'Proxy', 'type': 'select'},
+        ],
+        'rules': ['MATCH,Proxy'],
+        'listeners': [
+          {'name': 'in', 'type': 'mixed', 'port': 7891},
+        ],
+      },
+      overlay: {
+        'mode': 'rule',
+        'secret': '',
+        'proxies': null,
+        'rules': ['DOMAIN,youtube.com,流媒体'],
+        'x-append-proxy-groups': [
           {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
         ],
       },
     );
-    expect(
-      patch.where((entry) => entry['path'] == '/x-append-proxy-groups'),
-      isEmpty,
-    );
-    expect(patch.where((entry) => entry['path'] == '/proxies'), isEmpty);
+    expect(assembled['mode'], 'rule');
+    expect(assembled.containsKey('external-controller'), isFalse);
+    expect(assembled['secret'], '');
+    expect(assembled['proxies'], [
+      {'name': 'a', 'type': 'ss'},
+    ]);
+    expect(assembled['rules'], ['DOMAIN,youtube.com,流媒体', 'MATCH,Proxy']);
+    expect(assembled['proxy-groups'], [
+      {'name': 'Proxy', 'type': 'select'},
+      {'name': '流媒体', 'type': 'select', 'proxies': ['Proxy']},
+    ]);
+    expect(assembled.containsKey('x-append-proxy-groups'), isFalse);
+    // The source restriction: a profile's own listeners never open.
+    expect(assembled['listeners'], isEmpty);
   });
 
-  test('recipe restricts the source inbounds and system keys', () {
-    final recipe = composeRecipeOf('/p.yaml', const {});
-    expect(recipe['source'], {
-      'path': '/p.yaml',
-      'inbounds': false,
-      'system': false,
-    });
+  test('assembly restricts inbounds and system keys', () {
+    final assembled = assembleConfig(
+      profile: {
+        'tunnels': ['x'],
+        'ss-config': 'a',
+        'tuic-server': {'enable': true},
+        'iptables': {'enable': true},
+        'ntp': {'write-to-system': true},
+        'tls': {'custom-certificates': ['c']},
+        'compose': {'source': 'recipe'},
+      },
+    );
+    expect(assembled['tunnels'], isEmpty);
+    expect(assembled['ss-config'], '');
+    expect(assembled['tuic-server'], {'enable': false});
+    expect((assembled['iptables'] as Map)['enable'], isFalse);
+    expect((assembled['ntp'] as Map)['write-to-system'], isFalse);
+    expect(assembled.containsKey('tls'), isFalse);
+    expect(assembled.containsKey('compose'), isFalse);
   });
 }
 

@@ -1,20 +1,28 @@
+From f8588f7f08a7049e02a021c80ab3152939b8bcd6 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:19 +0000
+Subject: [PATCH] patch 32-ios-process-memory.patch
+
+---
+ crates/api/src/control.rs  | 2 +-
+ crates/platform/src/mem.rs | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 3506d5d7..888c0358 100644
+index 58d59b7e..83e6b283 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -37,8 +37,8 @@ pub use config::Reload;
- /// that made it: the pinned upstream commit and the patch set applied on top.
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
--const CORE_PIN: &str = "b7828ab3";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-29";
-+const CORE_PIN: &str = "597a1daa";
 +const PATCHES: &str = "01-32";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index 10bd09ef..036f5fe9 100644
+index 93ff04d1..76b985df 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
 @@ -36,7 +36,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
@@ -35,3 +43,6 @@ index 10bd09ef..036f5fe9 100644
          target_os = "linux",
          target_os = "android",
          windows
+-- 
+2.43.0
+

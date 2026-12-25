@@ -26,8 +26,8 @@ const _tailnet = {'network': 'tailscale'};
 /// Overlay key carrying proxy-groups to append to the profile's own
 /// (task.dart's missing-`流媒体` fallback): a plain `proxy-groups`
 /// overlay key would replace the profile's groups wholesale, so the
-/// patch builder turns this into an `append` entry instead. The Swift
-/// extension's TunnelBootSetup.composePatch does the same.
+/// assembly appends these instead. The Swift extension's
+/// TunnelBootSetup.assemble does the same.
 const appendProxyGroupsKey = 'x-append-proxy-groups';
 
 const _controllerKeys = [
@@ -38,46 +38,106 @@ const _controllerKeys = [
   'secret',
 ];
 
-String _pointer(String key) =>
-    '/${key.replaceAll('~', '~0').replaceAll('/', '~1')}';
-
-/// The old overlay as concord 597a1daa compose patch entries: each key
-/// replaces its section, rules go first, appended groups are appended,
-/// and the profile's own controller/secret never survive (the old
-/// overlay dropped them; the app's values travel in the overlay or the
-/// config.patch that follows). Mirrors the Swift app's composeRecipe.
-List<JsonMap> composePatchOf(JsonMap overlay) {
-  final patch = <JsonMap>[
-    for (final key in _controllerKeys)
-      if (!overlay.containsKey(key)) {'op': 'delete', 'path': _pointer(key)},
-  ];
-  final keys = overlay.keys.toList()..sort();
-  for (final key in keys) {
+/// The profile a host makes itself (concord 7305c410 removed recipes:
+/// `config.compose` / `profile.preview` are gone, the host assembles
+/// the whole file and applies it whole — the `concord-compose` crate
+/// is the same assembly for Rust hosts). [overlay] over [profile]:
+/// each key replaces its section, overlay rules are prepended,
+/// `x-append-proxy-groups` is appended, the profile's own
+/// controller/secret never survive, and the source's inbound/system
+/// keys are restricted as the old compose source (`inbounds: false,
+/// system: false`) restricted them. Mirrors the Swift extension's
+/// TunnelBootSetup.assemble.
+JsonMap assembleConfig({JsonMap? profile, JsonMap? overlay}) {
+  final config = <String, Object?>{...?profile};
+  config.remove('compose');
+  final over = overlay ?? const <String, Object?>{};
+  for (final key in _controllerKeys) {
+    if (!over.containsKey(key)) config.remove(key);
+  }
+  for (final entry in over.entries) {
     // A null overlay value means "absent" (profile.inspect's light
     // config nulls proxies/proxy-groups/rule/sub-rules); replacing
     // with null would wipe the profile's own section.
-    if (key == 'rules' || key == appendProxyGroupsKey) continue;
-    if (overlay[key] == null) continue;
-    patch.add({'op': 'replace', 'path': _pointer(key), 'value': overlay[key]});
+    if (entry.key == 'rules' || entry.key == appendProxyGroupsKey) continue;
+    if (entry.value == null) continue;
+    config[entry.key] = entry.value;
   }
-  final appended = overlay[appendProxyGroupsKey];
+  final appended = over[appendProxyGroupsKey];
   if (appended is List && appended.isNotEmpty) {
-    patch.add({'op': 'append', 'path': '/proxy-groups', 'value': appended});
+    final groups = config['proxy-groups'];
+    config['proxy-groups'] = [
+      if (groups is List) ...groups,
+      ...appended,
+    ];
   }
-  final rules = overlay['rules'];
+  final rules = over['rules'];
   if (rules is List && rules.isNotEmpty) {
-    patch.add({'op': 'prepend', 'path': '/rules', 'value': rules});
+    final own = config['rules'];
+    config['rules'] = [...rules, if (own is List) ...own];
   }
-  return patch;
+  _restrictSource(config);
+  return config;
 }
 
-/// The compose recipe for a profile + old-style overlay, over a source
-/// whose inbounds/system keys are restricted (profile ports/listeners
-/// never open on their own).
-JsonMap composeRecipeOf(String profilePath, JsonMap overlay) => {
-  'source': {'path': profilePath, 'inbounds': false, 'system': false},
-  'patch': composePatchOf(overlay),
-};
+/// The old compose source restriction (`inbounds: false, system:
+/// false` in concord-compose's `restrict_source`): a profile's own
+/// listeners/servers/system effects never open on their own. Host
+/// keys (tun.enable, controller, dns.listen) are the app's to set and
+/// stay as assembled.
+void _restrictSource(JsonMap config) {
+  if (config.containsKey('listeners')) config['listeners'] = const [];
+  if (config.containsKey('tunnels')) config['tunnels'] = const [];
+  if (config.containsKey('ss-config')) config['ss-config'] = '';
+  if (config.containsKey('vmess-config')) config['vmess-config'] = '';
+  if (config['tuic-server'] is Map) {
+    config['tuic-server'] = const {'enable': false};
+  }
+  final mesh = config['mesh'];
+  if (mesh is Map && mesh['tailscale'] is Map) {
+    (mesh['tailscale'] as Map).remove('inbound');
+  }
+  final iptables = config['iptables'];
+  if (iptables is Map && iptables.containsKey('enable')) {
+    iptables['enable'] = false;
+  }
+  final ntp = config['ntp'];
+  if (ntp is Map && ntp.containsKey('write-to-system')) {
+    ntp['write-to-system'] = false;
+  }
+  final tls = config['tls'];
+  if (tls is Map) {
+    tls.remove('custom-certificates');
+    tls.remove('custom-certifactes');
+    if (tls.isEmpty) config.remove('tls');
+  }
+}
+
+/// A profile file parsed back into a map, or null when it cannot be
+/// read as one (missing, encrypted, not a mapping).
+Future<JsonMap?> readProfileMap(String path) async {
+  try {
+    final text = await File(path).readAsString();
+    if (text.trim().isEmpty) return null;
+    final parsed = loadPlainYaml(text);
+    if (parsed is Map) {
+      return parsed.map((key, value) => MapEntry(key.toString(), value));
+    }
+  } catch (_) {
+    // The caller decides whether an unreadable profile is fatal.
+  }
+  return null;
+}
+
+List<OutboundRef> _outboundRefs(Object? section) => [
+  if (section is List)
+    for (final item in section)
+      if (item is Map && item['name'] is String)
+        OutboundRef(
+          name: item['name'] as String,
+          type: item['type']?.toString() ?? '',
+        ),
+];
 
 /// [CoreApi] over a JSON-RPC session.
 final class RpcCoreApi implements CoreApi {
@@ -226,62 +286,73 @@ final class RpcCoreApi implements CoreApi {
   Future<void> stopEngine() => _command('engine.stop');
 
   @override
+  @override
   Future<List<WarningInfo>> applyConfig({
     String? profilePath,
     JsonMap? overlay,
     Map<String, String> selection = const {},
     required CoreOptionsArg options,
     JsonMap? host,
-  }) {
-    // Concord 597a1daa: config.apply takes a source — a compose recipe
-    // for a profile + overlay, or the home's config.yaml whole when no
-    // profile is named (the old null-profile apply).
+  }) async {
+    // Concord 7305c410 removed recipes: the host assembles the whole
+    // profile itself (profile file + overlay) and applies the file
+    // whole. A null profile and overlay applies the home's
+    // config.yaml as it stands.
     final setup = <String, Object?>{
       'selection': selection,
       'options': options.toJson(),
       'host': ?host,
     };
-    final source = switch ((profilePath, overlay)) {
-      (final path?, final overlay?) => {
-        'compose': {'compose': composeRecipeOf(path, overlay), ...setup},
-      },
-      (final path?, null) => {
-        'compose': {'compose': composeRecipeOf(path, const {}), ...setup},
-      },
-      (null, final overlay?) => {
-        'compose': {
-          'compose': composeRecipeOf(_defaultConfigPath, overlay),
-          ...setup,
+    if (profilePath == null && overlay == null) {
+      return _call(
+        'config.apply',
+        (r) => warningsOf(_object(r)),
+        params: {
+          'source': {
+            'whole': {'path': _defaultConfigPath, ...setup},
+          },
         },
-      },
-      (null, null) => {
-        'whole': {'path': _defaultConfigPath, ...setup},
-      },
-    };
+      );
+    }
+    final profile = profilePath == null
+        ? null
+        : await readProfileMap(profilePath);
+    if (profilePath != null && profile == null && overlay == null) {
+      throw CoreMethodException(
+        code: 'rejected',
+        message: 'profile cannot be read: $profilePath',
+        details: const {'kind': 'rejected'},
+      );
+    }
+    final assembled = assembleConfig(profile: profile, overlay: overlay);
+    final path = await _writeAssembled(assembled);
     return _call(
       'config.apply',
       (r) => warningsOf(_object(r)),
-      params: {'source': source},
+      params: {
+        'source': {
+          'whole': {'path': path, ...setup},
+        },
+      },
     );
   }
 
-  @override
-  Future<List<WarningInfo>> composeConfig({
-    JsonMap? overlay,
-    Map<String, String> selection = const {},
-    required CoreOptionsArg options,
-    JsonMap? host,
-  }) {
-    return _call(
-      'config.compose',
-      (r) => warningsOf(_object(r)),
-      params: {
-        'compose': {'patch': composePatchOf(overlay ?? const {})},
-        'selection': selection,
-        'options': options.toJson(),
-        'host': ?host,
-      },
-    );
+  /// The assembled config as the home's config.yaml (absolute path,
+  /// as v0.1.82 resolved it), so the file the Core applies whole is
+  /// the file the next start reads. A home that cannot be written
+  /// (contract tests) falls back to a temp file.
+  Future<String> _writeAssembled(JsonMap assembled) async {
+    final text = yaml.encode(assembled);
+    try {
+      await File(_defaultConfigPath).writeAsString(text, flush: true);
+      return _defaultConfigPath;
+    } on FileSystemException {
+      final file = File(
+        p.join(Directory.systemTemp.path, 'flclash-assembled-config.yaml'),
+      );
+      await file.writeAsString(text, flush: true);
+      return file.path;
+    }
   }
 
   @override
@@ -317,39 +388,53 @@ final class RpcCoreApi implements CoreApi {
     },
   );
 
+  /// What [overlay] over the profile would make, assembled locally:
+  /// concord 7305c410 removed `profile.preview`, so the host makes
+  /// the profile itself and reads the names back out of it.
   @override
   Future<ProfilePreviewDto> previewProfile(
     String profilePath,
     JsonMap overlay, {
     bool document = false,
-  }) => _call(
-    'profile.preview',
-    (r) => ProfilePreviewDto.fromJson(_object(r)),
-    params: {
-      'compose': composeRecipeOf(profilePath, overlay),
-      'document': document,
-    },
-  );
+  }) async {
+    final profile = await readProfileMap(profilePath);
+    if (profile == null) {
+      throw CoreMethodException(
+        code: 'rejected',
+        message: 'profile cannot be read: $profilePath',
+        details: const {'kind': 'rejected'},
+      );
+    }
+    final assembled = assembleConfig(profile: profile, overlay: overlay);
+    final rules = assembled['rules'];
+    return ProfilePreviewDto(
+      proxies: _outboundRefs(assembled['proxies']),
+      proxyGroups: _outboundRefs(assembled['proxy-groups']),
+      rules: rules is List ? rules.length : 0,
+      matchRules: [
+        if (rules is List)
+          for (final rule in rules)
+            if (rule is String && rule.startsWith('MATCH,')) rule,
+      ],
+      document: document ? yaml.encode(assembled) : null,
+    );
+  }
 
   @override
   Future<ConfigReadOutput> readConfig(
     String profilePath, {
     String? outputFile,
   }) async {
-    final preview = await previewProfile(
-      profilePath,
-      const {},
-      document: true,
-    );
-    final document = preview.document;
-    if (document == null || document.isEmpty) {
-      throw StateError('profile.preview 没有返回配置文档');
+    final config = await readProfileMap(profilePath);
+    if (config == null) {
+      throw CoreMethodException(
+        code: 'rejected',
+        message: 'profile cannot be read: $profilePath',
+        details: const {'kind': 'rejected'},
+      );
     }
-    final parsed = loadPlainYaml(document);
-    final config = parsed is Map
-        ? parsed.map((key, value) => MapEntry(key.toString(), value))
-        : <String, Object?>{};
     if (outputFile != null) {
+      final document = yaml.encode(config);
       await File(outputFile).writeAsString(document);
       return ConfigReadOutput(
         config: config,
@@ -395,11 +480,11 @@ final class RpcCoreApi implements CoreApi {
     return TextOutput(text: document, size: document.length);
   }
 
+  /// Concord 7305c410 removed `profile.clearEffect`: scripts run in
+  /// the host now and keep no core-side effect to clear.
   @override
-  Future<void> clearEffect(int profileId) =>
-      _command('profile.clearEffect', params: {'profileId': profileId});
+  Future<void> clearEffect(int profileId) async {}
 
-  @override
   Future<ProxyGroupsDto> proxyGroups() =>
       _call('proxy.groups', (r) => ProxyGroupsDto.fromJson(_object(r)));
 

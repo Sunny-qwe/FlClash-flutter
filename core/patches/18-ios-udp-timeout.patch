@@ -1,8 +1,18 @@
+From 23dc36bc529fd47b2c6e074afe38e011927fe52c Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:17 +0000
+Subject: [PATCH] patch 18-ios-udp-timeout.patch
+
+---
+ crates/tun/src/options.rs     |  7 +++++++
+ crates/tunnel/src/udp/idle.rs | 14 +++++++++-----
+ 2 files changed, 16 insertions(+), 5 deletions(-)
+
 diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
-index 62735d84..a3cee09d 100644
+index 1e27db9a..d3e0ca85 100644
 --- a/crates/tun/src/options.rs
 +++ b/crates/tun/src/options.rs
-@@ -172,6 +172,13 @@ pub struct TunOptions {
+@@ -174,6 +174,13 @@ pub struct TunOptions {
      pub wintun_path: Option<PathBuf>,
  }
  
@@ -47,3 +57,6 @@ index f7328ee1..cd79190a 100644
          }
      }
  
+-- 
+2.43.0
+

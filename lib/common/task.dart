@@ -150,7 +150,7 @@ const streamingGroupName = '流媒体';
 /// profile defines none. With [outboundNames] given the profile's own
 /// groups stay in its file, so the group travels under the overlay's
 /// `x-append-proxy-groups` key and the compose patch appends it
-/// (rpc_core_api.dart `composePatchOf`); a full built config just
+/// (rpc_core_api.dart `assembleConfig`); a full built config just
 /// gains the group. Unknown outbounds (no names, no groups in hand)
 /// leave the config alone, as before.
 void ensureStreamingGroup(

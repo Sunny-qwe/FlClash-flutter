@@ -63,7 +63,6 @@ class SetupAction extends _$SetupAction with ServiceListener {
   DateTime? _runTimeMovedAt;
   var _resumeOnRestart = false;
   var _exiting = false;
-  ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
 
   /// The Core rejected the last apply and fell back to its built-in
@@ -511,10 +510,20 @@ class SetupAction extends _$SetupAction with ServiceListener {
       if (!await file.exists() || await file.length() == 0) {
         return;
       }
-      _appliedBase = SetupBase(path: path, overlay: const {});
+      // The extension assembles the whole file from the overlay, so
+      // the fallback forwards the profile parsed whole; an
+      // unparseable file forwards an empty overlay and the extension
+      // applies the staged file as-is.
+      Map<String, dynamic> overlay;
+      try {
+        overlay = await _core.readConfig(profileId);
+      } catch (_) {
+        overlay = const {};
+      }
+      _appliedBase = SetupBase(path: path, overlay: overlay);
       commonPrint.log(
         'start without an applied base: forwarding the profile file '
-        'as-is (no overlay; the next successful setup replaces it)',
+        'as-is (the next successful setup replaces it)',
         logLevel: LogLevel.warning,
       );
     } catch (_) {
@@ -1146,6 +1155,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
     final profileBase = profileId != null && !isCustom && !hasScript
         ? await _core.getProfileBase(profileId)
         : null;
+    // Concord 7305c410 removed recipes: the host assembles the whole
+    // profile itself, so the build starts from the full profile file
+    // (proxies/groups/rules included), not profile.inspect's light
+    // config whose bulk sections the compose source used to supply.
+    // profileBase still carries the digest/match rules for the md5
+    // and the missing-`流媒体` fallback's default exit.
     Map<String, dynamic> rawConfig = isCustom
         ? {
             'proxies': appProxiesPayload(
@@ -1154,8 +1169,9 @@ class SetupAction extends _$SetupAction with ServiceListener {
               groups: setupState.proxyGroups,
             ),
           }
-        : profileBase?.base.config ??
-              (profileId == null ? {} : await _core.readConfig(profileId));
+        : profileId == null
+        ? {}
+        : await _core.readConfig(profileId);
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
     if (hasScript) {
@@ -1184,18 +1200,10 @@ class SetupAction extends _$SetupAction with ServiceListener {
         defaultUA: defaultUA,
         authentication: networkSetting.authentication.credentials,
         exitTargets: setupState.exitTargets,
-        // Always on the merged-profile path, not only for custom
-        // exits: the build needs the names to add the missing
-        // `流媒体` group (task.dart ensureStreamingGroup). Best-effort
-        // — a preview failure leaves the names unknown and the build
-        // exactly as before, rather than failing the whole setup.
-        outboundNames: switch ((profileId, profileBase)) {
-          (final id?, final base?) => await _outboundNamesOrNull(
-            id,
-            base.base.digest,
-          ),
-          _ => null,
-        },
+        // The full profile is in hand, so ensureStreamingGroup reads
+        // the outbound names out of it and appends the missing
+        // `流媒体` group directly (no x-append overlay key).
+        outboundNames: null,
         defaultExitTarget: profileBase == null
             ? null
             : lastMatchTarget(profileBase.base.matchRules),
@@ -1223,37 +1231,12 @@ class SetupAction extends _$SetupAction with ServiceListener {
     return (
       yaml: res.yaml,
       md5: '${res.md5}${base.digest}'.toMd5(),
-      counts: (
-        groups: res.counts.groups + base.proxyGroups,
-        proxies: res.counts.proxies + base.proxies,
-        rules: res.counts.rules + base.rules,
-      ),
+      // The built config is the whole profile now; its counts
+      // already include the profile's proxies/groups/rules.
+      counts: res.counts,
       base: SetupBase(path: path, overlay: res.overlay ?? const {}),
       overlay: res.overlay,
     );
-  }
-
-  Future<Set<String>?> _outboundNamesOrNull(int profileId, String digest) async {
-    try {
-      return await _outboundNamesOf(profileId, digest);
-    } catch (error) {
-      commonPrint.log(
-        'outbound names: ${compactError(error)}',
-        logLevel: LogLevel.warning,
-      );
-      return null;
-    }
-  }
-
-  Future<Set<String>> _outboundNamesOf(int profileId, String digest) async {
-    final cached = _outboundNames;
-    if (cached != null && cached.digest == digest) {
-      return cached.names;
-    }
-    final outbounds = await _core.getProfileOutbounds(profileId);
-    final names = outboundNamesOf(outbounds);
-    _outboundNames = (digest: digest, names: names);
-    return names;
   }
 
   /// Only what the custom profile actually references is injected, so an

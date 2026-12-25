@@ -1,21 +1,31 @@
+From 8f82e68012b20980f147bab6bc43b4f26f5b81fb Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:19 +0000
+Subject: [PATCH] patch 33-mitm-rsa-leaf-compat.patch
+
+---
+ crates/api/src/control.rs |  2 +-
+ crates/mitm/src/ca.rs     | 12 +++++++-----
+ 2 files changed, 8 insertions(+), 6 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 888c0358..9dcd8ba5 100644
+index 83e6b283..fa04ac77 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "597a1daa";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-32";
 +const PATCHES: &str = "01-33";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 11a3a47a..bfab7cc0 100644
+index 73f70065..97bb4b5c 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
-@@ -12,8 +12,7 @@ use concord_platform::HomeDir;
+@@ -13,8 +13,7 @@ use concord_platform::HomeDir;
  use rand::Rng;
  use rcgen::{
      BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -55,3 +65,6 @@ index 11a3a47a..bfab7cc0 100644
          .map_err(|err| CaError::invalid(err.to_string()))?;
      let leaf_der = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(leaf_pair.serialize_der()));
      let signing = aws_lc_rs::sign::any_supported_type(&leaf_der)
+-- 
+2.43.0
+

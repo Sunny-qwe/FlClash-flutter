@@ -1,14 +1,23 @@
+From df4e02e75bc7d69c1daa31a95c729522b5b627ec Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:20 +0000
+Subject: [PATCH] patch 36-ios-local-prefixes.patch
+
+---
+ bins/ios/src/platform.rs  | 22 +++++++++++++++++++++-
+ crates/api/src/control.rs |  4 ++--
+ 2 files changed, 23 insertions(+), 3 deletions(-)
+
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
-index 4795624b..a262e4ad 100644
+index e4aea804..80d12860 100644
 --- a/bins/ios/src/platform.rs
 +++ b/bins/ios/src/platform.rs
-@@ -1,17 +1,19 @@
--use std::net::SocketAddr;
+@@ -1,15 +1,19 @@
 +use std::net::{IpAddr, SocketAddr};
- 
++
  use async_trait::async_trait;
  use concord_common::{FlowKey, ProcessInfo, RawSocket};
--use concord_platform::{FdPressure, InterfaceInfo, Platform, Protection};
+-use concord_platform::{FdPressure, Platform, Protection};
 +use concord_platform::{FdPressure, InterfaceInfo, NativePlatform, Platform, Protection};
  
  pub struct IosPlatform {
@@ -24,7 +33,7 @@ index 4795624b..a262e4ad 100644
          }
      }
  }
-@@ -39,4 +41,20 @@ impl Platform for IosPlatform {
+@@ -28,4 +32,20 @@ impl Platform for IosPlatform {
      fn fd_pressure(&self) -> bool {
          self.pressure.should_block()
      }
@@ -46,10 +55,10 @@ index 4795624b..a262e4ad 100644
 +    }
  }
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 9dcd8ba5..4dae50dc 100644
+index fa04ac77..10b73d54 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -13,9 +13,9 @@ use crate::convert::{self, Blame, api_error};
+@@ -12,9 +12,9 @@ use crate::convert::{self, Blame, api_error};
  use crate::service::ServiceInfo;
  use crate::stream::Subscription;
  
@@ -58,14 +67,17 @@ index 9dcd8ba5..4dae50dc 100644
  use crate::fds::AdoptedFds;
 -use crate::channels::PacketChannels;
  
- mod compose;
  mod config;
-@@ -38,7 +38,7 @@ pub use config::Reload;
+ mod lifecycle;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "597a1daa";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-33";
 +const PATCHES: &str = "01-36";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
+-- 
+2.43.0
+

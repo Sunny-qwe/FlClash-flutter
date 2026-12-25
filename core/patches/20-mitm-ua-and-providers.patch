@@ -1,17 +1,27 @@
+From 3c608597854acb2dc8a49a4b7e9393da6b31c94b Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:17 +0000
+Subject: [PATCH] patch 20-mitm-ua-and-providers.patch
+
+---
+ crates/engine/src/engine/mitm/fetch.rs        | 42 ++++++++++++--
+ crates/engine/src/resources/rule_providers.rs | 57 ++++++++++++++++---
+ 2 files changed, 85 insertions(+), 14 deletions(-)
+
 diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
-index e0ebcab8..cffb6399 100644
+index 74cf9bdb..358f0009 100644
 --- a/crates/engine/src/engine/mitm/fetch.rs
 +++ b/crates/engine/src/engine/mitm/fetch.rs
-@@ -10,7 +10,7 @@ use concord_common::budget::DEFAULT_RESOURCE_LIMIT;
- use concord_common::sync::lock;
+@@ -11,7 +11,7 @@ use concord_common::sync::lock;
  use concord_common::{ResourceKind, ResourcePhase, ResourceUpdate};
  use concord_config::mitm::modules::stored_name_of;
+ use concord_config::mitm::text::shown_start;
 -use concord_download::Spilled;
 +use concord_download::{FetchRequest, Spilled};
  use concord_mitm::{Mitm, SectionError};
  use tokio_util::sync::CancellationToken;
  
-@@ -18,8 +18,21 @@ use super::super::disk;
+@@ -19,8 +19,21 @@ use super::super::disk;
  use super::super::index::{FetchFailure, Index, managed_path, staging_dir};
  use super::{Applied, ModuleRefresh, Profile, Refetch, ResourceStore, StoreState};
  use crate::error::Failure;
@@ -33,7 +43,7 @@ index e0ebcab8..cffb6399 100644
  type Fetched = Result<Spilled, FetchFailure>;
  
  /// One URL's answer, numbered as its request was sent.
-@@ -218,10 +231,14 @@ impl ResourceStore {
+@@ -219,10 +232,14 @@ impl ResourceStore {
                  state.next_request += 1;
                  state.next_request
              };
@@ -52,7 +62,7 @@ index e0ebcab8..cffb6399 100644
              downloads.push(Download {
                  url,
                  request,
-@@ -351,6 +368,8 @@ impl ResourceStore {
+@@ -352,6 +369,8 @@ impl ResourceStore {
          }
          if installed {
              self.table.set_closed_capacity(job.mitm.capture_entries());
@@ -61,7 +71,7 @@ index e0ebcab8..cffb6399 100644
          }
          Ok(phase)
      }
-@@ -409,3 +428,16 @@ impl ResourceStore {
+@@ -410,3 +429,16 @@ impl ResourceStore {
          });
      }
  }
@@ -79,7 +89,7 @@ index e0ebcab8..cffb6399 100644
 +    }
 +}
 diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
-index 012a2ffc..cd3973e2 100644
+index 92b819d3..649e6524 100644
 --- a/crates/engine/src/resources/rule_providers.rs
 +++ b/crates/engine/src/resources/rule_providers.rs
 @@ -30,8 +30,14 @@ use super::rule_cache;
@@ -97,7 +107,7 @@ index 012a2ffc..cd3973e2 100644
  type Hash = [u8; 16];
  
  pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
-@@ -301,13 +307,23 @@ impl RuleProviders {
+@@ -293,13 +299,23 @@ impl RuleProviders {
          source: Arc<Payload>,
          compiled: Option<String>,
      ) -> Result<ParsedRuleSet, RuleLoadError> {
@@ -122,7 +132,7 @@ index 012a2ffc..cd3973e2 100644
                  .with_bytes(read_limit, |bytes| {
                      let cached = compiled
                          .as_deref()
-@@ -324,7 +340,10 @@ impl RuleProviders {
+@@ -316,7 +332,10 @@ impl RuleProviders {
                      }
                  })
                  .map_err(RuleLoadError::from_io)?
@@ -134,7 +144,7 @@ index 012a2ffc..cd3973e2 100644
          })
          .await?
      }
-@@ -619,6 +638,10 @@ impl RuleProviders {
+@@ -611,6 +630,10 @@ impl RuleProviders {
          tasks: &TaskTracker,
      ) {
          let loading = Arc::new(AtomicUsize::new(self.list.len()));
@@ -145,7 +155,7 @@ index 012a2ffc..cd3973e2 100644
          if self.list.is_empty() {
              self.prune_compiled();
          }
-@@ -627,10 +650,19 @@ impl RuleProviders {
+@@ -619,10 +642,19 @@ impl RuleProviders {
              let stop = stop.clone();
              let answered = answered.clone();
              let loading = loading.clone();
@@ -166,7 +176,7 @@ index 012a2ffc..cd3973e2 100644
                  }
              });
          }
-@@ -642,6 +674,7 @@ impl RuleProviders {
+@@ -634,6 +666,7 @@ impl RuleProviders {
          answered: &CancellationToken,
          loading: &AtomicUsize,
          stop: &CancellationToken,
@@ -174,12 +184,31 @@ index 012a2ffc..cd3973e2 100644
      ) {
          let watch = match (&provider.def.source, &provider.path) {
              (RuleSource::File { .. }, Some(path)) => {
-@@ -651,6 +684,8 @@ impl RuleProviders {
+@@ -642,12 +675,18 @@ impl RuleProviders {
+             _ => None,
          };
          let report = |phase| self.report(provider, phase);
-         let (fetch, initial) = {
+-        let (stale, retry) = match first_load(self.initial(provider), answered, report).await {
+-            Ok(stale) => (stale, false),
+-            Err(err) => {
+-                tracing::error!("initial rule provider {} error: {err}", provider.def.name);
+-                let remote = matches!(provider.def.source, RuleSource::Http(_));
+-                (false, remote && provider.def.interval > 0)
++        let (stale, retry) = {
++            // iOS: bound concurrent first loads (parse + compile) inside
++            // the extension memory cap; the permit is held only here.
 +            #[cfg(target_os = "ios")]
 +            let _initial_permit = initial_slots.acquire().await.ok();
-             let load = self.initial(provider);
-             tokio::pin!(load);
-             tokio::select! {
++            match first_load(self.initial(provider), answered, report).await {
++                Ok(stale) => (stale, false),
++                Err(err) => {
++                    tracing::error!("initial rule provider {} error: {err}", provider.def.name);
++                    let remote = matches!(provider.def.source, RuleSource::Http(_));
++                    (false, remote && provider.def.interval > 0)
++                }
+             }
+         };
+         // mihomo collects garbage once every provider it waits for has tried to load.
+-- 
+2.43.0
+

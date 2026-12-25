@@ -1,8 +1,24 @@
+From 9897200e248479b29e4d8de1212032ab8a6a8efb Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:17 +0000
+Subject: [PATCH] patch 21-reality-compat-and-mitm-quic-sniff.patch
+
+---
+ crates/config/src/mitm/module/surge.rs | 77 +++++++++++++++++++++-
+ crates/config/src/proxy/parse.rs       | 16 ++++-
+ crates/config/src/proxy/parse/tls.rs   | 90 +++++++++++++++++++++++++-
+ crates/tunnel/src/sniff/mod.rs         |  2 +-
+ crates/tunnel/src/sniff/quic.rs        | 10 +++
+ crates/tunnel/src/sniff/quic_tests.rs  |  7 ++
+ crates/tunnel/src/udp/mod.rs           |  2 +-
+ crates/tunnel/src/udp/nat.rs           | 28 +++++++-
+ 8 files changed, 222 insertions(+), 10 deletions(-)
+
 diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
-index 2cfc7cbe..0ffca22f 100644
+index 88f1c640..4f591003 100644
 --- a/crates/config/src/mitm/module/surge.rs
 +++ b/crates/config/src/mitm/module/surge.rs
-@@ -144,17 +144,48 @@ fn declarations(lines: &[&str], def: &mut ModuleDef) -> Declarations {
+@@ -170,19 +170,50 @@ impl<'l> Section<'l> {
      }
  }
  
@@ -35,11 +51,13 @@ index 2cfc7cbe..0ffca22f 100644
          meta,
          format,
          inline_sets,
--    } = declarations(lines, &mut def);
-+    } = declarations(decl_lines, &mut def);
-     let mut reader = Reader::new(input, inline_sets, def);
-     reader.def.format = format;
-     let mut section: Option<(&str, String)> = None;
+-    } = declarations(lines, input, &mut def);
++    } = declarations(decl_lines, input, &mut def);
+     def.format = format;
+     let declared = std::mem::take(&mut def.arguments);
+     let arguments = Arguments::new(&declared, input.arguments, input.limit);
+     let mut reader = Reader::new(input, lines, arguments, inline_sets, def);
+     let mut section: Option<Section<'_>> = None;
      for (index, &trimmed) in lines.iter().enumerate() {
 +        if let Some((open, close)) = js_header {
 +            if index <= open {
@@ -49,18 +67,18 @@ index 2cfc7cbe..0ffca22f 100644
 +                break;
 +            }
 +        }
-         if trimmed.is_empty() || (is_comment(trimmed) && !trimmed.starts_with("#!REQUIREMENT")) {
-             continue;
-         }
-@@ -176,6 +207,7 @@ pub(super) fn read_lines(lines: &[&str], input: &ModuleInput<'_>) -> ModuleDef {
-         let Some((section, lower)) = section.as_ref().map(|(s, l)| (*s, l.as_str())) else {
+         let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+         if let Some(name) = section_name(trimmed) {
+             section = Some(Section::new(name, number));
+@@ -205,6 +236,7 @@ pub(super) fn read_lines(lines: &[&str], input: &ModuleInput<'_>) -> ModuleDef {
+         let Some(section) = &mut section else {
              match qx::kind(line) {
                  Some(kind) => reader.read_qx(kind, line, number),
 +                None if js_header.is_some() => {}
                  None if reader.def.format == ModuleFormat::QuantumultX => {
                      reader.ignore(number, IgnoreReason::Unreadable, None)
                  }
-@@ -683,3 +715,46 @@ mod tests {
+@@ -760,3 +792,46 @@ mod tests {
          );
      }
  }
@@ -108,13 +126,13 @@ index 2cfc7cbe..0ffca22f 100644
 +    }
 +}
 diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
-index 1285e31d..a0e1ce34 100644
+index 3ffbaae1..f8f76f15 100644
 --- a/crates/config/src/proxy/parse.rs
 +++ b/crates/config/src/proxy/parse.rs
-@@ -292,7 +292,13 @@ fn parse_vmess(f: &mut Fields<'_>, caps: &Capabilities) -> R<VmessOpts> {
+@@ -298,7 +298,13 @@ fn parse_vmess(f: &mut Fields<'_>) -> R<VmessOpts> {
      let uuid = f.req_string("uuid")?;
      let cipher = f.req_string("cipher")?;
-     let mut tls = tls_opts(f, "servername", caps)?;
+     let mut tls = tls_opts(f, "servername")?;
 -    tls.enabled = f.boolean("tls")?;
 +    tls.enabled = if f.has("tls") {
 +        f.boolean("tls")?
@@ -126,10 +144,10 @@ index 1285e31d..a0e1ce34 100644
      let network = f.string("network")?;
      // Templates may keep these VMess options when a different network is selected.
      f.has("mekya-opts");
-@@ -320,7 +326,13 @@ fn parse_vless(f: &mut Fields<'_>, caps: &Capabilities) -> R<VlessOpts> {
+@@ -326,7 +332,13 @@ fn parse_vless(f: &mut Fields<'_>) -> R<VlessOpts> {
      let (server, port) = server_port(f)?;
      let uuid = f.req_string("uuid")?;
-     let mut tls = tls_opts(f, "servername", caps)?;
+     let mut tls = tls_opts(f, "servername")?;
 -    tls.enabled = f.boolean("tls")?;
 +    tls.enabled = if f.has("tls") {
 +        f.boolean("tls")?
@@ -139,13 +157,13 @@ index 1285e31d..a0e1ce34 100644
 +            .is_some_and(|r| !r.public_key.is_empty())
 +    };
      let network = f.string("network")?;
-     let transport = transport(f, &network, caps)?;
+     let transport = transport(f, &network)?;
      ignore_ws_reality(f, &tls, &transport);
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index e57b0398..e7deb234 100644
+index 506b0dfa..735c6243 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
-@@ -162,18 +162,44 @@ pub(super) fn ignore_ws_reality(f: &mut Fields<'_>, tls: &TlsOpts, transport: &T
+@@ -150,18 +150,47 @@ pub(super) fn ignore_ws_reality(f: &mut Fields<'_>, tls: &TlsOpts, transport: &T
      }
  }
  
@@ -170,30 +188,33 @@ index e57b0398..e7deb234 100644
 +    ) || crate::proxy::deprecated_fingerprint(value).is_some()
 +}
 +
- fn tls_fields(f: &mut Fields<'_>, name_key: &str, caps: &Capabilities) -> R<TlsOpts> {
+ fn tls_fields(f: &mut Fields<'_>, name_key: &str) -> R<TlsOpts> {
 +    let mut fingerprint = f.string("fingerprint")?;
 +    let mut client_fingerprint = f.string("client-fingerprint")?;
 +    if client_fingerprint.is_empty() && is_utls_client_fingerprint(&fingerprint) {
 +        client_fingerprint = std::mem::take(&mut fingerprint);
 +    }
      Ok(TlsOpts {
-         enabled: false,
          server_name: f.string(name_key)?,
          alpn: f.strings("alpn")?,
          alpn_set: f.has("alpn"),
-         skip_cert_verify: f.boolean("skip-cert-verify")?,
--        fingerprint: f.string("fingerprint")?,
-+        fingerprint,
-         certificate: f.string("certificate")?,
-         private_key: f.string("private-key")?,
-         name_cert_verify: f.string("name-cert-verify")?,
 -        client_fingerprint: f.string("client-fingerprint")?,
 +        client_fingerprint,
-         reality: None,
-         jls: None,
-         ech: ech_opts(f, caps)?,
-@@ -197,3 +223,60 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
-         ..TlsOpts::default()
+         ech: ech_opts(f)?,
++        fingerprint,
+         ..certificates(f)?
+     })
+ }
+ 
+-/// The TLS fields every type with TLS reads.
++/// The TLS fields every type with TLS reads. `fingerprint` is read by
++/// the caller where the uTLS-profile move above applies; here it is
++/// read only when no caller has (plain TLS, GOST relay).
+ pub(super) fn certificates(f: &mut Fields<'_>) -> R<TlsOpts> {
+     Ok(TlsOpts {
+         skip_cert_verify: f.boolean("skip-cert-verify")?,
+@@ -183,3 +212,60 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
+         ..certificates(f)?
      })
  }
 +
@@ -300,10 +321,10 @@ index c5cc538d..62169d97 100644
 +    assert_eq!(peek_initial_sni(b"not-quic"), None);
 +}
 diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index 058a79a1..67d20a1e 100644
+index a17e9d9a..784cc571 100644
 --- a/crates/tunnel/src/udp/mod.rs
 +++ b/crates/tunnel/src/udp/mod.rs
-@@ -42,7 +42,7 @@ use self::sweep::start_scanner;
+@@ -43,7 +43,7 @@ use self::sweep::start_scanner;
  use crate::flow::{FlowState, pre_handle};
  use crate::route::{Decision, route};
  use crate::runtime::{Inner, Runtime};
@@ -313,10 +334,10 @@ index 058a79a1..67d20a1e 100644
  use crate::target::datagram_target;
  use crate::tcp::{failed_record, new_record, server_host};
 diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
-index 4d086f17..458421a5 100644
+index a87b3295..e91d411a 100644
 --- a/crates/tunnel/src/udp/nat.rs
 +++ b/crates/tunnel/src/udp/nat.rs
-@@ -313,7 +313,12 @@ pub(super) fn deliver(
+@@ -309,7 +309,12 @@ pub(super) fn deliver(
      }
  }
  
@@ -330,7 +351,7 @@ index 4d086f17..458421a5 100644
      let mut state = FlowState::new(meta);
      if !state.valid() {
          tracing::warn!(
-@@ -327,6 +332,20 @@ fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, O
+@@ -323,6 +328,20 @@ fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, O
          tracing::debug!("[Metadata PreHandle] error: {err}");
          return None;
      }
@@ -351,7 +372,7 @@ index 4d086f17..458421a5 100644
  
      let plan = runtime
          .sniffer
-@@ -358,7 +377,7 @@ fn start_flow(
+@@ -354,7 +373,7 @@ fn start_flow(
      payload: UdpPayload<'_>,
      reply: Arc<dyn UdpReply>,
  ) {
@@ -359,8 +380,8 @@ index 4d086f17..458421a5 100644
 +    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta, payload.as_slice()) else {
          return;
      };
-     let epoch = CloseEpoch::capture(inner);
-@@ -400,7 +419,10 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
+     let idle = idle_for(id.dst.port(), payload.as_slice());
+@@ -395,7 +414,10 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
          if let Some(slot) = inner.interceptor.load_full()
              && slot.0.drop_quic(&init.state.intercept())
          {
@@ -372,3 +393,6 @@ index 4d086f17..458421a5 100644
          }
          connect(&inner, &mut init).await
      };
+-- 
+2.43.0
+

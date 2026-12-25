@@ -1,8 +1,24 @@
+From 74bd374fcf01fe3419f408f07468fb5eaf54050d Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:14 +0000
+Subject: [PATCH] patch 01-bins-ios.patch
+
+---
+ bins/ios/Cargo.toml    |   3 +-
+ bins/ios/README.md     |  50 ++++++++++++++
+ bins/ios/concord_ios.h | 126 ++++++++++++++++++++++++++++++++++++
+ bins/ios/src/bridge.rs | 144 +++++++++++++++++++++++++++++++++++++++++
+ bins/ios/src/lib.rs    |   1 +
+ 5 files changed, 323 insertions(+), 1 deletion(-)
+ create mode 100644 bins/ios/README.md
+ create mode 100644 bins/ios/concord_ios.h
+ create mode 100644 bins/ios/src/bridge.rs
+
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
-index 464eec93..2faaa002 100644
+index 91bca621..36810e8f 100644
 --- a/bins/ios/Cargo.toml
 +++ b/bins/ios/Cargo.toml
-@@ -9,13 +9,14 @@ description = "Concord as an iOS static library with a C ABI"
+@@ -9,7 +9,8 @@ description = "Concord as an iOS static library with a C ABI"
  repository.workspace = true
  
  [lib]
@@ -12,13 +28,6 @@ index 464eec93..2faaa002 100644
  doctest = false
  
  [dependencies]
- concord-common = { workspace = true, features = ["io"] }
- concord-embed = { workspace = true }
--concord-engine = { workspace = true }
-+concord-engine = { workspace = true, features = ["script"] }
- concord-ffi = { workspace = true }
- concord-platform = { workspace = true }
- async-trait = { workspace = true }
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
 index 00000000..f0460ce0
@@ -357,52 +366,8 @@ index 00000000..594ba1e6
 +/// Unused marker so the `c_void` import in the header docs stays honest.
 +#[allow(dead_code)]
 +fn _unused(_: *mut c_void) {}
-diff --git a/bins/ios/src/core.rs b/bins/ios/src/core.rs
-index 72989925..8abf8b12 100644
---- a/bins/ios/src/core.rs
-+++ b/bins/ios/src/core.rs
-@@ -7,7 +7,7 @@ use concord_engine::{Engine, HostProfile};
- 
- use crate::platform::IosPlatform;
- 
--const CAPABILITIES: &[&str] = &["tun.inherited"];
-+const CAPABILITIES: &[&str] = &["tun.inherited", "tun.channel"];
- 
- pub const DEFAULT_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
- 
-@@ -17,7 +17,10 @@ pub struct Core {
- }
- 
- impl Core {
--    pub fn new(host: HostProfile, workers: NonZeroUsize) -> io::Result<Self> {
-+    pub fn new(mut host: HostProfile, workers: NonZeroUsize) -> io::Result<Self> {
-+        // This host runs MITM and its scripts (the upstream iOS profile
-+        // leaves MITM off); the profile's small iOS resource limits stay.
-+        host.mitm = true;
-         let options = EmbedOptions {
-             host,
-             capabilities: CAPABILITIES,
-@@ -79,15 +82,15 @@ mod tests {
-         assert_eq!(reply["result"]["platform"]["privileged"], false);
-         assert_eq!(
-             reply["result"]["platform"]["capabilities"],
--            json!(["tun.inherited"])
-+            json!(["tun.inherited", "tun.channel"])
-         );
--        assert_eq!(reply["result"]["features"]["mitm"], false);
-+        assert_eq!(reply["result"]["features"]["mitm"], true);
-         let capabilities = json!({"id": 2, "method": "core.capabilities", "params": {}});
-         assert!(hub.send(session, capabilities.to_string().as_bytes()));
-         let reply: Value =
-             serde_json::from_slice(&inbox.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
-         assert_eq!(reply["id"], 2);
--        assert_eq!(reply["result"]["features"]["mitm"], false);
-+        assert_eq!(reply["result"]["features"]["mitm"], true);
-     }
- 
-     #[test]
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
-index c5644afb..6ceadb6e 100644
+index 960a3ddf..481c0d34 100644
 --- a/bins/ios/src/lib.rs
 +++ b/bins/ios/src/lib.rs
 @@ -6,6 +6,7 @@
@@ -413,3 +378,6 @@ index c5644afb..6ceadb6e 100644
  mod core;
  mod log;
  mod platform;
+-- 
+2.43.0
+

@@ -2252,7 +2252,7 @@ final class CoreFrameRouter {
       let local: Set<String> = [
         "core.hello", "core.init", "core.capabilities",
         "config.validate", "config.decrypt",
-        "profile.inspect", "profile.preview",
+        "profile.inspect",
         "validate.proxies", "validate.filters", "convert.subscription",
         "convert.encodeLinks", "convert.decodeLinks",
         "mitm.certificate", "mitm.generateCertificate", "mitm.issueCertificate",

@@ -1,18 +1,30 @@
+From d89357385733f3135da9e10042fd5384cfc5763f Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:18 +0000
+Subject: [PATCH] patch 28-mitm-address-san.patch
+
+---
+ crates/api/src/control.rs       |   2 +-
+ crates/mitm/src/ca.rs           | 175 +++++++++++++++++++++++---------
+ crates/mitm/src/engine.rs       |  46 +++++++--
+ crates/mitm/src/engine_tests.rs |  37 ++++++-
+ 4 files changed, 195 insertions(+), 65 deletions(-)
+
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 107a15cf..c598d580 100644
+index eb361e0d..5ee5ffb7 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -38,7 +38,7 @@ pub use config::Reload;
+@@ -36,7 +36,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "b7828ab3";
+ const CORE_PIN: &str = "7305c410";
 -const PATCHES: &str = "01-27";
 +const PATCHES: &str = "01-28";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 66c09df8..11a3a47a 100644
+index cff25cbb..73f70065 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
 @@ -82,18 +82,22 @@ struct Leaf {
@@ -105,11 +117,15 @@ index 66c09df8..11a3a47a 100644
          self.server_config(&leaf, alpn)
      }
  
-@@ -275,56 +280,71 @@ impl Ca {
-         Ok(self.leaf(host)?.der.clone())
+@@ -271,56 +276,75 @@ impl Ca {
+         Ok(Arc::new(config))
      }
  
 -    fn cache_leaf(&self, host: String, leaf: Arc<Leaf>) {
++    pub fn leaf_der(&self, host: &str) -> Result<CertificateDer<'static>, CaError> {
++        Ok(self.leaf(host)?.der.clone())
++    }
++
 +    fn cache_leaf(&self, key: LeafCacheKey, leaf: Arc<Leaf>) {
          let size = match self.cache_size.load(Ordering::Relaxed) {
              0 => crate::limits::DEFAULT_CERTIFICATE_CACHE as usize,
@@ -188,7 +204,7 @@ index 66c09df8..11a3a47a 100644
                  drop(guard);
                  let _ = tx.send(Some(outcome));
              });
-@@ -341,7 +361,12 @@ impl Ca {
+@@ -337,7 +361,12 @@ impl Ca {
          }
      }
  
@@ -202,7 +218,7 @@ index 66c09df8..11a3a47a 100644
          let number = self.next_leaf.fetch_add(1, Ordering::SeqCst);
          let mut params = CertificateParams::default();
          params.serial_number = Some(random_serial());
-@@ -362,6 +387,9 @@ impl Ca {
+@@ -358,6 +387,9 @@ impl Ca {
                      CaError::invalid(format!("{host} cannot be a certificate name"))
                  })?),
              }];
@@ -212,7 +228,7 @@ index 66c09df8..11a3a47a 100644
          let certificate = params
              .signed_by(&self.leaf_key.pair, &self.issuer)
              .map_err(|err| CaError::invalid(err.to_string()))?;
-@@ -899,6 +927,30 @@ mod tests {
+@@ -897,6 +929,30 @@ mod tests {
          }
      }
  
@@ -243,7 +259,7 @@ index 66c09df8..11a3a47a 100644
      #[test]
      fn a_leaf_names_the_ca_subject_byte_for_byte_as_its_issuer() {
          let (_dir, home) = home();
-@@ -949,8 +1001,8 @@ mod tests {
+@@ -947,8 +1003,8 @@ mod tests {
          let ca = authority.renew().unwrap();
          assert_eq!(authority.leaf_memory(), Some((0, 0)));
          ca.leaf("a.test").unwrap();
@@ -254,7 +270,7 @@ index 66c09df8..11a3a47a 100644
          assert_eq!(authority.leaf_memory(), Some((1, replacement.der.len())));
          let b = ca.leaf("longer.test").unwrap();
          assert_eq!(authority.leaf_memory(), Some((1, b.der.len())));
-@@ -973,7 +1025,7 @@ mod tests {
+@@ -971,7 +1027,7 @@ mod tests {
          assert!(Arc::ptr_eq(&a, &ca.leaf("a.test").unwrap()));
          let cache = lock(&ca.leaves);
          assert_eq!(cache.leaves.len(), 2);
@@ -263,7 +279,7 @@ index 66c09df8..11a3a47a 100644
      }
  
      #[test]
-@@ -1055,7 +1107,9 @@ mod tests {
+@@ -1056,7 +1112,9 @@ mod tests {
              let own = own.clone();
              tasks.push(tokio::spawn(async move {
                  barrier.wait().await;
@@ -274,7 +290,7 @@ index 66c09df8..11a3a47a 100644
              }));
          }
          let mut results = Vec::new();
-@@ -1082,7 +1136,9 @@ mod tests {
+@@ -1083,7 +1141,9 @@ mod tests {
              handles.push(tokio::spawn(async move {
                  (
                      host,
@@ -285,7 +301,7 @@ index 66c09df8..11a3a47a 100644
                  )
              }));
          }
-@@ -1092,7 +1148,7 @@ mod tests {
+@@ -1093,7 +1153,7 @@ mod tests {
              verifies(&ca, host);
          }
          let both = ca
@@ -294,7 +310,7 @@ index 66c09df8..11a3a47a 100644
              .await
              .unwrap();
          assert_eq!(
-@@ -1101,7 +1157,7 @@ mod tests {
+@@ -1102,7 +1162,7 @@ mod tests {
          );
  
          assert!(matches!(
@@ -303,7 +319,7 @@ index 66c09df8..11a3a47a 100644
              Err(CaError::Invalid(_))
          ));
          assert!(lock(&ca.inflight).is_empty());
-@@ -1114,19 +1170,22 @@ mod tests {
+@@ -1115,19 +1175,22 @@ mod tests {
              number: 0,
              configs: Mutex::default(),
          });
@@ -330,7 +346,7 @@ index 66c09df8..11a3a47a 100644
          };
          leader.abort();
          let got = follower.await.unwrap().unwrap();
-@@ -1193,15 +1252,15 @@ mod tests {
+@@ -1194,15 +1257,15 @@ mod tests {
          let client = crate::testing::client_config(&ca.cert_der, alpn);
  
          let due = OffsetDateTime::now_utc() - LEAF_RENEWAL;
@@ -349,7 +365,7 @@ index 66c09df8..11a3a47a 100644
              .await
              .unwrap();
          assert_eq!(handshake(&client, renewed.clone()).await, Full);
-@@ -1222,7 +1281,7 @@ mod tests {
+@@ -1223,7 +1286,7 @@ mod tests {
          let issued = ca.next_leaf.load(Ordering::SeqCst);
          ca.forget_sessions();
          let after = ca
@@ -358,7 +374,7 @@ index 66c09df8..11a3a47a 100644
              .await
              .unwrap();
          assert!(!Arc::ptr_eq(&renewed, &after));
-@@ -1251,11 +1310,11 @@ mod tests {
+@@ -1252,11 +1315,11 @@ mod tests {
          );
          let served = |leaf: &Leaf| ca.server_config(leaf, &[]).unwrap();
  
@@ -372,7 +388,7 @@ index 66c09df8..11a3a47a 100644
          assert_eq!(handshake(&client, served(&reissued)).await, Full);
      }
  
-@@ -1264,19 +1323,30 @@ mod tests {
+@@ -1265,19 +1328,30 @@ mod tests {
          let (_dir, home) = home();
          let ca = generate_ca(&home).unwrap();
          let base = OffsetDateTime::now_utc();
@@ -408,7 +424,7 @@ index 66c09df8..11a3a47a 100644
      }
  
      /// Chromium takes a CA in Android's system store for a public root and refuses a leaf of it
-@@ -1370,10 +1440,11 @@ mod tests {
+@@ -1371,10 +1445,11 @@ mod tests {
                  tokio_util::sync::CancellationToken::new(),
              );
              let ca_task = ca.clone();
@@ -425,10 +441,10 @@ index 66c09df8..11a3a47a 100644
              assert_eq!(
                  tracker.len(),
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 1fc29829..ddf5de91 100644
+index 5d28ed6b..e08c6483 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -129,11 +129,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -152,11 +152,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -445,7 +461,7 @@ index 1fc29829..ddf5de91 100644
  pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> String {
      let known = domain_of(flow);
      let hello_is_address = hello_name
-@@ -153,6 +153,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
+@@ -176,6 +176,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
      }
  }
  
@@ -473,7 +489,7 @@ index 1fc29829..ddf5de91 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -471,6 +492,7 @@ impl MitmEngine {
+@@ -489,6 +510,7 @@ impl MitmEngine {
          };
          let mut flow = flow.clone();
          let server_name = effective_server_name(&hello.server_name, &flow);
@@ -481,7 +497,7 @@ index 1fc29829..ddf5de91 100644
          if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
              flow.name.sniff_unnamed(&hello.server_name);
          }
-@@ -512,7 +534,8 @@ impl MitmEngine {
+@@ -530,7 +552,8 @@ impl MitmEngine {
          let ca = &authorized.ca;
          let deadline = Instant::now() + ACCEPT_TIMEOUT;
          let handshake = async {
@@ -491,7 +507,7 @@ index 1fc29829..ddf5de91 100644
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
-@@ -565,15 +588,18 @@ impl MitmEngine {
+@@ -583,15 +606,18 @@ impl MitmEngine {
              }
              Ok(Err(err)) => {
                  tracing::info!(
@@ -515,7 +531,7 @@ index 1fc29829..ddf5de91 100644
                  session.release();
              }
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 62fc2a7c..964b8f52 100644
+index 41edd847..f7a59af1 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
 @@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
@@ -527,7 +543,7 @@ index 62fc2a7c..964b8f52 100644
  use crate::testing::{
      Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
      flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
-@@ -672,7 +672,7 @@ async fn handshake_with_the_ca(
+@@ -673,7 +673,7 @@ async fn handshake_with_the_ca(
      let ca = rig.mitm.authority().current().unwrap();
      let tasks = concord_common::Tasks::current(Default::default(), Default::default());
      let config = ca
@@ -536,7 +552,7 @@ index 62fc2a7c..964b8f52 100644
          .await
          .unwrap();
      let (near, far) = tokio::io::duplex(64 << 10);
-@@ -1075,15 +1075,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
+@@ -1076,15 +1076,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
      assert_eq!(effective_server_name("", &bare), "203.0.113.9");
  }
  
@@ -583,3 +599,6 @@ index 62fc2a7c..964b8f52 100644
      let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
      let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
          .await
+-- 
+2.43.0
+

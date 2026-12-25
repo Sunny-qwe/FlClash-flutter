@@ -1,8 +1,272 @@
+From b2fc00e236eee702d85ca4710c491ddb45244962 Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Fri, 25 Dec 2026 03:07:14 +0000
+Subject: [PATCH] patch 04-nix-ios-fix.patch
+
+---
+ Cargo.lock                                    |    4 +-
+ Cargo.toml                                    |    7 +-
+ vendor/PATCHES.md                             |   13 +
+ vendor/UPSTREAM.sha256                        |  126 +
+ vendor/nix-0.31.3-ios/.cargo_vcs_info.json    |    6 +
+ vendor/nix-0.31.3-ios/CHANGELOG.md            | 2254 +++++++++
+ vendor/nix-0.31.3-ios/Cargo.lock              |  692 +++
+ vendor/nix-0.31.3-ios/Cargo.toml              |  157 +
+ vendor/nix-0.31.3-ios/Cargo.toml.orig         |  109 +
+ vendor/nix-0.31.3-ios/LICENSE                 |   21 +
+ vendor/nix-0.31.3-ios/README.md               |  125 +
+ vendor/nix-0.31.3-ios/build.rs                |   35 +
+ vendor/nix-0.31.3-ios/src/dir.rs              |  335 ++
+ vendor/nix-0.31.3-ios/src/env.rs              |   63 +
+ vendor/nix-0.31.3-ios/src/errno.rs            | 3863 ++++++++++++++++
+ vendor/nix-0.31.3-ios/src/fcntl.rs            | 1624 +++++++
+ vendor/nix-0.31.3-ios/src/features.rs         |  127 +
+ vendor/nix-0.31.3-ios/src/ifaddrs.rs          |  217 +
+ vendor/nix-0.31.3-ios/src/kmod.rs             |  132 +
+ vendor/nix-0.31.3-ios/src/lib.rs              |  414 ++
+ vendor/nix-0.31.3-ios/src/macros.rs           |  331 ++
+ vendor/nix-0.31.3-ios/src/mount/apple.rs      |  111 +
+ .../src/mount/bsd_without_apple.rs            |  429 ++
+ vendor/nix-0.31.3-ios/src/mount/linux.rs      |  152 +
+ vendor/nix-0.31.3-ios/src/mount/mod.rs        |   18 +
+ vendor/nix-0.31.3-ios/src/mqueue.rs           |  353 ++
+ vendor/nix-0.31.3-ios/src/net/if_.rs          |  403 ++
+ vendor/nix-0.31.3-ios/src/net/mod.rs          |    4 +
+ vendor/nix-0.31.3-ios/src/poll.rs             |  269 ++
+ vendor/nix-0.31.3-ios/src/poll_timeout.rs     |  224 +
+ vendor/nix-0.31.3-ios/src/pty.rs              |  393 ++
+ vendor/nix-0.31.3-ios/src/sched.rs            |  326 ++
+ vendor/nix-0.31.3-ios/src/spawn.rs            |  431 ++
+ vendor/nix-0.31.3-ios/src/sys/aio.rs          | 1232 +++++
+ vendor/nix-0.31.3-ios/src/sys/epoll.rs        |  255 ++
+ vendor/nix-0.31.3-ios/src/sys/event.rs        |  569 +++
+ vendor/nix-0.31.3-ios/src/sys/eventfd.rs      |  118 +
+ vendor/nix-0.31.3-ios/src/sys/fanotify.rs     |  446 ++
+ vendor/nix-0.31.3-ios/src/sys/inotify.rs      |  279 ++
+ vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs    |  129 +
+ vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs  |  183 +
+ vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs    |  808 ++++
+ vendor/nix-0.31.3-ios/src/sys/memfd.rs        |  129 +
+ vendor/nix-0.31.3-ios/src/sys/mman.rs         |  680 +++
+ vendor/nix-0.31.3-ios/src/sys/mod.rs          |  210 +
+ vendor/nix-0.31.3-ios/src/sys/personality.rs  |   95 +
+ vendor/nix-0.31.3-ios/src/sys/prctl.rs        |  228 +
+ vendor/nix-0.31.3-ios/src/sys/pthread.rs      |   43 +
+ vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs   |  187 +
+ vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs |  821 ++++
+ vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs   |   13 +
+ vendor/nix-0.31.3-ios/src/sys/quota.rs        |  337 ++
+ vendor/nix-0.31.3-ios/src/sys/reboot.rs       |  141 +
+ vendor/nix-0.31.3-ios/src/sys/resource.rs     |  404 ++
+ vendor/nix-0.31.3-ios/src/sys/select.rs       |  319 ++
+ vendor/nix-0.31.3-ios/src/sys/sendfile.rs     |  351 ++
+ vendor/nix-0.31.3-ios/src/sys/signal.rs       | 1462 ++++++
+ vendor/nix-0.31.3-ios/src/sys/signalfd.rs     |  174 +
+ vendor/nix-0.31.3-ios/src/sys/socket/addr.rs  | 2447 ++++++++++
+ vendor/nix-0.31.3-ios/src/sys/socket/mod.rs   | 2575 +++++++++++
+ .../nix-0.31.3-ios/src/sys/socket/sockopt.rs  | 2016 +++++++++
+ vendor/nix-0.31.3-ios/src/sys/stat.rs         |  486 ++
+ vendor/nix-0.31.3-ios/src/sys/statfs.rs       |  691 +++
+ vendor/nix-0.31.3-ios/src/sys/statvfs.rs      |  150 +
+ vendor/nix-0.31.3-ios/src/sys/sysinfo.rs      |   83 +
+ vendor/nix-0.31.3-ios/src/sys/termios.rs      |  949 ++++
+ vendor/nix-0.31.3-ios/src/sys/time.rs         |  761 ++++
+ vendor/nix-0.31.3-ios/src/sys/timer.rs        |  187 +
+ vendor/nix-0.31.3-ios/src/sys/timerfd.rs      |  243 +
+ vendor/nix-0.31.3-ios/src/sys/uio.rs          |  234 +
+ vendor/nix-0.31.3-ios/src/sys/utsname.rs      |   64 +
+ vendor/nix-0.31.3-ios/src/sys/wait.rs         |  381 ++
+ vendor/nix-0.31.3-ios/src/syslog.rs           |  293 ++
+ vendor/nix-0.31.3-ios/src/time.rs             |  306 ++
+ vendor/nix-0.31.3-ios/src/ucontext.rs         |   47 +
+ vendor/nix-0.31.3-ios/src/unistd.rs           | 4025 +++++++++++++++++
+ vendor/nix-0.31.3-ios/test/common/mod.rs      |  139 +
+ vendor/nix-0.31.3-ios/test/mount/mod.rs       |    6 +
+ .../nix-0.31.3-ios/test/mount/test_mount.rs   |  189 +
+ .../test/mount/test_mount_apple.rs            |    8 +
+ .../nix-0.31.3-ios/test/mount/test_nmount.rs  |   49 +
+ vendor/nix-0.31.3-ios/test/sys/mod.rs         |   98 +
+ vendor/nix-0.31.3-ios/test/sys/test_aio.rs    |  681 +++
+ .../nix-0.31.3-ios/test/sys/test_aio_drop.rs  |   35 +
+ vendor/nix-0.31.3-ios/test/sys/test_epoll.rs  |   26 +
+ vendor/nix-0.31.3-ios/test/sys/test_event.rs  |   89 +
+ .../nix-0.31.3-ios/test/sys/test_fanotify.rs  |  220 +
+ .../nix-0.31.3-ios/test/sys/test_inotify.rs   |   65 +
+ vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs  |  383 ++
+ vendor/nix-0.31.3-ios/test/sys/test_memfd.rs  |   20 +
+ vendor/nix-0.31.3-ios/test/sys/test_mman.rs   |  200 +
+ vendor/nix-0.31.3-ios/test/sys/test_prctl.rs  |  172 +
+ .../nix-0.31.3-ios/test/sys/test_pthread.rs   |   32 +
+ vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs |  412 ++
+ .../nix-0.31.3-ios/test/sys/test_resource.rs  |   44 +
+ vendor/nix-0.31.3-ios/test/sys/test_select.rs |  293 ++
+ vendor/nix-0.31.3-ios/test/sys/test_signal.rs |  447 ++
+ .../nix-0.31.3-ios/test/sys/test_signalfd.rs  |   90 +
+ vendor/nix-0.31.3-ios/test/sys/test_socket.rs | 3184 +++++++++++++
+ .../nix-0.31.3-ios/test/sys/test_sockopt.rs   | 1272 ++++++
+ vendor/nix-0.31.3-ios/test/sys/test_stat.rs   |  508 +++
+ vendor/nix-0.31.3-ios/test/sys/test_statfs.rs |   98 +
+ .../nix-0.31.3-ios/test/sys/test_statvfs.rs   |   13 +
+ .../nix-0.31.3-ios/test/sys/test_sysinfo.rs   |   20 +
+ .../nix-0.31.3-ios/test/sys/test_termios.rs   |  117 +
+ vendor/nix-0.31.3-ios/test/sys/test_time.rs   |   91 +
+ vendor/nix-0.31.3-ios/test/sys/test_timer.rs  |  102 +
+ .../nix-0.31.3-ios/test/sys/test_timerfd.rs   |   69 +
+ vendor/nix-0.31.3-ios/test/sys/test_uio.rs    |  277 ++
+ .../nix-0.31.3-ios/test/sys/test_utsname.rs   |   17 +
+ vendor/nix-0.31.3-ios/test/sys/test_wait.rs   |  267 ++
+ vendor/nix-0.31.3-ios/test/test.rs            |  111 +
+ vendor/nix-0.31.3-ios/test/test_clearenv.rs   |    9 +
+ vendor/nix-0.31.3-ios/test/test_dir.rs        |   58 +
+ vendor/nix-0.31.3-ios/test/test_errno.rs      |   16 +
+ vendor/nix-0.31.3-ios/test/test_fcntl.rs      |  821 ++++
+ .../test/test_kmod/hello_mod/Makefile         |    7 +
+ .../test/test_kmod/hello_mod/hello.c          |   26 +
+ vendor/nix-0.31.3-ios/test/test_kmod/mod.rs   |  188 +
+ vendor/nix-0.31.3-ios/test/test_mq.rs         |  239 +
+ vendor/nix-0.31.3-ios/test/test_net.rs        |   28 +
+ vendor/nix-0.31.3-ios/test/test_nix_path.rs   |    1 +
+ vendor/nix-0.31.3-ios/test/test_poll.rs       |   73 +
+ vendor/nix-0.31.3-ios/test/test_pty.rs        |  282 ++
+ vendor/nix-0.31.3-ios/test/test_sched.rs      |   39 +
+ vendor/nix-0.31.3-ios/test/test_sendfile.rs   |  267 ++
+ vendor/nix-0.31.3-ios/test/test_spawn.rs      |  193 +
+ vendor/nix-0.31.3-ios/test/test_syslog.rs     |   38 +
+ vendor/nix-0.31.3-ios/test/test_time.rs       |   66 +
+ vendor/nix-0.31.3-ios/test/test_unistd.rs     | 1445 ++++++
+ 130 files changed, 52955 insertions(+), 4 deletions(-)
+ create mode 100644 vendor/nix-0.31.3-ios/.cargo_vcs_info.json
+ create mode 100644 vendor/nix-0.31.3-ios/CHANGELOG.md
+ create mode 100644 vendor/nix-0.31.3-ios/Cargo.lock
+ create mode 100644 vendor/nix-0.31.3-ios/Cargo.toml
+ create mode 100644 vendor/nix-0.31.3-ios/Cargo.toml.orig
+ create mode 100644 vendor/nix-0.31.3-ios/LICENSE
+ create mode 100644 vendor/nix-0.31.3-ios/README.md
+ create mode 100644 vendor/nix-0.31.3-ios/build.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/dir.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/env.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/errno.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/fcntl.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/features.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/ifaddrs.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/kmod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/lib.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/macros.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/mount/apple.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/mount/bsd_without_apple.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/mount/linux.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/mount/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/mqueue.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/net/if_.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/net/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/poll.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/poll_timeout.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/pty.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sched.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/spawn.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/aio.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/epoll.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/event.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/eventfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/fanotify.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/inotify.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/memfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/mman.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/personality.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/prctl.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/pthread.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/quota.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/reboot.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/resource.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/select.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/sendfile.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/signal.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/signalfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/addr.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/sockopt.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/stat.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/statfs.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/statvfs.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/sysinfo.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/termios.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/time.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/timer.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/timerfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/uio.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/utsname.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/sys/wait.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/syslog.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/time.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/ucontext.rs
+ create mode 100644 vendor/nix-0.31.3-ios/src/unistd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/common/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/mount/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_mount.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_mount_apple.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_nmount.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_aio.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_aio_drop.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_epoll.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_event.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_fanotify.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_inotify.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_memfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_mman.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_prctl.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_pthread.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_resource.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_select.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_signal.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_signalfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_socket.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_sockopt.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_stat.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_statfs.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_statvfs.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_sysinfo.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_termios.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_time.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_timer.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_timerfd.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_uio.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_utsname.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_wait.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_clearenv.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_dir.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_errno.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_fcntl.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/Makefile
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/hello.c
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/mod.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_mq.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_net.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_nix_path.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_poll.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_pty.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_sched.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_sendfile.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_spawn.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_syslog.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_time.rs
+ create mode 100644 vendor/nix-0.31.3-ios/test/test_unistd.rs
+
 diff --git a/Cargo.lock b/Cargo.lock
-index ca88305b..d7ba390f 100644
+index c0454fc5..42805093 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -3623,9 +3623,7 @@ dependencies = [
+@@ -4215,9 +4215,7 @@ dependencies = [
  
  [[package]]
  name = "nix"
@@ -14,19 +278,19 @@ index ca88305b..d7ba390f 100644
   "bitflags 2.13.2",
   "cfg-if",
 diff --git a/Cargo.toml b/Cargo.toml
-index d81f8dcd..1bc5b14b 100644
+index 6e23a3f9..8f1665d2 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -40,7 +40,7 @@ members = [
+@@ -39,7 +39,7 @@ members = [
      "tools/bench",
      "xtask",
  ]
--exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
-+exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/nix-0.31.3-ios", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
+-exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/easytier-proto", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
++exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/easytier-proto", "vendor/gotatun", "vendor/h2", "vendor/h3", "vendor/h3-quinn", "vendor/mio", "vendor/nix-0.31.3-ios", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
  
  [workspace.package]
  version = "0.1.1"
-@@ -350,5 +350,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -356,6 +356,11 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -37,11 +301,12 @@ index d81f8dcd..1bc5b14b 100644
 +nix = { path = "vendor/nix-0.31.3-ios" }
  
  rustls = { path = "vendor/rustls" }
+ 
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 109c7b25..5d9e0687 100644
+index 1cd0deb3..78c5e57d 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
-@@ -64,6 +64,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
+@@ -67,6 +67,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
  | mio | `NamedPipe` counts as registered only once the port took the handle, owns its connect packet by what the call returned, posts readiness only to a live selector, and gives the next client nothing of the one `disconnect` ended | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Nanosecond timed waits through `epoll_pwait2` on Linux | None | PR to tokio-rs/mio |
  | mio | A Windows waitable handle as an event source | None | PR to tokio-rs/mio with the tokio row |
@@ -49,7 +314,7 @@ index 109c7b25..5d9e0687 100644
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -577,6 +578,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
+@@ -599,6 +600,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
@@ -69,7 +334,7 @@ index 109c7b25..5d9e0687 100644
  
  The package archive checksum is `4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11`.
 diff --git a/vendor/UPSTREAM.sha256 b/vendor/UPSTREAM.sha256
-index 3939a872..8a8fe085 100644
+index bdbe2670..ce398516 100644
 --- a/vendor/UPSTREAM.sha256
 +++ b/vendor/UPSTREAM.sha256
 @@ -674,6 +674,132 @@ a45db000a52725c799b464fd73b70d6b4cb723a0da6c452ee975974f32ad2ba8  boring/test/rs
@@ -53771,3 +54036,6 @@ index 00000000..305fc779
 +    assert_eq!(group.gid, group_id);
 +    assert_eq!(group.name, "wheel");
 +}
+-- 
+2.43.0
+
