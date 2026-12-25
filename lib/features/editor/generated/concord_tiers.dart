@@ -288,10 +288,10 @@ const concordKeyTiers = <String, Map<String, ConcordTier>>{
     'gost-relay': ConcordTier.t1,
     'naive': ConcordTier.t1,
     'easytier': ConcordTier.t1,
+    'trusttunnel': ConcordTier.t1,
     'tailscale': ConcordTier.t2,
     'zerotier': ConcordTier.t2,
     'sudoku': ConcordTier.t2,
-    'trusttunnel': ConcordTier.t2,
   },
   'group-types': {
     'select': ConcordTier.t0,

@@ -165,6 +165,7 @@ dns:
     - "+.lan"
   fake-ip-filter-mode: "blacklist"
   fake-ip-ttl: 1
+  fake-ip-disable-mapping: false
   default-nameserver:
     - "9.9.9.9"
   nameserver-policy: {}

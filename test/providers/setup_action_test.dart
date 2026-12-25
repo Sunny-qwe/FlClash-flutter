@@ -2109,6 +2109,7 @@ void main() {
       expect(overlays.last?['rules'], [
         'DOMAIN,a.example,Final',
         'DOMAIN,b.example,HK',
+        'MATCH,Final',
       ]);
       await setupAction.applyProfile(force: true);
       expect(overlays.last?['rules'], [

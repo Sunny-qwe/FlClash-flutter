@@ -114,7 +114,7 @@ index 88f1c640..4f591003 100644
 +            arguments: &args,
 +            attachments: &attach,
 +            environment: &env,
-+            limit: super::ModuleLimit::default(),
++            limit: super::super::ModuleLimit::default(),
 +        };
 +        let def = read_module(text, &input).expect("module reads");
 +        assert_eq!(def.format, ModuleFormat::QuantumultX);
