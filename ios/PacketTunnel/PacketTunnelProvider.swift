@@ -3507,9 +3507,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // the TUN triple reads from the staged setup overlay
                 // the assembled file was rebuilt from.
                 let overlay: [String: Any]? = method == "config.apply"
-                    ? stagedSetupOverlay(
+                    ? self.stagedSetupOverlay(
                         container: FileManager.default.containerURL(
-                            forSecurityApplicationGroupIdentifier: appGroupID))
+                            forSecurityApplicationGroupIdentifier: self.appGroupID))
                     : nil
                 let patchParams = method == "config.patch" ? (request["params"] as? [String: Any]) : nil
                 let fingerprint = self.tunTripleFingerprint(overlay: overlay, patchParams: patchParams)
