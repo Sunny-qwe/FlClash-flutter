@@ -46,21 +46,20 @@ index 1846f00c..a38441d6 100644
  concord-tls = { workspace = true }
  concord-tun = { workspace = true }
 diff --git a/crates/proxy/Cargo.toml b/crates/proxy/Cargo.toml
-index 0b5fca3c..8308fd73 100644
+index 0b5fca3c..2a8d9d4b 100644
 --- a/crates/proxy/Cargo.toml
 +++ b/crates/proxy/Cargo.toml
-@@ -9,6 +9,10 @@ description = "Outbound proxy protocols for Concord"
+@@ -9,6 +9,9 @@ description = "Outbound proxy protocols for Concord"
  repository.workspace = true
  
  [features]
-+default = ["easytier"]
 +# EasyTier mesh nodes. The iOS host leaves it out: the library alone
 +# pushes the IPA past its size ceiling.
 +easytier = ["dep:easytier-core", "dep:easytier-proto"]
  server = ["dep:flate2", "dep:ml-kem", "dep:percent-encoding", "dep:regex", "dep:serde"]
  testing = ["concord-common/testing", "concord-transport/testing"]
  # The entry points the targets in `fuzz/` drive.
-@@ -76,8 +80,8 @@ ipnetwork = { workspace = true }
+@@ -76,8 +79,8 @@ ipnetwork = { workspace = true }
  argon2 = { workspace = true }
  russh = { workspace = true }
  hickory-proto = { workspace = true }
