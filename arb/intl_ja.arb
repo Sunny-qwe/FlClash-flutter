@@ -1363,5 +1363,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "住宅",
+  "ipTypeMobileShort": "モバイル",
+  "ipTypeBusinessShort": "企業",
+  "ipTypeHostingShort": "サーバー",
+  "ipQualityGoodShort": "良好",
+  "ipQualityNormalShort": "普通",
+  "ipQualityRiskyShort": "危険"
 }

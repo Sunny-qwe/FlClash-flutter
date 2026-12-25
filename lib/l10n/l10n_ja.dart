@@ -4481,4 +4481,25 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get tailnetOffline => 'Offline';
+
+  @override
+  String get ipTypeResidentialShort => '住宅';
+
+  @override
+  String get ipTypeMobileShort => 'モバイル';
+
+  @override
+  String get ipTypeBusinessShort => '企業';
+
+  @override
+  String get ipTypeHostingShort => 'サーバー';
+
+  @override
+  String get ipQualityGoodShort => '良好';
+
+  @override
+  String get ipQualityNormalShort => '普通';
+
+  @override
+  String get ipQualityRiskyShort => '危険';
 }

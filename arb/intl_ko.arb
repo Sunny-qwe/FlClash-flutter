@@ -1363,5 +1363,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "가정용",
+  "ipTypeMobileShort": "모바일",
+  "ipTypeBusinessShort": "기업용",
+  "ipTypeHostingShort": "서버",
+  "ipQualityGoodShort": "양호",
+  "ipQualityNormalShort": "보통",
+  "ipQualityRiskyShort": "위험"
 }

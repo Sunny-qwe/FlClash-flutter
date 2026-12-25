@@ -4697,4 +4697,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tailnetOffline => 'Offline';
+
+  @override
+  String get ipTypeResidentialShort => 'Home';
+
+  @override
+  String get ipTypeMobileShort => 'Mobile';
+
+  @override
+  String get ipTypeBusinessShort => 'Office';
+
+  @override
+  String get ipTypeHostingShort => 'Server';
+
+  @override
+  String get ipQualityGoodShort => 'Good';
+
+  @override
+  String get ipQualityNormalShort => 'Normal';
+
+  @override
+  String get ipQualityRiskyShort => 'Risky';
 }

@@ -1363,5 +1363,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "住宅",
+  "ipTypeMobileShort": "移动网络",
+  "ipTypeBusinessShort": "商业",
+  "ipTypeHostingShort": "机房",
+  "ipQualityGoodShort": "优",
+  "ipQualityNormalShort": "普通",
+  "ipQualityRiskyShort": "风险"
 }

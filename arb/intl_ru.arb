@@ -1363,5 +1363,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "Дом",
+  "ipTypeMobileShort": "Моб.",
+  "ipTypeBusinessShort": "Офис",
+  "ipTypeHostingShort": "ЦОД",
+  "ipQualityGoodShort": "Хорошо",
+  "ipQualityNormalShort": "Норма",
+  "ipQualityRiskyShort": "Риск"
 }

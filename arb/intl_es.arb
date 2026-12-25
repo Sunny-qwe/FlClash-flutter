@@ -1363,5 +1363,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "Hogar",
+  "ipTypeMobileShort": "Móvil",
+  "ipTypeBusinessShort": "Oficina",
+  "ipTypeHostingShort": "CPD",
+  "ipQualityGoodShort": "Buena",
+  "ipQualityNormalShort": "Normal",
+  "ipQualityRiskyShort": "Riesgo"
 }

@@ -1568,5 +1568,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ipTypeResidentialShort": "Home",
+  "ipTypeMobileShort": "Mobile",
+  "ipTypeBusinessShort": "Office",
+  "ipTypeHostingShort": "Server",
+  "ipQualityGoodShort": "Good",
+  "ipQualityNormalShort": "Normal",
+  "ipQualityRiskyShort": "Risky"
 }
