@@ -440,7 +440,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(SkeletonPill), findsNWidgets(2));
+      expect(find.byType(SkeletonPill), findsNWidgets(3));
       expect(find.byType(SkeletonText), findsOneWidget);
       expect(tester.widget<PressRegion>(_badge()).onTap, isNull);
       expect(_checkingRing(), findsOneWidget);
@@ -511,7 +511,7 @@ void main() {
       expect(find.text('Residential'), findsOneWidget);
       final organization = tester.widget<RichText>(
         find.descendant(
-          of: find.text('Example Broadband'),
+          of: find.text('Example Broadband').last,
           matching: find.byType(RichText),
         ),
       );
