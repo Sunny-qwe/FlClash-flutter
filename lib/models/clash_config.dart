@@ -2322,7 +2322,7 @@ const _iosMitmLimits = {
   'script-concurrency': 1,
   'script-memory': 6 << 20,
   'capture-entries': 128,
-  'capture-bytes': 7051648,
+  'capture-bytes': 2 << 20,
 };
 
 /// Past the top option the byte limit drops records before the count does.

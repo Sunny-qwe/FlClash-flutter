@@ -105,7 +105,7 @@ enum MinimalConfig {
             script-concurrency: 1
             script-memory: 6291456
             capture-entries: 128
-            capture-bytes: 7051648
+            capture-bytes: 2097152
         rules: []
         external-controller: ''
         secret: ''

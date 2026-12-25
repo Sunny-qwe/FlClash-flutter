@@ -137,10 +137,16 @@ enum GeoSeed {
     /// `ignoreCooldown` bypasses the cool-down gate on the network
     /// fallback — used only by the Proxies banner's retry tap, i.e.
     /// the user explicitly asking to try again now.
-    static func ensureGeoFiles(in home: URL, perFileTimeout: TimeInterval = 30, ignoreCooldown: Bool = false) async -> Report {
+    static func ensureGeoFiles(
+        in home: URL,
+        perFileTimeout: TimeInterval = 30,
+        ignoreCooldown: Bool = false,
+        skipFiles: Set<String> = []
+    ) async -> Report {
         var report = Report()
-        var missing = files.filter { !isPresent($0.fileName, in: home) }
-        for spec in files where isPresent(spec.fileName, in: home) {
+        let activeFiles = files.filter { !skipFiles.contains($0.fileName) }
+        var missing = activeFiles.filter { !isPresent($0.fileName, in: home) }
+        for spec in activeFiles where isPresent(spec.fileName, in: home) {
             report.alreadyPresent.append(spec.fileName)
         }
         guard !missing.isEmpty else { return report }

@@ -63,6 +63,7 @@ class SetupAction extends _$SetupAction with ServiceListener {
   DateTime? _runTimeMovedAt;
   var _resumeOnRestart = false;
   var _exiting = false;
+  var _tunnelWasConnected = false;
   _SetupInputs? _appliedInputs;
 
   /// The Core rejected the last apply and fell back to its built-in
@@ -726,6 +727,25 @@ class SetupAction extends _$SetupAction with ServiceListener {
       }
       if (_isCurrent(request) || !_isUnanswered(error)) {
         rethrow;
+      }
+    }
+  }
+
+  /// Keeps the dashboard timer/running state aligned with the real iOS
+  /// tunnel state even when a drop happens without an active start report.
+  @override
+  void onTunnelStatus(bool connected) {
+    if (!system.isIOS) {
+      return;
+    }
+    if (connected) {
+      _tunnelWasConnected = true;
+      return;
+    }
+    if (_tunnelWasConnected) {
+      _tunnelWasConnected = false;
+      if (ref.read(isStartProvider)) {
+        unawaited(setRunning(false));
       }
     }
   }

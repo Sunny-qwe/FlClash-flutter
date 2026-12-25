@@ -189,12 +189,27 @@ jobs:
           sh tools/fetch-ca-bundle.sh
           cp concord/assets/ca-certificates.crt core/upstream/assets/ca-certificates.crt
 
+      - name: Cache Concord iOS Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/upstream
+          key: ios-concord-dylib-${{ env.UPSTREAM_REF }}-${{ hashFiles('core/patches/*.patch') }}
+
+      - name: Cache Tailscale Go archive
+        id: tsnet-cache
+        uses: actions/cache@v4
+        with:
+          path: core/upstream/target/tsnet-ios/libconcord_tsnet.a
+          key: tsnet-ios-${{ runner.os }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('core/patches/13-tsnet-ios-static.patch', 'core/tools/build-tsnet-ios.sh') }}
+
       - name: Setup Go
+        if: steps.tsnet-cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: 1.27.3
 
       - name: Build Tailscale Go archive
+        if: steps.tsnet-cache.outputs.cache-hit != 'true'
         run: bash core/tools/build-tsnet-ios.sh
 
       - name: Build Concord dylib (full workspace, no trimming)
@@ -219,6 +234,12 @@ jobs:
 
       - name: Package ConcordCore.framework
         run: bash core/tools/package-framework.sh
+
+      - name: Cache Rust FFI wrapper build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/concord-ios-ffi
+          key: ios-concord-ffi
 
       - name: Build Rust FFI wrapper
         working-directory: rust/concord-ios-ffi

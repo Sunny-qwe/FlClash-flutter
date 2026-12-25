@@ -1464,7 +1464,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // this same container from AppCore.ensureStarted too, so a
         // user who delay-tests first never pays the download at VPN
         // start. No TLS verification is disabled anywhere.
-        let seed = await GeoSeed.ensureGeoFiles(in: container, perFileTimeout: 30)
+        let geoStart = Date()
+        let seed = await GeoSeed.ensureGeoFiles(
+            in: container,
+            perFileTimeout: 6,
+            skipFiles: ["ASN.mmdb"]
+        )
+        let geoMs = Int(Date().timeIntervalSince(geoStart) * 1000)
+        appendStartupStep(
+            "geo.seed: \(geoMs)ms seeded=[\(seed.seeded.joined(separator: ","))] present=[\(seed.alreadyPresent.joined(separator: ","))] skipped=[\(seed.skippedByCooldown.joined(separator: ","))] failed=[\(seed.failures.map(\.file).joined(separator: ","))]"
+        )
         Self.log.info("geo seed: seeded \(seed.seeded.joined(separator: ","), privacy: .public), present \(seed.alreadyPresent.joined(separator: ","), privacy: .public), failed \(seed.failures.map(\.file).joined(separator: ","), privacy: .public)")
 
         guard concord_ios_start() == 0 else {
