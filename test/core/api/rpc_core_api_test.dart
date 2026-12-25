@@ -323,13 +323,15 @@ void main() {
   });
 
   test('applyConfig resolves null profilePath against core.init home', () async {
-    await api.init(home: '/app-home');
+    final home = await Directory.systemTemp.createTemp('flclash-home');
+    addTearDown(() => home.delete(recursive: true));
+    await api.init(home: home.path);
     await api.applyConfig(options: const CoreOptionsArg(testUrl: 'http://t'));
     final wholeParams =
         channel.lastCall('config.apply')['params']! as Map<String, Object?>;
     final wholeSource = wholeParams['source']! as Map<String, Object?>;
     final whole = wholeSource['whole']! as Map<String, Object?>;
-    expect(whole['path'], '/app-home${Platform.pathSeparator}config.yaml');
+    expect(whole['path'], '${home.path}${Platform.pathSeparator}config.yaml');
 
     await api.applyConfig(
       overlay: const {'mode': 'rule'},
@@ -344,7 +346,7 @@ void main() {
     final assembled = assembledSource['whole']! as Map<String, Object?>;
     expect(
       assembled['path'],
-      '/app-home${Platform.pathSeparator}config.yaml',
+      '${home.path}${Platform.pathSeparator}config.yaml',
     );
   });
 }

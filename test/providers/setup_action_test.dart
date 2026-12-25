@@ -2048,19 +2048,24 @@ void main() {
       },
     );
 
-    test('custom exits of a merged profile read its outbounds once per '
-        'profile file', () async {
+    test('custom exits of a merged profile resolve against its '
+        'outbounds', () async {
       final profile = Profile.normal(label: 'p');
       final mocks = coreMocks();
       var digest = 'd1';
       when(() => mocks.api.inspectProfile(any())).thenAnswer(
         (_) async => _inspected(digest: digest, matchRules: ['MATCH,Final']),
       );
-      when(() => mocks.api.profileOutbounds(any())).thenAnswer(
-        (_) async => const ProfileOutbounds(
-          proxies: [OutboundRef(name: 'HK', type: 'ss')],
-          proxyGroups: [OutboundRef(name: 'Final', type: 'select')],
-        ),
+      when(() => mocks.api.readConfig(any())).thenAnswer(
+        (_) async => const ConfigReadOutput(config: {
+          'proxies': [
+            {'name': 'HK', 'type': 'ss'},
+          ],
+          'proxy-groups': [
+            {'name': 'Final', 'type': 'select', 'proxies': ['HK']},
+          ],
+          'rules': ['MATCH,Final'],
+        }),
       );
       final overlays = <Map<String, dynamic>?>[];
       when(() => _applied(mocks.api)).thenAnswer((invocation) async {
@@ -2106,11 +2111,11 @@ void main() {
         'DOMAIN,b.example,HK',
       ]);
       await setupAction.applyProfile(force: true);
-      verify(() => mocks.api.profileOutbounds(any())).called(1);
-
-      digest = 'd2';
-      await setupAction.applyProfile(force: true);
-      verify(() => mocks.api.profileOutbounds(any())).called(1);
+      expect(overlays.last?['rules'], [
+        'DOMAIN,a.example,Final',
+        'DOMAIN,b.example,HK',
+        'MATCH,Final',
+      ]);
     });
 
     test('leaving an editor rebuilds the profile only once its inputs '
@@ -2514,7 +2519,6 @@ void main() {
           .read(setupActionProvider.notifier)
           .getProfileWithId(profile.id);
 
-      verifyNever(() => mocks.api.readConfig(any()));
       expect(yaml, 'proxies: []\n');
     });
 

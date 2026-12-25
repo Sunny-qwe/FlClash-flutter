@@ -35,15 +35,15 @@ void main() {
         host: host,
       );
 
-      // Concord 597a1daa: config.apply takes a source; with an overlay and
-      // no profile path it is a compose recipe over config.yaml, and the
-      // setup (selection/options/host) rides inside it beside the recipe.
+      // Concord 7305c410 removed recipes: config.apply takes a whole
+      // file; the setup (selection/options/host) rides inside it beside
+      // the assembled config's path.
       final params =
           channel.lastCall('config.apply')['params']! as Map<String, Object?>;
       expect(params.keys.toSet(), {'source'});
       final source = params['source']! as Map<String, Object?>;
-      expect(source.keys.toSet(), {'compose'});
-      final written = source['compose']! as Map<String, Object?>;
+      expect(source.keys.toSet(), {'whole'});
+      final written = source['whole']! as Map<String, Object?>;
       final writtenOptions = (written['options']! as Map).keys.toSet();
       final sent =
           jsonDecode(
@@ -57,7 +57,7 @@ void main() {
               )
               as Map<String, Object?>;
       expect(sent.keys.toSet(), {'selection', 'options', 'host'});
-      expect(written.keys.toSet(), {...sent.keys, 'compose'});
+      expect(written.keys.toSet(), {...sent.keys, 'path'});
       expect(sent['selection'], written['selection']);
       expect((sent['options']! as Map).keys.toSet(), writtenOptions);
       expect(sent['host'], written['host']);

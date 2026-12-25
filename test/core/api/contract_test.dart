@@ -21,6 +21,7 @@ const _notCalledByDart = {
   'dns.query',
   'provider.healthCheck',
   'proxy.states',
+  'engine.shutdown',
 };
 
 /// The schema types its answer as optional where the core always fills it, so

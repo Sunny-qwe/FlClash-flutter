@@ -96,6 +96,7 @@ const concordKeyTiers = <String, Map<String, ConcordTier>>{
     'fake-ip-filter': ConcordTier.t0,
     'fake-ip-filter-mode': ConcordTier.t0,
     'fake-ip-ttl': ConcordTier.t0,
+    'fake-ip-disable-mapping': ConcordTier.t0,
     'ipv6': ConcordTier.t0,
     'fallback': ConcordTier.t1,
     'fallback-lazy-query': ConcordTier.t1,

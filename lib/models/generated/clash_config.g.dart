@@ -382,6 +382,7 @@ _Dns _$DnsFromJson(Map<String, dynamic> json) => _Dns(
       (json['fallback'] as List<dynamic>?)?.map((e) => e as String).toList() ??
       const [],
   fallbackLazyQuery: json['fallback-lazy-query'] as bool? ?? false,
+  fakeIpDisableMapping: json['fake-ip-disable-mapping'] as bool? ?? false,
   proxyServerNameserver:
       (json['proxy-server-nameserver'] as List<dynamic>?)
           ?.map((e) => e as String)
@@ -429,6 +430,7 @@ Map<String, dynamic> _$DnsToJson(_Dns instance) => <String, dynamic>{
   'nameserver': instance.nameserver,
   'fallback': instance.fallback,
   'fallback-lazy-query': instance.fallbackLazyQuery,
+  'fake-ip-disable-mapping': instance.fakeIpDisableMapping,
   'proxy-server-nameserver': instance.proxyServerNameserver,
   'proxy-server-nameserver-policy': instance.proxyServerNameserverPolicy,
   'direct-nameserver': instance.directNameserver,
@@ -627,6 +629,7 @@ const _$DnsOverrideKeyEnumMap = {
   DnsOverrideKey.nameserver: 'nameserver',
   DnsOverrideKey.fallback: 'fallback',
   DnsOverrideKey.fallbackLazyQuery: 'fallback-lazy-query',
+  DnsOverrideKey.fakeIpDisableMapping: 'fake-ip-disable-mapping',
   DnsOverrideKey.proxyServerNameserver: 'proxy-server-nameserver',
   DnsOverrideKey.proxyServerNameserverPolicy: 'proxy-server-nameserver-policy',
   DnsOverrideKey.directNameserver: 'direct-nameserver',

@@ -344,7 +344,9 @@ final class RpcCoreApi implements CoreApi {
   Future<String> _writeAssembled(JsonMap assembled) async {
     final text = yaml.encode(assembled);
     try {
-      await File(_defaultConfigPath).writeAsString(text, flush: true);
+      final file = File(_defaultConfigPath);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(text, flush: true);
       return _defaultConfigPath;
     } on FileSystemException {
       final file = File(
