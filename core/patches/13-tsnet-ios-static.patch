@@ -164,13 +164,6 @@ index 2df06f46..90de6c72 100644
          let mut causes = Vec::new();
          let elevated = concord_platform::is_setuid_elevated();
          let loaded = candidates(elevated).into_iter().find_map(|path| {
-@@ -283,6 +305,6 @@ impl Library {
- /// Binds a loaded library, and keeps it loaded when it does not fit: loading started its Go
- /// runtime, whose threads run its code from then on. Go marks an ELF c-shared library nodelete,
- /// but a DLL or dylib would be unmapped under them.
- fn kept_on_error<L, T>(
-     lib: L,
-     bind: impl FnOnce(&L) -> Result<T, LoadError>,
 diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
 new file mode 100644
 index 00000000..39d3aadf
