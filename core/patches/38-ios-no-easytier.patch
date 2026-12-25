@@ -1,0 +1,101 @@
+diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
+index 36810e8f..6fd815c2 100644
+--- a/bins/ios/Cargo.toml
++++ b/bins/ios/Cargo.toml
+@@ -16,7 +16,7 @@ doctest = false
+ [dependencies]
+ concord-common = { workspace = true, features = ["io"] }
+ concord-embed = { workspace = true }
+-concord-engine = { workspace = true, features = ["script"] }
++concord-engine = { workspace = true, default-features = false, features = ["script"] }
+ concord-ffi = { workspace = true }
+ concord-platform = { workspace = true }
+ async-trait = { workspace = true }
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index 8879cad7..edc696c8 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -36,7 +36,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "7305c410";
+-const PATCHES: &str = "01-37";
++const PATCHES: &str = "01-38";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/engine/Cargo.toml b/crates/engine/Cargo.toml
+index 1846f00c..a38441d6 100644
+--- a/crates/engine/Cargo.toml
++++ b/crates/engine/Cargo.toml
+@@ -13,6 +13,7 @@ doctest = false
+ 
+ [features]
+ default = ["script"]
++easytier = ["concord-proxy/easytier"]
+ # JavaScript in MITM modules and DNS scripts. A host that leaves it out links no script engine.
+ script = ["concord-mitm/script"]
+ test-support = []
+@@ -28,7 +29,7 @@ concord-mesh = { workspace = true }
+ concord-mitm = { path = "../mitm", default-features = false }
+ concord-net = { workspace = true }
+ concord-platform = { workspace = true }
+-concord-proxy = { workspace = true, features = ["server"] }
++concord-proxy = { workspace = true, default-features = false, features = ["server"] }
+ concord-rules = { workspace = true }
+ concord-tls = { workspace = true }
+ concord-tun = { workspace = true }
+diff --git a/crates/proxy/Cargo.toml b/crates/proxy/Cargo.toml
+index 0b5fca3c..8308fd73 100644
+--- a/crates/proxy/Cargo.toml
++++ b/crates/proxy/Cargo.toml
+@@ -9,6 +9,10 @@ description = "Outbound proxy protocols for Concord"
+ repository.workspace = true
+ 
+ [features]
++default = ["easytier"]
++# EasyTier mesh nodes. The iOS host leaves it out: the library alone
++# pushes the IPA past its size ceiling.
++easytier = ["dep:easytier-core", "dep:easytier-proto"]
+ server = ["dep:flate2", "dep:ml-kem", "dep:percent-encoding", "dep:regex", "dep:serde"]
+ testing = ["concord-common/testing", "concord-transport/testing"]
+ # The entry points the targets in `fuzz/` drive.
+@@ -76,8 +80,8 @@ ipnetwork = { workspace = true }
+ argon2 = { workspace = true }
+ russh = { workspace = true }
+ hickory-proto = { workspace = true }
+-easytier-core = { workspace = true }
+-easytier-proto = { workspace = true }
++easytier-core = { workspace = true, optional = true }
++easytier-proto = { workspace = true, optional = true }
+ anyhow = { workspace = true }
+ url = { workspace = true }
+ serde = { workspace = true, optional = true }
+diff --git a/crates/proxy/src/build.rs b/crates/proxy/src/build.rs
+index e9e98c15..701f9598 100644
+--- a/crates/proxy/src/build.rs
++++ b/crates/proxy/src/build.rs
+@@ -59,6 +59,11 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
+         ProxyKind::Ssh(opts) => crate::ssh::build(def, opts, ctx),
+         ProxyKind::ShadowQuic(opts) => crate::shadowquic::build(def, opts, ctx),
+         ProxyKind::Mieru(opts) => crate::mieru::build(def, opts, ctx),
++        #[cfg(feature = "easytier")]
+         ProxyKind::EasyTier(opts) => crate::easytier::build(def, opts, ctx),
++        #[cfg(not(feature = "easytier"))]
++        ProxyKind::EasyTier(_) => Err(BuildError::unsupported(
++            "EasyTier nodes are not built into this core",
++        )),
+     }
+ }
+diff --git a/crates/proxy/src/lib.rs b/crates/proxy/src/lib.rs
+index 72910fe7..41cc6fb2 100644
+--- a/crates/proxy/src/lib.rs
++++ b/crates/proxy/src/lib.rs
+@@ -10,6 +10,7 @@ mod ctx;
+ mod dgram;
+ mod direct;
+ mod dns;
++#[cfg(feature = "easytier")]
+ mod easytier;
+ mod gost_relay;
+ mod http;
