@@ -122,7 +122,18 @@ enum GeoSeed {
     }
 
     static func isPresent(_ fileName: String, in home: URL) -> Bool {
-        FileManager.default.fileExists(atPath: home.appendingPathComponent(fileName).path)
+        if FileManager.default.fileExists(atPath: home.appendingPathComponent(fileName).path) {
+            return true
+        }
+        // iOS APFS is case-sensitive, whereas Concord's GeoStore::path matches
+        // geo filenames case-insensitively and Flutter's ensureAppGroupGeo
+        // writes GEOIP.metadb / GEOSITE.dat in uppercase. Check the directory
+        // case-insensitively so boot never re-downloads files already on disk.
+        let target = fileName.lowercased()
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: home.path) {
+            return entries.contains { $0.lowercased() == target }
+        }
+        return false
     }
 
     /// Seeds every missing geo file into `home` (the core home

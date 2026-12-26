@@ -1541,13 +1541,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             appendStartupStep("config.apply: failed: \(error)")
             throw error
         }
-        // Which CA this Core actually loaded, next to the fingerprint
-        // the applied config pins: the authority check refuses all
-        // 443 decryption when they differ (or the App Group pair is
-        // missing/invalid), which is otherwise indistinguishable in
-        // the log from a hostname-list problem. Best-effort: a failed
-        // query only records itself, never fails the tunnel.
-        appendStartupStep("mitm.ca: overlay=\(Self.fingerprintPrefix(overlayMitmFingerprint(overlay))), ext=\(await extensionCaFingerprintPrefix())")
+        // Compute overlay CA fingerprint prefix now (pure in-memory); the
+        // extension-side `mitm.certificate` RPC is deferred until after the
+        // tunnel is up so a ~600ms diagnostic query does not delay VPN start.
+        let overlayMitmFp = Self.fingerprintPrefix(overlayMitmFingerprint(overlay))
         // The rest of the authority the applied params carry, from the
         // final params themselves (after the legacy merge): enable /
         // decrypt-tls / hostname exclusions and order / the
@@ -1871,6 +1868,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         peakHottestThreads = nil
         runningCpuSnapshots = []
         writeVPNDiagnostics(stage: "running")
+        Task { [weak self] in
+            guard let self else { return }
+            let extFp = await self.extensionCaFingerprintPrefix()
+            self.appendStartupStep("mitm.ca: overlay=\(overlayMitmFp), ext=\(extFp)")
+        }
         Self.log.info("tunnel up: fd \(tunFd, privacy: .public), handle \(handle), stack \(tun.stack, privacy: .public), mtu \(tun.mtu)")
     }
 
