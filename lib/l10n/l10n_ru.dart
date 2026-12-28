@@ -3954,8 +3954,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String mitmExitModules(Object modules) {
-    return 'Из модулей: $modules';
+  String mitmExitProfileNote(Object name) {
+    return 'Настройка действует только для профиля «$name». У каждого профиля своя настройка.';
   }
 
   @override
@@ -4193,6 +4193,40 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get mitmModuleHostsUnread => 'Не удалось прочитать хосты этого модуля';
+
+  @override
+  String mitmModuleReadFailed(Object error) {
+    return 'Не удалось прочитать: $error';
+  }
+
+  @override
+  String get mitmModuleFileMissing => 'Файл модуля не найден';
+
+  @override
+  String get mitmModuleUnreadable =>
+      'Файл модуля не удалось прочитать, поэтому он не действует.';
+
+  @override
+  String mitmModuleUnreadableDetail(Object detail) {
+    return 'Файл модуля не удалось прочитать, поэтому он не действует: $detail';
+  }
+
+  @override
+  String get mitmModuleDuplicate =>
+      'Другой модуль имеет то же имя, поэтому этот не действует.';
+
+  @override
+  String get mitmModuleNotInForce =>
+      'Этого модуля нет в действующей конфигурации.';
+
+  @override
+  String mitmResourceRefreshFailed(Object reason) {
+    return '$reason. По-прежнему используется скачанный файл.';
+  }
+
+  @override
+  String get mitmExitNoProfile =>
+      'Профиль не выбран, поэтому пока настроить нельзя.';
 
   @override
   String get skipServerCertVerify => 'Пропускать проверку сертификата сервера';

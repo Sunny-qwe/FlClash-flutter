@@ -277,6 +277,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         locked { forwardedRequestIDs.removeAll() }
     }
 
+    /// MITM module resource retry (P0-1, see MitmResourceRetry):
+    /// the bounded post-tun.start task that re-checks
+    /// mitm.moduleStatus and re-fetches missing/failed module
+    /// resources, plus its generation. The generation is bumped
+    /// on every schedule and every cancel, so a task from a
+    /// previous run (stop / teardown / a new session in this
+    /// reused process) can never fetch — or log — into the next
+    /// one. Both are guarded by `locked`: scheduling happens on
+    /// the boot Task, cancelling from stopTunnel (main thread),
+    /// tearDownCore and resetRunState (coreQueue).
+    private var _mitmFetchRetryTask: Task<Void, Never>?
+    private var _mitmFetchRetryGeneration = 0
+
     // Flutter frame queue: the Flutter app's CoreClient reads every
     // core frame — replies and pushed events alike — off one `frames`
     // stream. Replies travel back through sendProviderMessage's
@@ -1086,6 +1099,146 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    // MARK: - MITM module resource retry (P0-1)
+    //
+    // The core fetches a module's remote resources at config.apply
+    // commit (before the tunnel exists) and on a manual
+    // mitm.fetchModule — never on tun.start, and never again after
+    // a failed first fill. So once tun.start has succeeded, check
+    // mitm.moduleStatus at the MitmResourceRetry offsets and
+    // re-fetch the in-force modules still missing/failed. Fully
+    // asynchronous and bounded: it never blocks startTunnel, and
+    // every failure is a startup-step line, never a tunnel error.
+
+    /// Starts the retry loop for the current session, replacing
+    /// any loop a previous run left behind. Call only after
+    /// tun.start has succeeded.
+    private func scheduleMitmResourceRetry() {
+        let sessionID = session
+        guard sessionID != 0 else { return }
+        let generation = locked { () -> Int in
+            _mitmFetchRetryGeneration += 1
+            _mitmFetchRetryTask?.cancel()
+            _mitmFetchRetryTask = nil
+            return _mitmFetchRetryGeneration
+        }
+        let task = Task { [weak self] in
+            await self?.runMitmResourceRetry(
+                generation: generation, sessionID: sessionID)
+        }
+        // A stop/teardown/new session may have cancelled while the
+        // task was being created (generation already moved on):
+        // only keep the task if this schedule is still current.
+        locked {
+            if _mitmFetchRetryGeneration == generation {
+                _mitmFetchRetryTask = task
+            } else {
+                task.cancel()
+            }
+        }
+    }
+
+    /// Cancels the retry loop and invalidates its generation, so
+    /// even a round already awaiting an RPC reply stops before
+    /// fetching or logging anything further. Called from
+    /// stopTunnel, tearDownCore and resetRunState (new session).
+    private func cancelMitmResourceRetry() {
+        locked {
+            _mitmFetchRetryGeneration += 1
+            _mitmFetchRetryTask?.cancel()
+            _mitmFetchRetryTask = nil
+        }
+    }
+
+    /// Whether this loop still belongs to the live session: not
+    /// cancelled, no stop/teardown/new session since it was
+    /// scheduled (generation), and the core session it was
+    /// scheduled for is still the open one.
+    private func mitmFetchRetryIsCurrent(generation: Int, sessionID: UInt64) -> Bool {
+        !Task.isCancelled && session == sessionID
+            && locked { _mitmFetchRetryGeneration == generation }
+    }
+
+    private func runMitmResourceRetry(generation: Int, sessionID: UInt64) async {
+        var lastFetch: [String] = []
+        var lastPending: [String] = []
+        var previousOffset: TimeInterval = 0
+        for (index, offset) in MitmResourceRetry.checkOffsetsSeconds.enumerated() {
+            // Offsets are from tun.start; sleep only the gap to
+            // the next check. Cancellation (stop/teardown/new
+            // session) ends the loop silently — the run it
+            // belonged to is over.
+            let gap = max(0, offset - previousOffset)
+            previousOffset = offset
+            do {
+                try await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+                return
+            }
+            let round = index + 1
+            let assessment: MitmResourceRetry.Assessment
+            do {
+                let result = try await sendCoreRequest(
+                    method: "mitm.moduleStatus", params: [:], timeoutSeconds: 15)
+                guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+                    return
+                }
+                guard let parsed = MitmResourceRetry.assess(moduleStatusResult: result) else {
+                    appendStartupStep("mitm.fetchRetry: round=\(round) status=unparsable")
+                    continue
+                }
+                assessment = parsed
+            } catch {
+                guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+                    return
+                }
+                appendStartupStep(
+                    "mitm.fetchRetry: round=\(round) status=error \(String(error.localizedDescription.prefix(200)))")
+                continue
+            }
+            lastFetch = assessment.modulesToFetch
+            lastPending = assessment.pendingModules
+            appendStartupStep(
+                "mitm.fetchRetry: round=\(round) modules=[\(assessment.modulesToFetch.joined(separator: ","))] pending=[\(assessment.pendingModules.joined(separator: ","))]")
+            if assessment.isSettled {
+                appendStartupStep("mitm.fetchRetry: done ok round=\(round)")
+                return
+            }
+            // Only modules with a missing/failed resource are
+            // fetched — never a fetch-all, and never one that is
+            // merely still downloading (pending): fetchModule
+            // refetches the module's URLs as a set.
+            for name in assessment.modulesToFetch {
+                guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+                    return
+                }
+                do {
+                    _ = try await sendCoreRequest(
+                        method: "mitm.fetchModule", params: ["name": name],
+                        timeoutSeconds: 30)
+                } catch {
+                    guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+                        return
+                    }
+                    appendStartupStep(
+                        "mitm.fetchRetry: round=\(round) fetch=\(name) error=\(String(error.localizedDescription.prefix(200)))")
+                }
+            }
+        }
+        guard mitmFetchRetryIsCurrent(generation: generation, sessionID: sessionID) else {
+            return
+        }
+        // Rounds exhausted. The last round's fetch (if any) was
+        // still issued; whether it landed is visible in the
+        // module page status / the next tunnel start's first
+        // round, not re-checked here.
+        appendStartupStep(
+            "mitm.fetchRetry: exhausted modules=[\(lastFetch.joined(separator: ","))] pending=[\(lastPending.joined(separator: ","))]")
+    }
+
     /// Boot counter (v0.2.98): persisted in the App Group container
     /// so a reused extension process is distinguishable from a fresh
     /// one. Incremented once per startTunnel and recorded as a boot
@@ -1224,6 +1377,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Called at the top of startTunnel (FlClash clears its runtime
     /// there too); tearDownCore already closes the channel/session.
     private func resetRunState() {
+        // P0-1: a new session must not inherit the previous run's
+        // resource retry loop (generation bump + cancel).
+        cancelMitmResourceRetry()
         rpcMailbox?.stop()
         rpcMailbox = nil
         locked { cancelledMailboxIDs.removeAll(); mailboxCancellationOverflowUntil = 0 }
@@ -1821,6 +1977,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // the zero-traffic check.
         tunStartResultText = String(String(describing: tunStartResult).prefix(200))
         tunStartAt = Date()
+        // P0-1: the data plane is up, so the extension core can
+        // now actually reach module resource URLs. Schedule the
+        // bounded missing/failed resource retry (async; the first
+        // check is seconds out and nothing here awaits it). If
+        // the rest of boot still fails, tearDownCore cancels it.
+        scheduleMitmResourceRetry()
         zeroTrafficRestartAttempted = false
         lastTrafficTotals = nil
         lastTrafficEventAt = nil
@@ -1878,6 +2040,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         isStopping = true
+        // P0-1: no resource retry round may fetch or log past stop.
+        cancelMitmResourceRetry()
         if reason != .userInitiated && reason != .none && reason != .superceded {
             postLocalNotification(
                 category: "vpnError",
@@ -1948,6 +2112,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Must be called on coreQueue (all callers dispatch there):
     /// `pending` / `subscriptions` are only touched on that queue.
     private func tearDownCore() {
+        // P0-1: the session is going away; its retry loop goes too.
+        cancelMitmResourceRetry()
         rpcMailbox?.stop()
         rpcMailbox = nil
         locked { cancelledMailboxIDs.removeAll(); mailboxCancellationOverflowUntil = 0 }

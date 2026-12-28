@@ -3999,8 +3999,8 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String mitmExitModules(Object modules) {
-    return 'De los módulos: $modules';
+  String mitmExitProfileNote(Object name) {
+    return 'Solo se aplica a «$name». Cada perfil tiene su propio ajuste.';
   }
 
   @override
@@ -4241,6 +4241,40 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get mitmModuleHostsUnread =>
       'No se pudieron leer los hosts de este módulo';
+
+  @override
+  String mitmModuleReadFailed(Object error) {
+    return 'No se pudo leer: $error';
+  }
+
+  @override
+  String get mitmModuleFileMissing => 'No se encontró el archivo del módulo';
+
+  @override
+  String get mitmModuleUnreadable =>
+      'No se pudo leer el archivo del módulo, así que no está en vigor.';
+
+  @override
+  String mitmModuleUnreadableDetail(Object detail) {
+    return 'No se pudo leer el archivo del módulo, así que no está en vigor: $detail';
+  }
+
+  @override
+  String get mitmModuleDuplicate =>
+      'Otro módulo tiene el mismo nombre, así que este no está en vigor.';
+
+  @override
+  String get mitmModuleNotInForce =>
+      'Este módulo no está en la configuración actualmente en vigor.';
+
+  @override
+  String mitmResourceRefreshFailed(Object reason) {
+    return '$reason. Se sigue usando el archivo descargado.';
+  }
+
+  @override
+  String get mitmExitNoProfile =>
+      'No hay ningún perfil seleccionado, así que aún no se puede ajustar.';
 
   @override
   String get skipServerCertVerify =>

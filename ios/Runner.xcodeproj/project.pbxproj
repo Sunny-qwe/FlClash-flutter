@@ -12,6 +12,9 @@
 		B0B0C0000000000000000008 /* OutboundProbeBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B0C0000000000000000007; };
 		B0B0C000000000000000000A /* CoreRPCMailboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B0C0000000000000000009; };
 		B0B0C000000000000000000C /* TunnelBootSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B0C000000000000000000B; };
+		C0C0DE000000000000000029 /* MitmResourceRetry.swift in PacketTunnel Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000028; };
+		C0C0DE00000000000000002A /* MitmResourceRetry.swift in RunnerTests Sources */ = {isa = PBXBuildFile; fileRef = C0C0DE000000000000000028; };
+		B0B0C000000000000000000E /* MitmResourceRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B0C000000000000000000D; };
 		B0B0C0000000000000000001 /* CoreRPCMailbox.swift in Runner Sources */ = {isa = PBXBuildFile; fileRef = B0B0C0000000000000000003; };
 		B0B0C0000000000000000002 /* CoreRPCMailbox.swift in PacketTunnel Sources */ = {isa = PBXBuildFile; fileRef = B0B0C0000000000000000003; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -84,6 +87,7 @@
 		B0B0C0000000000000000007 /* OutboundProbeBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundProbeBridgeTests.swift; sourceTree = "<group>"; };
 		B0B0C0000000000000000009 /* CoreRPCMailboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreRPCMailboxTests.swift; sourceTree = "<group>"; };
 		B0B0C000000000000000000B /* TunnelBootSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelBootSetupTests.swift; sourceTree = "<group>"; };
+		B0B0C000000000000000000D /* MitmResourceRetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MitmResourceRetryTests.swift; sourceTree = "<group>"; };
 		B0B0C0000000000000000003 /* CoreRPCMailbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreRPCMailbox.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -108,6 +112,7 @@
 		C0C0DE000000000000000027 /* TunnelStartOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelStartOptions.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000002 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		C0C0DE000000000000000003 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		C0C0DE000000000000000028 /* MitmResourceRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MitmResourceRetry.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000005 /* GeoSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoSeed.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000006 /* MinimalConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinimalConfig.swift; sourceTree = "<group>"; };
 		C0C0DE000000000000000007 /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
@@ -146,6 +151,7 @@
 				B0B0C0000000000000000007 /* OutboundProbeBridgeTests.swift */,
 				B0B0C0000000000000000009 /* CoreRPCMailboxTests.swift */,
 				B0B0C000000000000000000B /* TunnelBootSetupTests.swift */,
+				B0B0C000000000000000000D /* MitmResourceRetryTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -211,6 +217,7 @@
 			isa = PBXGroup;
 			children = (
 				C0C0DE000000000000000003 /* PacketTunnelProvider.swift */,
+				C0C0DE000000000000000028 /* MitmResourceRetry.swift */,
 				C0C0DE000000000000000005 /* GeoSeed.swift */,
 				C0C0DE000000000000000006 /* MinimalConfig.swift */,
 				C0C0DE000000000000000007 /* ConfigStore.swift */,
@@ -392,6 +399,8 @@
 				B0B0C0000000000000000008 /* OutboundProbeBridgeTests.swift in Sources */,
 				B0B0C000000000000000000A /* CoreRPCMailboxTests.swift in Sources */,
 				B0B0C000000000000000000C /* TunnelBootSetupTests.swift in Sources */,
+				B0B0C000000000000000000E /* MitmResourceRetryTests.swift in Sources */,
+				C0C0DE00000000000000002A /* MitmResourceRetry.swift in RunnerTests Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -416,6 +425,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0C0DE00000000000000000E /* PacketTunnelProvider.swift in Sources */,
+				C0C0DE000000000000000029 /* MitmResourceRetry.swift in PacketTunnel Sources */,
 				B0B0C0000000000000000002 /* CoreRPCMailbox.swift in PacketTunnel Sources */,
 				B0B0C0000000000000000006 /* TunnelBootSetup.swift in PacketTunnel Sources */,
 				C0C0DE000000000000000010 /* GeoSeed.swift in Sources */,

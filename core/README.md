@@ -15,9 +15,9 @@ The two layout/path adaptations are noted below.
 ## What is here
 
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
-  `01235aaff4deb4d4e4bd8050a25cc50272c86c8c` (concord-net/concord, v0.1.1).
+  `7305c410cbba7d09e75aef7f9e74c8cf85f375c3` (concord-net/concord main).
   CI checks the checkout's HEAD against this file before applying patches.
-- `patches/` — 31 patches, applied in order (`01`–`36`, gaps where upstream absorbed 03/06/16/23/31). Base `01`–`13`
+- `patches/` — 31 patches, applied in order (`01`–`38`, gaps where upstream absorbed 03/05/06/16/23/31). Base `01`–`13`
   match concord-ios (the historical `patches/README.md` describes the base):
   `01` bins/ios crate (`cdylib` + `rlib`, the `concord_ios` dylib target),
   `02` packet channel, `03`–`07` iOS build fixes, `08` QUIC IPv4 fallback,

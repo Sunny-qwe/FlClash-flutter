@@ -230,10 +230,7 @@ MitmModuleSource mitmModuleSourceOf(
     path: '$mitmModulesDirectoryName/${module.fileName}',
     arguments: module.arguments,
     attachments: mitmAttachments(module),
-    adoptResources: {
-      for (final MapEntry(:key, :value) in module.resources.entries)
-        if (isMitmResourceUrl(key)) key: value,
-    },
+    adoptResources: const {},
     // `enabled` is the user's toggle, not whether the setup-time Core
     // parse happened to succeed. The extension Core parses the module
     // file itself at apply time and is the authority on readability:

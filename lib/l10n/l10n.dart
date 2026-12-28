@@ -6984,11 +6984,11 @@ abstract class AppLocalizations {
   /// **'The module requires {requirement}, which this device does not meet; it may not work as intended.'**
   String mitmModuleRequirementTip(Object requirement);
 
-  /// No description provided for @mitmExitModules.
+  /// No description provided for @mitmExitProfileNote.
   ///
   /// In en, this message translates to:
-  /// **'From modules: {modules}'**
-  String mitmExitModules(Object modules);
+  /// **'This setting applies only to “{name}”. Each profile has its own setting.'**
+  String mitmExitProfileNote(Object name);
 
   /// No description provided for @mitmModuleRiskTitle.
   ///
@@ -7367,6 +7367,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t read this module\'s hosts'**
   String get mitmModuleHostsUnread;
+
+  /// No description provided for @mitmModuleReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t read: {error}'**
+  String mitmModuleReadFailed(Object error);
+
+  /// No description provided for @mitmModuleFileMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Module file not found'**
+  String get mitmModuleFileMissing;
+
+  /// No description provided for @mitmModuleUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'The module file could not be read, so it is not in effect.'**
+  String get mitmModuleUnreadable;
+
+  /// No description provided for @mitmModuleUnreadableDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'The module file could not be read, so it is not in effect: {detail}'**
+  String mitmModuleUnreadableDetail(Object detail);
+
+  /// No description provided for @mitmModuleDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'Another module has the same name, so this one is not in effect.'**
+  String get mitmModuleDuplicate;
+
+  /// No description provided for @mitmModuleNotInForce.
+  ///
+  /// In en, this message translates to:
+  /// **'This module is not in the configuration now in effect.'**
+  String get mitmModuleNotInForce;
+
+  /// No description provided for @mitmResourceRefreshFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{reason}. Still using the downloaded file.'**
+  String mitmResourceRefreshFailed(Object reason);
+
+  /// No description provided for @mitmExitNoProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'No profile is selected, so this cannot be set yet.'**
+  String get mitmExitNoProfile;
 
   /// No description provided for @skipServerCertVerify.
   ///

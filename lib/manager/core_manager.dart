@@ -90,6 +90,17 @@ class _CoreContainerState extends ConsumerState<CoreManager>
             .applyProfileDebounce(silence: true);
       }
     });
+    ref.listenManual(enabledMitmModulesProvider, (prev, next) {
+      final before = prev?.value?.map((entry) => entry.module.id).toSet();
+      if (before != null &&
+          (next.value ?? const []).any(
+            (entry) => !before.contains(entry.module.id),
+          )) {
+        ref
+            .read(setupActionProvider.notifier)
+            .applyProfileDebounce(silence: true, force: true);
+      }
+    });
     ref.listenManual(appSettingProvider.select((state) => state.openLogs), (
       prev,
       next,
@@ -146,6 +157,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     // it too: otherwise IP probes retain the app Core's running=false and
     // explicitly query DIRECT even after RPCs switch to the VPN extension.
     ref.read(routeTrackerProvider.notifier).coreChanged();
+    // Module status is answered by whichever Core serves RPCs now; a status
+    // read from the app Core says nothing about the extension's store.
+    ref.invalidate(mitmModuleStatusProvider);
     if (ref.read(coreStatusProvider) == CoreStatus.connected) {
       _openFeeds();
     }

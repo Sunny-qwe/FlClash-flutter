@@ -1769,7 +1769,7 @@ void main() {
       tester,
       harness,
       overrides: [
-        mitmModuleContentProvider(7).overrideWith((ref) async {
+        mitmModuleContentProvider(7).overrideWithBuild((ref, _) async {
           reads++;
           return null;
         }),

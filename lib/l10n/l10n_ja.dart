@@ -3770,8 +3770,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String mitmExitModules(Object modules) {
-    return 'モジュール：$modules';
+  String mitmExitProfileNote(Object name) {
+    return '現在のプロファイル「$name」にのみ適用され、切り替えると各プロファイルの設定が使われます。';
   }
 
   @override
@@ -3993,6 +3993,36 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get mitmModuleHostsUnread => 'このモジュールのホスト名を読み込めませんでした';
+
+  @override
+  String mitmModuleReadFailed(Object error) {
+    return '読み込めません: $error';
+  }
+
+  @override
+  String get mitmModuleFileMissing => 'モジュールファイルが見つかりません';
+
+  @override
+  String get mitmModuleUnreadable => 'モジュールファイルを読み込めないため、有効になっていません。';
+
+  @override
+  String mitmModuleUnreadableDetail(Object detail) {
+    return 'モジュールファイルを読み込めないため、有効になっていません: $detail';
+  }
+
+  @override
+  String get mitmModuleDuplicate => '同じ名前のモジュールが他にあるため、有効になっていません。';
+
+  @override
+  String get mitmModuleNotInForce => '現在有効な設定にこのモジュールは含まれていません。';
+
+  @override
+  String mitmResourceRefreshFailed(Object reason) {
+    return '$reason。ダウンロード済みファイルを引き続き使用しています。';
+  }
+
+  @override
+  String get mitmExitNoProfile => 'プロファイルが選択されていないため、まだ設定できません。';
 
   @override
   String get skipServerCertVerify => 'サーバー証明書の検証をスキップ';

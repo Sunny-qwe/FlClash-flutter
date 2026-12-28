@@ -8,10 +8,12 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/views/profiles/extend/added_rules.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -277,9 +279,32 @@ class MitmModuleView extends ConsumerWidget {
     MitmModule module,
     MitmModuleDetails? content, {
     Object? readError,
+    MitmModuleStatus? status,
+    bool statusKnown = false,
+    bool mitmEnabled = false,
   }) {
+    final problem = switch (status?.problem) {
+      'unreadable' => switch (status?.problemDetail) {
+        final detail? when detail.isNotEmpty =>
+          appLocalizations.mitmModuleUnreadableDetail(detail),
+        _ => appLocalizations.mitmModuleUnreadable,
+      },
+      'duplicate' => appLocalizations.mitmModuleDuplicate,
+      _ => null,
+    };
+    // With MITM itself off, no module is in the configuration in force;
+    // saying so would blame the module for the master switch.
+    final notInForce =
+        problem == null &&
+        statusKnown &&
+        mitmEnabled &&
+        module.enabled &&
+        (status == null ||
+            (!status.inForce && status.problem == null && status.off == null));
     final paragraphs = [
       if (module.description.isNotEmpty) module.description,
+      ?problem,
+      if (notInForce) appLocalizations.mitmModuleNotInForce,
       if (readError != null)
         userFacingErrorMessage(readError, appLocalizations),
       ?_systemTip(appLocalizations, module.system),
@@ -293,20 +318,29 @@ class MitmModuleView extends ConsumerWidget {
   String _resourceState(
     AppLocalizations appLocalizations,
     MitmModuleResourceStatus resource,
-  ) => switch ((resource.state, resource.error)) {
-    (MitmResourceState.ok, _) => appLocalizations.mitmResourceOk,
-    (MitmResourceState.fetching, _) => appLocalizations.mitmResourceFetching,
-    (MitmResourceState.missing, _) => appLocalizations.mitmResourceMissing,
-    (_, MitmFetchFailure(reason: 'http', :final status?)) =>
-      appLocalizations.mitmFetchHttp(status),
-    (_, MitmFetchFailure(reason: 'dns')) => appLocalizations.mitmFetchDns,
-    (_, MitmFetchFailure(reason: 'tls')) => appLocalizations.mitmFetchTls,
-    (_, MitmFetchFailure(reason: 'timeout')) =>
-      appLocalizations.mitmFetchTimeout,
-    (_, MitmFetchFailure(reason: 'connection')) =>
-      appLocalizations.mitmFetchConnection,
-    _ => appLocalizations.mitmFetchOther,
-  };
+  ) {
+    final state = switch ((resource.state, resource.error)) {
+      (MitmResourceState.ok, _) => appLocalizations.mitmResourceOk,
+      (MitmResourceState.fetching, _) => appLocalizations.mitmResourceFetching,
+      (MitmResourceState.missing, _) => appLocalizations.mitmResourceMissing,
+      (_, MitmFetchFailure(reason: 'http', :final status?)) =>
+        appLocalizations.mitmFetchHttp(status),
+      (_, MitmFetchFailure(reason: 'dns')) => appLocalizations.mitmFetchDns,
+      (_, MitmFetchFailure(reason: 'tls')) => appLocalizations.mitmFetchTls,
+      (_, MitmFetchFailure(reason: 'timeout')) =>
+        appLocalizations.mitmFetchTimeout,
+      (_, MitmFetchFailure(reason: 'connection')) =>
+        appLocalizations.mitmFetchConnection,
+      _ => appLocalizations.mitmFetchOther,
+    };
+    // A failed refresh leaves the downloaded file in place and in use; the
+    // Core still reports the failure first, so say both halves.
+    if (resource.state == MitmResourceState.failed &&
+        (resource.file?.isNotEmpty ?? false)) {
+      return appLocalizations.mitmResourceRefreshFailed(state);
+    }
+    return state;
+  }
 
   Widget _resourceItem(
     BuildContext context,
@@ -315,7 +349,9 @@ class MitmModuleView extends ConsumerWidget {
     title: Text(resource.url, maxLines: 1, overflow: TextOverflow.ellipsis),
     subtitle: Text(
       _resourceState(context.appLocalizations, resource),
-      style: resource.state == MitmResourceState.failed
+      style:
+          resource.state == MitmResourceState.failed &&
+              !(resource.file?.isNotEmpty ?? false)
           ? TextStyle(color: context.colorScheme.error)
           : null,
     ),
@@ -385,6 +421,13 @@ class MitmModuleView extends ConsumerWidget {
             itemBuilder: (argument) => _argumentItem(ref, module, argument),
             footer: _argumentsFooter(content),
           ),
+        if (content != null)
+          SliverToBoxAdapter(
+            child: ExitsSection.module(
+              ref.watch(currentProfileIdProvider),
+              policies: content.read.namedPolicies,
+            ),
+          ),
         if (resources.isNotEmpty)
           generateSliverSection<MitmModuleResourceStatus?>(
             title: appLocalizations.mitmResources,
@@ -426,7 +469,11 @@ class MitmModuleView extends ConsumerWidget {
     final module = _moduleOf(ref, id);
     final details = ref.watch(mitmModuleContentProvider(id));
     final content = details.value;
-    final status = ref.watch(mitmModuleStatusProvider).value?['$id'];
+    final statusState = ref.watch(mitmModuleStatusProvider);
+    final status = statusState.value?['$id'];
+    final mitmEnabled = ref.watch(
+      patchClashConfigProvider.select((state) => state.mitm.enable),
+    );
     final networkChanges =
         ref.watch(mitmModuleNetworkChangesProvider(id)).value ?? const [];
     final resources = status?.resources ?? const <MitmModuleResourceStatus>[];
@@ -464,6 +511,9 @@ class MitmModuleView extends ConsumerWidget {
                                 readError: details.hasValue
                                     ? null
                                     : details.error,
+                                status: status,
+                                statusKnown: statusState.hasValue,
+                                mitmEnabled: mitmEnabled,
                               ),
                             ),
                           ),

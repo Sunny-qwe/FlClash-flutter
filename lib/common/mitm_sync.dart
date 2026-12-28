@@ -37,7 +37,7 @@ class MitmExtensionFile {
 /// itself in their own format, and auto-fetches any resource it does not
 /// already hold after every apply (`Refetch::Missing`). The YAML already
 /// carries the module specs — name, relative path, arguments, attachments,
-/// adopt-resources, enabled — so the app only has to put the files where
+/// enabled — so the app only has to put the files where
 /// the Core looks. A merged `module-mitm.json` would instead make the
 /// config.apply overlay non-empty, and the overlay REPLACES the profile's
 /// `mitm`/`dns`/`tun`/general sections wholesale (upstream `merge.rs`:
@@ -58,11 +58,10 @@ class MitmExtensionSync {
   /// Every module's text, into `<AppGroup>/mitm/modules/`.
   final List<MitmExtensionFile> moduleFiles;
 
-  /// Every staged resource file, into `<AppGroup>/mitm/resources/`: the
-  /// local attachments and the adopt-resources values the YAML names, so
-  /// the Core can adopt them at stage time instead of downloading them.
-  /// A resource URL the app never stored is NOT here — the Core fetches
-  /// it itself after the apply.
+  /// Every staged resource file, into `<AppGroup>/mitm/resources/`: only
+  /// the local attachments the YAML names. Remote resources are NOT
+  /// carried — the extension Core fetches those itself after the apply,
+  /// into its own store.
   final List<MitmExtensionFile> resourceFiles;
 
   /// The file names the Runner keeps while sweeping each directory.
@@ -78,9 +77,9 @@ class MitmExtensionSync {
   };
 }
 
-/// A plain file name, the Core's `plain_name` rule for adopt-resources
-/// values: no separators, never `.` or `..`. A name that fails it can
-/// never name a file under the module directories, so it is skipped.
+/// A plain file name: no separators, never `.` or `..`. A name that
+/// fails it can never name a file under the module directories, so it
+/// is skipped.
 bool isPlainMitmFileName(String name) =>
     name.isNotEmpty &&
     name != '.' &&
@@ -89,15 +88,15 @@ bool isPlainMitmFileName(String name) =>
     !name.contains('\\');
 
 /// The files the extension Core needs for [modules]: each module's text
-/// and every resource file the YAML's attachments / adopt-resources name
-/// that is actually on disk in the app sandbox.
+/// and every attachment file the YAML names that is actually on disk in
+/// the app sandbox. Remote resources are the Core's own fetch, after the
+/// apply, and are never carried here.
 ///
 /// Best-effort per file, so one unreadable module never blocks the sync:
-/// a module text the Core cannot read only turns that module off, and a
-/// resource the Core fetches itself after the apply. A staged resource
-/// file that IS named by the YAML but is missing here is logged loudly —
-/// the Core fails the whole adopt stage on a legacy file it cannot read,
-/// so that one is worth knowing about before the tunnel starts.
+/// a module text the Core cannot read only turns that module off. An
+/// attachment file that IS named by the YAML but is missing here is
+/// logged loudly, so that one is worth knowing about before the tunnel
+/// starts.
 Future<MitmExtensionSync> buildMitmExtensionSync({
   required List<MitmModuleSource> modules,
 }) async {
@@ -131,10 +130,7 @@ Future<MitmExtensionSync> buildMitmExtensionSync({
         );
       }
     }
-    for (final stored in {
-      ...module.attachments.values,
-      ...module.adoptResources.values,
-    }) {
+    for (final stored in module.attachments.values) {
       if (!isPlainMitmFileName(stored)) {
         commonPrint.log(
           'MITM module ${module.name}: unsafe resource name $stored, skipped',
@@ -153,7 +149,7 @@ Future<MitmExtensionSync> buildMitmExtensionSync({
       } else {
         commonPrint.log(
           'MITM module ${module.name}: resource $stored is not on disk, '
-          'the extension Core cannot adopt it and will fetch it instead',
+          'the extension Core will be missing it',
           logLevel: LogLevel.warning,
         );
       }

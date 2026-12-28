@@ -96,7 +96,7 @@ void main() {
       expect(itunes, contains('{{{Enabled}}}'));
     });
 
-    test('copies staged attachments and adopt-resources by stored name',
+    test('copies staged attachments, never adopt-resources',
         () async {
       await installUserModules();
       final resources = await appMitmDir(mitmResourcesDirectoryName);
@@ -124,13 +124,12 @@ void main() {
           ),
         ],
       );
-      // The adopt map's value is the stored name, not the URL: the plan
-      // carries the stored file, whatever the YAML names it by.
-      expect(
-        sync.resourceFiles.map((file) => file.name),
-        containsAll([scriptName, attachedName]),
-      );
-      expect(sync.keepResourceFiles, {scriptName, attachedName});
+      // The adopt chain is dead: a stored remote script is not carried
+      // and not kept, so the Runner sweep drops it from the App Group;
+      // the extension Core fetches remote resources itself. Only the
+      // local attachment travels.
+      expect(sync.resourceFiles.map((file) => file.name), [attachedName]);
+      expect(sync.keepResourceFiles, {attachedName});
     });
 
     test('a resource shared by two modules is copied once', () async {
@@ -144,7 +143,7 @@ void main() {
       const other = MitmModuleSource(
         name: '2',
         path: 'modules/2.txt',
-        adoptResources: {'https://example.com/a.js': 'shared.js'},
+        attachments: {'b.js': 'shared.js'},
       );
       final modules = await appMitmDir(mitmModulesDirectoryName);
       await File(p.join(modules.path, '1.txt')).writeAsString('a');

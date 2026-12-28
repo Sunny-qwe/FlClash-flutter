@@ -3846,8 +3846,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String mitmExitModules(Object modules) {
-    return '모듈: $modules';
+  String mitmExitProfileNote(Object name) {
+    return '현재 프로필 “$name”에만 적용되며 프로필을 전환하면 해당 프로필의 설정을 따릅니다.';
   }
 
   @override
@@ -4071,6 +4071,36 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get mitmModuleHostsUnread => '이 모듈의 호스트 이름을 읽을 수 없습니다';
+
+  @override
+  String mitmModuleReadFailed(Object error) {
+    return '읽지 못함: $error';
+  }
+
+  @override
+  String get mitmModuleFileMissing => '모듈 파일을 찾을 수 없음';
+
+  @override
+  String get mitmModuleUnreadable => '모듈 파일을 읽을 수 없어 적용되지 않았습니다.';
+
+  @override
+  String mitmModuleUnreadableDetail(Object detail) {
+    return '모듈 파일을 읽을 수 없어 적용되지 않았습니다: $detail';
+  }
+
+  @override
+  String get mitmModuleDuplicate => '같은 이름의 다른 모듈이 있어 이 모듈은 적용되지 않았습니다.';
+
+  @override
+  String get mitmModuleNotInForce => '현재 적용 중인 구성에 이 모듈이 없습니다.';
+
+  @override
+  String mitmResourceRefreshFailed(Object reason) {
+    return '$reason. 다운로드한 파일을 계속 사용합니다.';
+  }
+
+  @override
+  String get mitmExitNoProfile => '선택된 프로필이 없어 아직 설정할 수 없습니다.';
 
   @override
   String get skipServerCertVerify => '서버 인증서 검증 건너뛰기';

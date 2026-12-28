@@ -398,8 +398,6 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
             if (module.arguments.isNotEmpty) 'arguments': module.arguments,
             if (module.attachments.isNotEmpty)
               'attachments': module.attachments,
-            if (module.adoptResources.isNotEmpty)
-              'adopt-resources': module.adoptResources,
           },
       ],
       'module-language': mitmModuleLanguage,

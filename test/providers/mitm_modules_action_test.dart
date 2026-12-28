@@ -181,7 +181,7 @@ hostname = %APPEND% example.com
   });
 
   test(
-    'a file FlClash stored stays for the Core while a line reads it',
+    'legacy stored remote files are cleared on save, left to the Core',
     () async {
       serve(['Sample']);
       final added = await action().addFromUrl(urlOf('/sample.sgmodule'));
@@ -198,7 +198,9 @@ hostname = %APPEND% example.com
       await action().updateModule((await stored()).single);
 
       final saved = (await stored()).single;
-      expect(saved.resources, {urlOf('/blank.json'): 'ab12.json'});
+      // No URL keys survive a save: remote resources are the Core's own
+      // fetch now, and a remote module carries no local attachments.
+      expect(saved.resources, isEmpty);
     },
   );
 

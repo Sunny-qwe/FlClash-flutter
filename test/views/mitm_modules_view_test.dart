@@ -188,6 +188,9 @@ void main() {
     Future<MitmModuleDetails?> Function()? localContent,
     Map<String, MitmModuleStatus> statuses = const {},
     List<MitmModule>? modules,
+    bool connected = false,
+    Object? remoteError,
+    bool remoteMissing = false,
   }) async {
     tester.view.physicalSize = const Size(1000, 2000);
     tester.view.devicePixelRatio = 1;
@@ -201,13 +204,17 @@ void main() {
       overrides: [
         if (core != null) coreHandlerProvider.overrideWithValue(core),
         if (action != null) mitmModulesActionProvider.overrideWith(action),
+        if (connected)
+          coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
         mitmModuleStatusProvider.overrideWith((ref) async => statuses),
-        mitmModuleContentProvider(
-          _remote.id,
-        ).overrideWith((ref) async => content),
+        mitmModuleContentProvider(_remote.id).overrideWithBuild(
+          (ref, _) => remoteError != null
+              ? Future.error(remoteError)
+              : Future.value(remoteMissing ? null : content),
+        ),
         mitmModuleContentProvider(
           _local.id,
-        ).overrideWith((ref) => localContent?.call() ?? Future.value()),
+        ).overrideWithBuild((ref, _) => localContent?.call() ?? Future.value()),
       ],
     );
     addTearDown(container.dispose);
@@ -1183,6 +1190,128 @@ void main() {
     await tester.tap(find.text(l10n.mitmResourcesFetch));
     await tester.pumpAndSettle();
     verify(() => mocks.api.fetchMitmModule(name: '${_remote.id}')).called(1);
+  });
+
+  testWidgets('the list says why an enabled module could not be read', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      const MitmModulesView(),
+      connected: true,
+      remoteError: StateError('boom'),
+    );
+    final l10n = currentAppLocalizations;
+    expect(
+      find.textContaining(l10n.mitmModuleReadFailed('').split(':').first),
+      findsOneWidget,
+    );
+
+    await pump(
+      tester,
+      const MitmModulesView(),
+      connected: true,
+      remoteMissing: true,
+    );
+    expect(find.text(l10n.mitmModuleFileMissing), findsOneWidget);
+  });
+
+  testWidgets('a problem from the Core is shown on the module page', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      statuses: {
+        '${_remote.id}': MitmModuleStatus.fromJson({
+          'name': '${_remote.id}',
+          'inForce': false,
+          'problem': {'reason': 'unreadable', 'detail': 'bad line 3'},
+        }),
+      },
+    );
+    final l10n = currentAppLocalizations;
+    expect(
+      find.textContaining(l10n.mitmModuleUnreadableDetail('bad line 3')),
+      findsOneWidget,
+    );
+
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      statuses: {
+        '${_remote.id}': MitmModuleStatus.fromJson({
+          'name': '${_remote.id}',
+          'inForce': false,
+          'problem': {'reason': 'duplicate'},
+        }),
+      },
+    );
+    expect(find.textContaining(l10n.mitmModuleDuplicate), findsOneWidget);
+  });
+
+  testWidgets('not in force is shown only while MITM itself is on', (
+    tester,
+  ) async {
+    await pump(tester, MitmModuleView(id: _remote.id));
+    final l10n = currentAppLocalizations;
+    expect(find.textContaining(l10n.mitmModuleNotInForce), findsNothing);
+
+    container.read(patchClashConfigProvider.notifier).value =
+        const PatchClashConfig(mitm: Mitm(enable: true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(l10n.mitmModuleNotInForce), findsOneWidget);
+  });
+
+  testWidgets('a failed refresh with a file still uses the downloaded file', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      statuses: {
+        '${_remote.id}': MitmModuleStatus.fromJson({
+          'name': '${_remote.id}',
+          'inForce': true,
+          'resources': [
+            {
+              'url': 'https://example.com/ads.js',
+              'state': 'failed',
+              'file': 'managed/abc.js',
+              'error': {'reason': 'http', 'status': 404, 'detail': ''},
+            },
+          ],
+        }),
+      },
+    );
+    final l10n = currentAppLocalizations;
+    expect(
+      find.text(l10n.mitmResourceRefreshFailed(l10n.mitmFetchHttp(404))),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('module exits are mapped on its page, disabled with no profile', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      MitmModuleView(id: _remote.id),
+      remoteContent: moduleDetails(
+        '',
+        moduleRead(
+          rules: [moduleRule(1, 'DOMAIN,example.com', 'Media', builtin: false)],
+        ),
+      ),
+    );
+    final l10n = currentAppLocalizations;
+    expect(find.text(l10n.outboundExit), findsOneWidget);
+    expect(find.text('Media'), findsOneWidget);
+    expect(find.text(l10n.mitmExitNoProfile), findsOneWidget);
+    expect(
+      find.ancestor(of: find.text('Media'), matching: find.byType(Opacity)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an argument is saved on the module', (tester) async {

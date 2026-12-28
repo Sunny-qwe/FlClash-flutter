@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:fl_clash/core/core.dart';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
@@ -679,17 +680,6 @@ enabledMitmModules(Ref ref) async {
   return read;
 }
 
-@riverpod
-Future<Map<String, List<String>>> mitmModuleExits(Ref ref) async {
-  final exits = <String, List<String>>{};
-  for (final module in await ref.watch(enabledMitmModulesProvider.future)) {
-    for (final exit in module.details.read.namedPolicies) {
-      exits.putIfAbsent(exit, () => []).add(module.module.name);
-    }
-  }
-  return exits;
-}
-
 typedef MitmNetworkChangeState = ({
   MitmNetworkChange change,
   bool overridesYours,
@@ -830,31 +820,60 @@ Future<Map<String, MitmModuleStatus>> mitmModuleStatus(Ref ref) async {
 
 Duration? _noRetry(int retryCount, Object error) => null;
 
-/// Null while the module's file is not on disk. A file that fails to read
-/// fails again until it or the module changes, which rebuilds this anyway.
+/// Null while the module's file is not on disk.
 @Riverpod(retry: _noRetry)
-Future<MitmModuleDetails?> mitmModuleContent(Ref ref, int id) async {
-  final module = ref.watch(
-    mitmModulesProvider.select(
-      (state) => state.value?.firstWhereOrNull((item) => item.id == id),
-    ),
-  );
-  if (module == null) {
-    return null;
+class MitmModuleContent extends _$MitmModuleContent {
+  static const _readAgainSeconds = [1, 2, 4, 8, 16, 32, 60];
+
+  @override
+  Future<MitmModuleDetails?> build(int id) async {
+    final ref = this.ref;
+    final module = ref.watch(
+      mitmModulesProvider.select(
+        (state) => state.value?.firstWhereOrNull((item) => item.id == id),
+      ),
+    );
+    if (module == null) {
+      return null;
+    }
+    // A read the Core could not answer is tried again once it connects.
+    final connected = ref.watch(
+      coreStatusProvider.select((status) => status == CoreStatus.connected),
+    );
+    MitmModuleDetails? details;
+    try {
+      return details = await _read(ref, module);
+    } finally {
+      if (details == null && connected && module.enabled && ref.mounted) {
+        _readAgainLater(ref, module, 0);
+      }
+    }
   }
-  // A read the Core could not answer is tried again once it connects.
-  ref.watch(
-    coreStatusProvider.select((status) => status == CoreStatus.connected),
-  );
-  final file = File(join(await appPath.mitmModulesDirPath, module.fileName));
-  if (!await file.exists()) {
-    return null;
+
+  Future<MitmModuleDetails?> _read(Ref ref, MitmModule module) async {
+    final file = File(join(await appPath.mitmModulesDirPath, module.fileName));
+    if (!await file.exists()) {
+      return null;
+    }
+    return readMitmModule(
+      ref,
+      module,
+      text: await compute(_readModuleText, file.path),
+    );
   }
-  return readMitmModule(
-    ref,
-    module,
-    text: await compute(_readModuleText, file.path),
-  );
+
+  // Not Riverpod's retry, which holds `future`, and so every apply, until it ends.
+  void _readAgainLater(Ref ref, MitmModule module, int attempt) {
+    final seconds =
+        _readAgainSeconds[min(attempt, _readAgainSeconds.length - 1)];
+    final timer = Timer(Duration(seconds: seconds), () async {
+      final result = await AsyncValue.guard(() => _read(ref, module));
+      if (!ref.mounted) return;
+      state = result;
+      if (result.value == null) _readAgainLater(ref, module, attempt + 1);
+    });
+    ref.onDispose(timer.cancel);
+  }
 }
 
 /// A module runs to hundreds of kilobytes, too long to decode on the UI isolate
