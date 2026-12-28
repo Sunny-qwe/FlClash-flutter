@@ -1122,8 +1122,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             _mitmFetchRetryTask = nil
             return _mitmFetchRetryGeneration
         }
-        let task = Task { [weak self] in
-            await self?.runMitmResourceRetry(
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.runMitmResourceRetry(
                 generation: generation, sessionID: sessionID)
         }
         // A stop/teardown/new session may have cancelled while the
