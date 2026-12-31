@@ -1,33 +1,19 @@
-From d89357385733f3135da9e10042fd5384cfc5763f Mon Sep 17 00:00:00 2001
+From d610e1d824b72abcd57dca14212c2a7c891377b8 Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:18 +0000
-Subject: [PATCH] patch 28-mitm-address-san.patch
+Date: Thu, 31 Dec 2026 06:30:55 +0000
+Subject: [PATCH 1/9] patch 28-mitm-address-san.patch
 
 ---
- crates/api/src/control.rs       |   2 +-
- crates/mitm/src/ca.rs           | 175 +++++++++++++++++++++++---------
- crates/mitm/src/engine.rs       |  46 +++++++--
- crates/mitm/src/engine_tests.rs |  37 ++++++-
- 4 files changed, 195 insertions(+), 65 deletions(-)
+ crates/mitm/src/ca.rs           | 175 ++++++++++++++++++++++++++++------------
+ crates/mitm/src/engine.rs       |  28 ++++++-
+ crates/mitm/src/engine_tests.rs |  30 ++++++-
+ 3 files changed, 179 insertions(+), 54 deletions(-)
 
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index eb361e0d..5ee5ffb7 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-27";
-+const PATCHES: &str = "01-28";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index cff25cbb..73f70065 100644
+index 67f5bfc7..ad6b7292 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
-@@ -82,18 +82,22 @@ struct Leaf {
+@@ -82,10 +82,14 @@ struct Leaf {
      configs: Mutex<Vec<Arc<ServerConfig>>>,
  }
  
@@ -35,15 +21,18 @@ index cff25cbb..73f70065 100644
 +/// without an address name, or with two addresses, is a different leaf.
 +type LeafCacheKey = (String, Option<IpAddr>);
 +
- #[derive(Default)]
  struct LeafCache {
+     size: usize,
      der_bytes: usize,
 -    leaves: HashMap<String, (Arc<Leaf>, u64)>,
 +    leaves: HashMap<LeafCacheKey, (Arc<Leaf>, u64)>,
      tick: u64,
  }
  
- impl LeafCache {
+@@ -104,10 +108,10 @@ impl LeafCache {
+         self.evict();
+     }
+ 
 -    fn get(&mut self, host: &str, now: OffsetDateTime) -> Option<Arc<Leaf>> {
 +    fn get(&mut self, key: &LeafCacheKey, now: OffsetDateTime) -> Option<Arc<Leaf>> {
          self.tick += 1;
@@ -53,12 +42,12 @@ index cff25cbb..73f70065 100644
          let age = now - leaf.issued;
          if age.is_negative() || age >= LEAF_RENEWAL || now >= leaf.expires {
              return None;
-@@ -102,10 +106,10 @@ impl LeafCache {
+@@ -116,10 +120,10 @@ impl LeafCache {
          Some(leaf.clone())
      }
  
--    fn insert(&mut self, host: String, leaf: Arc<Leaf>, size: usize) {
-+    fn insert(&mut self, key: LeafCacheKey, leaf: Arc<Leaf>, size: usize) {
+-    fn insert(&mut self, host: String, leaf: Arc<Leaf>) {
++    fn insert(&mut self, key: LeafCacheKey, leaf: Arc<Leaf>) {
          self.tick += 1;
          let bytes = leaf.der.len();
 -        if let Some((old, _)) = self.leaves.insert(host, (leaf, self.tick)) {
@@ -66,7 +55,7 @@ index cff25cbb..73f70065 100644
              self.der_bytes -= old.der.len();
          }
          self.der_bytes += bytes;
-@@ -114,10 +118,10 @@ impl LeafCache {
+@@ -132,10 +136,10 @@ impl LeafCache {
                  .leaves
                  .iter()
                  .min_by_key(|(_, (_, used))| *used)
@@ -80,7 +69,7 @@ index cff25cbb..73f70065 100644
                          self.der_bytes -= old.der.len();
                      }
                  }
-@@ -136,12 +140,12 @@ type LeafOutcome = Result<Arc<Leaf>, Arc<str>>;
+@@ -154,12 +158,12 @@ type LeafOutcome = Result<Arc<Leaf>, Arc<str>>;
  
  struct InflightGuard {
      ca: Arc<Ca>,
@@ -95,16 +84,16 @@ index cff25cbb..73f70065 100644
      }
  }
  
-@@ -162,7 +166,7 @@ pub struct Ca {
+@@ -180,7 +184,7 @@ pub struct Ca {
      not_after: OffsetDateTime,
      leaf_key: LeafKey,
      leaves: Mutex<LeafCache>,
 -    inflight: Mutex<HashMap<String, watch::Receiver<Option<LeafOutcome>>>>,
 +    inflight: Mutex<HashMap<LeafCacheKey, watch::Receiver<Option<LeafOutcome>>>>,
-     cache_size: AtomicUsize,
      retired: CancellationToken,
      sessions: Sessions,
-@@ -235,10 +239,11 @@ impl Ca {
+     next_leaf: AtomicUsize,
+@@ -252,10 +256,11 @@ impl Ca {
      pub(crate) async fn server_config_async(
          self: &Arc<Self>,
          host: &str,
@@ -117,22 +106,18 @@ index cff25cbb..73f70065 100644
          self.server_config(&leaf, alpn)
      }
  
-@@ -271,56 +276,75 @@ impl Ca {
+@@ -288,52 +293,71 @@ impl Ca {
          Ok(Arc::new(config))
      }
  
 -    fn cache_leaf(&self, host: String, leaf: Arc<Leaf>) {
+-        lock(&self.leaves).insert(host, leaf);
 +    pub fn leaf_der_cached(&self, host: &str) -> Result<CertificateDer<'static>, CaError> {
 +        Ok(self.leaf(host)?.der.clone())
 +    }
 +
 +    fn cache_leaf(&self, key: LeafCacheKey, leaf: Arc<Leaf>) {
-         let size = match self.cache_size.load(Ordering::Relaxed) {
-             0 => crate::limits::DEFAULT_CERTIFICATE_CACHE as usize,
-             size => size,
-         };
--        lock(&self.leaves).insert(host, leaf, size);
-+        lock(&self.leaves).insert(key, leaf, size);
++        lock(&self.leaves).insert(key, leaf);
      }
  
      fn leaf(&self, host: &str) -> Result<Arc<Leaf>, CaError> {
@@ -204,7 +189,7 @@ index cff25cbb..73f70065 100644
                  drop(guard);
                  let _ = tx.send(Some(outcome));
              });
-@@ -337,7 +361,12 @@ impl Ca {
+@@ -350,7 +374,12 @@ impl Ca {
          }
      }
  
@@ -218,7 +203,7 @@ index cff25cbb..73f70065 100644
          let number = self.next_leaf.fetch_add(1, Ordering::SeqCst);
          let mut params = CertificateParams::default();
          params.serial_number = Some(random_serial());
-@@ -358,6 +387,9 @@ impl Ca {
+@@ -371,6 +400,9 @@ impl Ca {
                      CaError::invalid(format!("{host} cannot be a certificate name"))
                  })?),
              }];
@@ -228,7 +213,7 @@ index cff25cbb..73f70065 100644
          let certificate = params
              .signed_by(&self.leaf_key.pair, &self.issuer)
              .map_err(|err| CaError::invalid(err.to_string()))?;
-@@ -897,6 +929,30 @@ mod tests {
+@@ -911,6 +943,30 @@ mod tests {
          }
      }
  
@@ -259,7 +244,7 @@ index cff25cbb..73f70065 100644
      #[test]
      fn a_leaf_names_the_ca_subject_byte_for_byte_as_its_issuer() {
          let (_dir, home) = home();
-@@ -947,8 +1003,8 @@ mod tests {
+@@ -961,8 +1017,8 @@ mod tests {
          let ca = authority.renew().unwrap();
          assert_eq!(authority.leaf_memory(), Some((0, 0)));
          ca.leaf("a.test").unwrap();
@@ -270,7 +255,7 @@ index cff25cbb..73f70065 100644
          assert_eq!(authority.leaf_memory(), Some((1, replacement.der.len())));
          let b = ca.leaf("longer.test").unwrap();
          assert_eq!(authority.leaf_memory(), Some((1, b.der.len())));
-@@ -971,7 +1027,7 @@ mod tests {
+@@ -985,7 +1041,7 @@ mod tests {
          assert!(Arc::ptr_eq(&a, &ca.leaf("a.test").unwrap()));
          let cache = lock(&ca.leaves);
          assert_eq!(cache.leaves.len(), 2);
@@ -279,7 +264,7 @@ index cff25cbb..73f70065 100644
      }
  
      #[test]
-@@ -1056,7 +1112,9 @@ mod tests {
+@@ -1084,7 +1140,9 @@ mod tests {
              let own = own.clone();
              tasks.push(tokio::spawn(async move {
                  barrier.wait().await;
@@ -290,7 +275,7 @@ index cff25cbb..73f70065 100644
              }));
          }
          let mut results = Vec::new();
-@@ -1083,7 +1141,9 @@ mod tests {
+@@ -1111,7 +1169,9 @@ mod tests {
              handles.push(tokio::spawn(async move {
                  (
                      host,
@@ -301,7 +286,7 @@ index cff25cbb..73f70065 100644
                  )
              }));
          }
-@@ -1093,7 +1153,7 @@ mod tests {
+@@ -1121,7 +1181,7 @@ mod tests {
              verifies(&ca, host);
          }
          let both = ca
@@ -310,7 +295,7 @@ index cff25cbb..73f70065 100644
              .await
              .unwrap();
          assert_eq!(
-@@ -1102,7 +1162,7 @@ mod tests {
+@@ -1130,7 +1190,7 @@ mod tests {
          );
  
          assert!(matches!(
@@ -319,7 +304,7 @@ index cff25cbb..73f70065 100644
              Err(CaError::Invalid(_))
          ));
          assert!(lock(&ca.inflight).is_empty());
-@@ -1115,19 +1175,22 @@ mod tests {
+@@ -1143,19 +1203,22 @@ mod tests {
              number: 0,
              configs: Mutex::default(),
          });
@@ -346,7 +331,7 @@ index cff25cbb..73f70065 100644
          };
          leader.abort();
          let got = follower.await.unwrap().unwrap();
-@@ -1194,15 +1257,15 @@ mod tests {
+@@ -1222,15 +1285,15 @@ mod tests {
          let client = crate::testing::client_config(&ca.cert_der, alpn);
  
          let due = OffsetDateTime::now_utc() - LEAF_RENEWAL;
@@ -365,7 +350,7 @@ index cff25cbb..73f70065 100644
              .await
              .unwrap();
          assert_eq!(handshake(&client, renewed.clone()).await, Full);
-@@ -1223,7 +1286,7 @@ mod tests {
+@@ -1251,7 +1314,7 @@ mod tests {
          let issued = ca.next_leaf.load(Ordering::SeqCst);
          ca.forget_sessions();
          let after = ca
@@ -374,7 +359,7 @@ index cff25cbb..73f70065 100644
              .await
              .unwrap();
          assert!(!Arc::ptr_eq(&renewed, &after));
-@@ -1252,11 +1315,11 @@ mod tests {
+@@ -1280,11 +1343,11 @@ mod tests {
          );
          let served = |leaf: &Leaf| ca.server_config(leaf, &[]).unwrap();
  
@@ -388,15 +373,15 @@ index cff25cbb..73f70065 100644
          assert_eq!(handshake(&client, served(&reissued)).await, Full);
      }
  
-@@ -1265,19 +1328,30 @@ mod tests {
+@@ -1293,19 +1356,30 @@ mod tests {
          let (_dir, home) = home();
          let ca = generate_ca(&home).unwrap();
          let base = OffsetDateTime::now_utc();
 -        let issued = Arc::new(ca.issue("renew-boundary.test", base).unwrap());
 +        let issued = Arc::new(ca.issue("renew-boundary.test", None, base).unwrap());
-         let mut cache = LeafCache::default();
--        cache.insert("renew-boundary.test".into(), issued.clone(), 4);
-+        cache.insert(("renew-boundary.test".into(), None), issued.clone(), 4);
+         let mut cache = LeafCache::new(4);
+-        cache.insert("renew-boundary.test".into(), issued.clone());
++        cache.insert(("renew-boundary.test".into(), None), issued.clone());
  
          let almost = base + Duration::days(15) - Duration::seconds(1);
 -        assert!(cache.get("renew-boundary.test", almost).is_some());
@@ -424,7 +409,7 @@ index cff25cbb..73f70065 100644
      }
  
      /// Chromium takes a CA in Android's system store for a public root and refuses a leaf of it
-@@ -1371,10 +1445,11 @@ mod tests {
+@@ -1399,10 +1473,11 @@ mod tests {
                  tokio_util::sync::CancellationToken::new(),
              );
              let ca_task = ca.clone();
@@ -441,27 +426,10 @@ index cff25cbb..73f70065 100644
              assert_eq!(
                  tracker.len(),
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 5d28ed6b..e08c6483 100644
+index 6109e41b..f50dbd1a 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -152,11 +152,11 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
-     }
- }
- 
--/// The name a TLS connection is matched, signed and dialed under. Some
--/// clients send the destination address itself as the server name; that
--/// carries no more information than no name at all, so a name the flow
--/// already knows (backfilled from the core's own DNS mapping for a bare
--/// address) wins over it. A real server name always wins.
-+/// The name a TLS connection is matched and dialed under. Some clients
-+/// send the destination address itself as the server name; that carries
-+/// no more information than no name at all, so a name the flow already
-+/// knows (backfilled from the core's own DNS mapping for a bare address)
-+/// wins over it. A real server name always wins.
- pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> String {
-     let known = domain_of(flow);
-     let hello_is_address = hello_name
-@@ -176,6 +176,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
+@@ -174,6 +174,27 @@ pub(crate) fn effective_server_name(hello_name: &str, flow: &InterceptFlow) -> S
      }
  }
  
@@ -489,60 +457,47 @@ index 5d28ed6b..e08c6483 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -489,6 +510,7 @@ impl MitmEngine {
+@@ -571,6 +592,7 @@ impl MitmEngine {
+                 return declined(peeker, core.tell_listed(flow, why));
+             }
          };
-         let mut flow = flow.clone();
-         let server_name = effective_server_name(&hello.server_name, &flow);
-+        let certificate_address = certificate_address(&hello.server_name, &server_name, &flow);
-         if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
-             flow.name.sniff_unnamed(&hello.server_name);
-         }
-@@ -530,7 +552,8 @@ impl MitmEngine {
++        let sent_name = hello.server_name.clone().into_owned();
+         let (flow, server_name) = match core.server_of(flow, hello.server_name) {
+             Ok(server) => server,
+             Err(why) => return declined(peeker, why),
+@@ -627,7 +649,9 @@ impl MitmEngine {
          let ca = &authorized.ca;
          let deadline = Instant::now() + ACCEPT_TIMEOUT;
          let handshake = async {
 -            let signing = ca.server_config_async(&server_name, protocols, &core.tasks);
++            let certificate_address = certificate_address(&sent_name, &server_name, &flow);
 +            let signing =
 +                ca.server_config_async(&server_name, certificate_address, protocols, &core.tasks);
              let config = match timeout_at(deadline, signing).await {
                  Ok(Ok(config)) => config,
                  Ok(Err(err)) => {
-@@ -583,15 +606,18 @@ impl MitmEngine {
+@@ -670,7 +694,7 @@ impl MitmEngine {
              }
-             Ok(Err(err)) => {
-                 tracing::info!(
--                    "[MITM] decline {server_name} reason=client-handshake src={} err={err}",
--                    flow.meta.src
-+                    "[MITM] decline {server_name} reason=client-handshake src={} sni={} host={server_name} offered={:?} err={err}",
-+                    flow.meta.src,
-+                    hello.server_name,
-+                    hello.offered
+             Err(err) if refused_certificate(&err) => {
+                 tracing::warn!(
+-                    "[MITM] {} refused the certificate for {server_name}: install the CA, or exclude the host if the app pins its certificate",
++                    "[MITM] {} refused the certificate for {server_name} (sni={sent_name}): install the CA, or exclude the host if the app pins its certificate",
+                     flow.meta.src
                  );
-                 session.release();
-             }
-             Err(_) => {
-                 tracing::info!(
--                    "[MITM] decline {server_name} reason=client-handshake-timeout src={}",
--                    flow.meta.src
-+                    "[MITM] decline {server_name} reason=client-handshake-timeout src={} sni={} host={server_name}",
-+                    flow.meta.src,
-+                    hello.server_name
-                 );
-                 session.release();
-             }
+                 session.failed(Undecrypted::Refused);
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index 41edd847..f7a59af1 100644
+index 1a75604e..abe48749 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
-@@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
+@@ -9,7 +9,7 @@ use concord_common::{Address, ConnStep, Decryption, InboundKind, Undecrypted};
  use serde_json::json;
  use tokio::io::{AsyncReadExt, AsyncWriteExt};
  
 -use crate::engine::effective_server_name;
 +use crate::engine::{certificate_address, effective_server_name};
  use crate::testing::{
-     Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
-     flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
+     Client, Diagnostics, Fault, Handler, Reply, Rig, Service, Wire, client_config, decrypting,
+     echo, flow, flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
 @@ -673,7 +673,7 @@ async fn handshake_with_the_ca(
      let ca = rig.mitm.authority().current().unwrap();
      let tasks = concord_common::Tasks::current(Default::default(), Default::default());
@@ -552,14 +507,14 @@ index 41edd847..f7a59af1 100644
          .await
          .unwrap();
      let (near, far) = tokio::io::duplex(64 << 10);
-@@ -1076,15 +1076,44 @@ fn an_address_server_name_falls_back_to_the_backfilled_name() {
-     assert_eq!(effective_server_name("", &bare), "203.0.113.9");
+@@ -2549,6 +2549,32 @@ async fn a_websocket_keeps_its_replaced_engine_until_it_closes() {
+     assert!(eventually(|| old.upgrade().is_none()).await);
  }
  
 +#[test]
 +fn an_address_or_absent_server_name_names_the_address_on_the_leaf() {
 +    let mut backfilled = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
-+    backfilled.name = concord_common::intercept::FlowName::Given("example.test".into());
++    backfilled.name = FlowName::Given("example.test".into());
 +    let address = "203.0.113.9".parse().unwrap();
 +
 +    assert_eq!(
@@ -583,22 +538,7 @@ index 41edd847..f7a59af1 100644
 +}
 +
  #[tokio::test]
--async fn a_backfilled_name_decrypts_an_address_only_client() {
-+async fn a_backfilled_name_decrypts_an_address_validating_client() {
-     let (_server, rig) = decrypting_rig().await;
-     let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
-     // What pre_handle leaves behind for a bare address the core itself
-     // resolved earlier: the name is known, the address remains.
-     flow.name = concord_common::intercept::FlowName::Given("example.test".into());
-     let (near, offer) = offer_on(rig.mitm.interceptor(), flow);
--    let connector = tokio_rustls::TlsConnector::from(unverifying_client(&["http/1.1"]));
-+    // The client checks the leaf against the address it sent, as the
-+    // address-only clients that closed the handshake did; a leaf naming
-+    // only the backfilled host fails here.
-+    let connector = tokio_rustls::TlsConnector::from(client_config(&rig.root, &["http/1.1"]));
-     let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
-     let mut tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(name, near))
-         .await
+ async fn an_address_token_leaves_a_connection_with_no_name_but_its_address() {
+     let (_server, rig) = rig(api_or_echo(), true, &["http/1.1"]).await;
 -- 
 2.43.0
-

@@ -109,11 +109,19 @@ abstract class Metadata with _$Metadata {
     @Default('') String specialRules,
     @Default('') String specialProxy,
     @Default(false) bool mitm,
-    @Default(false) bool mitmRefused,
+    String? decryptionOutcome,
+    String? decryptionReason,
   }) = _Metadata;
 
   factory Metadata.fromJson(Map<String, Object?> json) =>
       _$MetadataFromJson(json);
+}
+
+extension MetadataDecryption on Metadata {
+  /// MITM considered the connection but did not decrypt it
+  /// (decryption.outcome relayed/failed; the old mitmRefused).
+  bool get decryptionRefused =>
+      decryptionOutcome != null && decryptionOutcome != 'decrypted';
 }
 
 @freezed

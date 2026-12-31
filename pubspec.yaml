@@ -10,7 +10,7 @@
 name: fl_clash
 description: A multi-platform proxy client based on the Concord core, simple and easy to use, open-source and ad-free.
 publish_to: 'none'
-version: 0.2.0+89
+version: 0.2.1+90
 environment:
   sdk: '>=3.10.0 <4.0.0'
   flutter: '>=3.50.0'
@@ -105,7 +105,9 @@ flutter:
   assets:
     - assets/data/
     - assets/fonts/
-    - assets/images/
+    # icon.png only: assets/images/ would also bundle the Windows
+    # icon.ico (~49 KB) into the iOS IPA.
+    - assets/images/icon.png
     - assets/images/services/
     - concord/assets/ca-certificates.crt
     - path: assets/images/tray/unix/

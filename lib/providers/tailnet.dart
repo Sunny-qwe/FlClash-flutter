@@ -125,7 +125,9 @@ class TailnetExit extends Notifier<String?> {
     if (state != null) return;
     state = address;
     try {
-      await ref.read(coreHandlerProvider).api.setExitNode(address);
+      // mesh.setExitNode is gone (be7821a7): the exit node travels in
+      // mesh.tailscale.exit-node and takes effect on the re-apply the
+      // config update below triggers.
       ref
           .read(tailscaleSettingProvider.notifier)
           .update((s) => s.copyWith(exitNode: address));

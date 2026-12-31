@@ -85,8 +85,8 @@ final class ConfigStore: ObservableObject {
     /// core reads profile files with a plain fs::read in the extension
     /// process (upstream crates/engine/src/ops.rs), where a relative
     /// path would resolve against an undocumented working directory —
-    /// so every profile-ref call (config.validate, profile.inspect,
-    /// profile.preview, convert.subscription, ruleSet.dump) passes an
+    /// so every profile-ref call (config.validate, ruleSet.dump)
+    /// passes an
     /// absolute path built here.
     static func absolutePath(relative path: String) -> String? {
         sharedFileURL(name: path)?.path

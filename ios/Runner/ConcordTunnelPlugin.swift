@@ -71,7 +71,6 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     self?.tunnelControllerSecret()
   })
   private var controllerTasks: [Int: URLSessionTask] = [:]
-  private var controllerDelayWatches: [Int: ControllerDelayRunner] = [:]
   private var controllerProbers: [Int: OutboundIpProber] = [:]
   private var observedStateSeq: Int = 0
   private var cachedMixedPort: Int?
@@ -1437,11 +1436,9 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   //   passed through verbatim.
   // - delay.test -> GET /proxies/{name}/delay?url=&timeout= ; 200
   //   {"delay": N} -> value N, 504 -> -1 (timeout), anything else -> -2.
-  // - delay.run -> one GET /proxies/{name}/delay per proxy, up to
-  //   `concurrency` at a time; each answer is emitted as a $/event
-  //   {"data": [{"type": "result", ...}]}, then a {"type": "done"}.
-  //   The controller's GET /group/{name}/delay is per-group only and
-  //   does not fit Dart's arbitrary proxy list, so it is not used.
+  // - provider.healthCheck -> GET /providers/proxies/{name}/healthcheck
+  //   (the RPC is gone in be7821a7; 204 -> empty result). Tunnel-down
+  //   it never reaches here and fails in the in-app core instead.
   // - proxy.select -> GET /proxies/{group} (before), PUT
   //   /proxies/{group} {"name": proxy} (or DELETE for an empty proxy),
   //   GET again (after); changed = after != before, seq = the highest
@@ -1461,8 +1458,7 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   // NOT moved (no controller endpoint; left on the old path, see
   // REPORT.md §16): config.general (GET /configs drops seq +
   // selections, and no REST response carries seq), config.apply
-  // (PATCH /configs only patches live fields), profile.inspect /
-  // profile.preview (pure file ops), mitm.issueCertificate.
+  // (PATCH /configs only patches live fields), mitm.issueCertificate.
   //
   // Replies travel the same path as the snapshot bypass:
   // deliverCoreFrame(.tunnel), so the router matches requests[id].
@@ -1518,8 +1514,8 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     case "delay.test":
       startDelayTestLeg(id: id, params: params)
       return true
-    case "delay.run":
-      startDelayRunLeg(id: id, params: params)
+    case "provider.healthCheck":
+      startHealthCheckLeg(id: id, params: params)
       return true
     case "proxy.select":
       startSelectLeg(id: id, params: params)
@@ -1530,20 +1526,9 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     case "route.check":
       startRouteCheckLeg(id: id, params: params)
       return true
-    case "$/cancel":
-      return cancelControllerWatch(id: params["id"] as? Int)
     default:
       return false
     }
-  }
-
-  /// Cancels a controller delay watch Dart detached. Returns true
-  /// only when the id belonged to one — every other $/cancel still
-  /// goes to the queue exactly as before.
-  private func cancelControllerWatch(id: Int?) -> Bool {
-    guard let id, let runner = controllerDelayWatches.removeValue(forKey: id) else { return false }
-    runner.cancel()
-    return true
   }
 
   /// Stops every in-flight controller task, delay watch and IP prober.
@@ -1552,8 +1537,6 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
   private func cancelControllerLeg() {
     for task in controllerTasks.values { task.cancel() }
     controllerTasks.removeAll()
-    for runner in controllerDelayWatches.values { runner.cancel() }
-    controllerDelayWatches.removeAll()
     for prober in controllerProbers.values { prober.cancel() }
     controllerProbers.removeAll()
     cachedMixedPort = nil
@@ -1669,58 +1652,32 @@ public final class ConcordTunnelPlugin: NSObject, FlutterPlugin {
     controllerTasks[id] = task
   }
 
-  private func startDelayRunLeg(id: Int, params: [String: Any]) {
-    guard let proxies = params["proxies"] as? [String], !proxies.isEmpty else {
-      // No targets: answer an empty watch (sub + done) so Dart's
-      // runDelays stream completes instead of hanging.
-      nextSyntheticSub += 1
-      let sub = nextSyntheticSub
-      guard let reply = try? JSONSerialization.data(withJSONObject: [
-        "jsonrpc": "2.0", "id": id, "result": ["sub": sub],
-      ]) else { return }
-      deliverCoreFrame(reply, source: .tunnel)
-      deliverControllerDelayEvent(sub: sub, event: ["type": "done"])
+  private func startHealthCheckLeg(id: Int, params: [String: Any]) {
+    guard let name = params["name"] as? String, !name.isEmpty,
+          let url = TunnelControllerClient.healthCheckURL(name: name) else {
+      deliverControllerTransportError(id: id, message: "Bad healthCheck params")
       return
     }
-    nextSyntheticSub += 1
-    let sub = nextSyntheticSub
-    let url = params["url"] as? String
-    let timeoutMs = (params["timeout"] as? NSNumber)?.intValue ?? 5_000
-    let concurrency = (params["concurrency"] as? NSNumber)?.intValue ?? 32
-    let runner = ControllerDelayRunner(
-      client: controllerClient,
-      proxies: proxies, url: url, timeoutMs: timeoutMs, concurrency: concurrency,
-      onResult: { [weak self] name, resultURL, value in
-        guard let self else { return }
-        self.deliverControllerDelayEvent(sub: sub, event: [
-          "type": "result", "name": name, "url": resultURL, "value": value,
-        ])
-      },
-      onDone: { [weak self] in
-        guard let self else { return }
-        self.controllerDelayWatches.removeValue(forKey: id)
-        self.deliverControllerDelayEvent(sub: sub, event: ["type": "done"])
-      },
-      isCancelled: { [weak self] in
-        guard let self else { return true }
-        return !self.frameRouter.hasSubscription(nativeSub: sub, source: .tunnel)
+    // The controller runs every member's delay test before answering
+    // 204, so allow a generous timeout.
+    let task = controllerClient.request(method: "GET", url: url, timeout: 120) { [weak self] result in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch result {
+        case .success((204, _)), .success((200, _)):
+          self.deliverControllerReply(id: id, result: [String: Any]())
+        case .success((let status, let data)):
+          if (400...499).contains(status) {
+            self.deliverControllerRequestError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          } else {
+            self.deliverControllerTransportError(id: id, message: Self.controllerErrorMessage(status: status, data: data))
+          }
+        case .failure(let error):
+          self.deliverControllerTransportError(id: id, message: error.localizedDescription)
+        }
       }
-    )
-    controllerDelayWatches[id] = runner
-    guard let reply = try? JSONSerialization.data(withJSONObject: [
-      "jsonrpc": "2.0", "id": id, "result": ["sub": sub],
-    ]) else { return }
-    deliverCoreFrame(reply, source: .tunnel)
-    runner.start()
-  }
-
-  private func deliverControllerDelayEvent(sub: Int, event: [String: Any]) {
-    let frame: [String: Any] = [
-      "jsonrpc": "2.0", "method": "$/event",
-      "params": ["sub": sub, "data": [event]],
-    ]
-    guard let bytes = try? JSONSerialization.data(withJSONObject: frame) else { return }
-    deliverCoreFrame(bytes, source: .tunnel)
+    }
+    controllerTasks[id] = task
   }
 
   private func startSelectLeg(id: Int, params: [String: Any]) {
@@ -2251,9 +2208,8 @@ final class CoreFrameRouter {
       let params = frame["params"] as? [String: Any] ?? [:]
       let local: Set<String> = [
         "core.hello", "core.init", "core.capabilities",
-        "config.validate", "config.decrypt",
-        "profile.inspect",
-        "validate.proxies", "validate.filters", "convert.subscription",
+        "config.validate",
+        "validate.proxies", "validate.filters",
         "convert.encodeLinks", "convert.decodeLinks",
         "mitm.certificate", "mitm.generateCertificate", "mitm.issueCertificate",
       ]
@@ -2564,7 +2520,7 @@ final class CoreProviderMessageQueue {
   }
 }
 
-// MARK: - Controller leg (v0.1.26): HTTP client + delay runner + IP prober
+// MARK: - Controller leg (v0.1.26): HTTP client + IP prober
 
 /// Errors the controller client itself can raise (as opposed to HTTP
 /// statuses, which arrive as values).
@@ -2742,6 +2698,13 @@ final class TunnelControllerClient {
     return components?.url
   }
 
+  static func healthCheckURL(name: String) -> URL? {
+    guard let encoded = name.addingPercentEncoding(withAllowedCharacters: Self.pathComponentAllowed) else { return nil }
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+    components?.percentEncodedPath = "/providers/proxies/\(encoded)/healthcheck"
+    return components?.url
+  }
+
   // MARK: Response translators (pure; covered by RunnerTests)
 
   /// Translates one controller delay answer into the DelayResult
@@ -2827,118 +2790,6 @@ final class TunnelControllerClient {
     if a == 100 && (64...127).contains(Int(b)) { return false } // CGNAT 100.64/10
     if a >= 224 { return false } // multicast + broadcast + reserved
     return true
-  }
-}
-
-/// Runs one delay.run watch over the controller (v0.1.26): one
-/// GET /proxies/{name}/delay per proxy, up to `concurrency` at a
-/// time, emitting a result per answer and a done when the last one
-/// lands. All state lives on a private serial queue; onResult/onDone
-/// are invoked on the main queue, like the snapshot bypass. cancel()
-/// stops the in-flight tasks promptly on $/cancel; a result for a
-/// cancelled watch is never emitted (isCancelled is consulted on the
-/// main queue right before each emission).
-final class ControllerDelayRunner {
-  private let client: TunnelControllerClient
-  private let proxies: [String]
-  private let url: String?
-  private let timeoutMs: Int
-  private let concurrency: Int
-  private let onResult: (String, String, Int) -> Void
-  private let onDone: () -> Void
-  private let isCancelled: () -> Bool
-
-  private let queue = DispatchQueue(label: "controller-delay-runner")
-  private var nextIndex = 0
-  private var outstanding = 0
-  private var tasks: [URLSessionTask] = []
-  private var finished = false
-  private var cancelled = false
-
-  init(
-    client: TunnelControllerClient,
-    proxies: [String],
-    url: String?,
-    timeoutMs: Int,
-    concurrency: Int,
-    onResult: @escaping (String, String, Int) -> Void,
-    onDone: @escaping () -> Void,
-    isCancelled: @escaping () -> Bool
-  ) {
-    self.client = client
-    self.proxies = proxies
-    self.url = url
-    self.timeoutMs = timeoutMs
-    self.concurrency = concurrency
-    self.onResult = onResult
-    self.onDone = onDone
-    self.isCancelled = isCancelled
-  }
-
-  func start() {
-    queue.async { [weak self] in self?.pump() }
-  }
-
-  func cancel() {
-    queue.async { [weak self] in
-      guard let self, !self.finished else { return }
-      self.cancelled = true
-      self.tasks.forEach { $0.cancel() }
-    }
-  }
-
-  /// Starts tasks until the fan-out is full. Called on `queue`.
-  private func pump() {
-    guard !finished, !cancelled else { return }
-    while outstanding < concurrency && nextIndex < proxies.count {
-      let name = proxies[nextIndex]
-      nextIndex += 1
-      outstanding += 1
-      startOne(name: name)
-    }
-    if !finished, outstanding == 0, nextIndex >= proxies.count {
-      finished = true
-      DispatchQueue.main.async { [weak self] in self?.onDone() }
-    }
-  }
-
-  private func startOne(name: String) {
-    guard let requestURL = TunnelControllerClient.delayURL(name: name, url: url, timeoutMs: timeoutMs) else {
-      finishOne(name: name, resultURL: url ?? TunnelControllerClient.defaultTestURL, value: -2)
-      return
-    }
-    let task = client.request(
-      method: "GET", url: requestURL,
-      timeout: TunnelControllerClient.delayTimeoutInterval(timeoutMs: timeoutMs)
-    ) { [weak self] result in
-      guard let self else { return }
-      let value: Int
-      switch result {
-      case .success((let status, let data)):
-        value = TunnelControllerClient.delayValue(status: status, data: data)
-      case .failure:
-        value = -2
-      }
-      self.queue.async {
-        self.finishOne(name: name, resultURL: self.url ?? TunnelControllerClient.defaultTestURL, value: value)
-      }
-    }
-    tasks.append(task)
-  }
-
-  /// One proxy settled: emit its result (unless cancelled) and pump
-  /// the next one. Called on `queue`.
-  private func finishOne(name: String, resultURL: String, value: Int) {
-    outstanding -= 1
-    tasks.removeAll { $0.state == .completed || $0.state == .canceling }
-    guard !finished else { return }
-    if !cancelled {
-      DispatchQueue.main.async { [weak self] in
-        guard let self, !self.isCancelled() else { return }
-        self.onResult(name, resultURL, value)
-      }
-    }
-    pump()
   }
 }
 

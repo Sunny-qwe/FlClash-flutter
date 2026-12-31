@@ -1,7 +1,7 @@
-From bba2f20cd754b2cf6fa72a2b5f0fa2f42c955537 Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:18 +0000
-Subject: [PATCH] patch 27-mitm-address-sni-backfill.patch
+From 832f0f7710a1665d1d536add0ecc8bb05bf20b8f Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 31 Dec 2026 06:34:20 +0000
+Subject: [PATCH 8/8] patch 27-mitm-address-sni-backfill.patch
 
 ---
  crates/api/src/control.rs       |  2 +-
@@ -10,23 +10,23 @@ Subject: [PATCH] patch 27-mitm-address-sni-backfill.patch
  3 files changed, 105 insertions(+), 7 deletions(-)
 
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index d0aa8ccf..eb361e0d 100644
+index 1d9e8c8c..368c7d55 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
+@@ -35,7 +35,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
+ const CORE_PIN: &str = "be7821a7";
 -const PATCHES: &str = "01-26";
 +const PATCHES: &str = "01-27";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 48f1144d..5d28ed6b 100644
+index 2827c1f3..6109e41b 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -152,6 +152,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
+@@ -150,6 +150,30 @@ pub(crate) fn host_of(flow: &InterceptFlow) -> String {
      }
  }
  
@@ -57,49 +57,44 @@ index 48f1144d..5d28ed6b 100644
  /// Formats `ip` into a stack buffer (RFC 4291 IPv6 text form is at most 45 bytes).
  fn fmt_ip(ip: std::net::IpAddr, buf: &mut [u8; 45]) -> &str {
      use std::io::Write as _;
-@@ -464,17 +488,16 @@ impl MitmEngine {
-             return declined(peeker);
-         };
-         let mut flow = flow.clone();
--        let server_name = if hello.server_name.is_empty() {
--            host_of(&flow)
+@@ -311,12 +335,11 @@ impl Core {
+         flow: &InterceptFlow,
+         sent: Cow<'_, str>,
+     ) -> Result<(InterceptFlow, String), Option<Undecrypted>> {
+-        let named = !sent.is_empty();
+-        let server_name = if named {
+-            sent.into_owned()
 -        } else {
-+        let server_name = effective_server_name(&hello.server_name, &flow);
-+        if !hello.server_name.is_empty() && domain_of(&flow).is_empty() {
-             flow.name.sniff_unnamed(&hello.server_name);
--            hello.server_name.clone()
+-            host_of(flow)
 -        };
-+        }
-         if !core.config.hosts.matches_sniffed(&server_name, flow.port) {
-             tracing::info!(
--                "[MITM] decline {}:{} reason=sni-not-listed sni={server_name} offered={:?}",
-+                "[MITM] decline {}:{} reason=sni-not-listed sni={} host={server_name} offered={:?}",
-                 domain_of(&flow),
-                 flow.port,
-+                hello.server_name,
-                 hello.offered
-             );
-             return declined(peeker);
++        // An address sent as the server name names nothing the flow does not
++        // already know better: a backfilled name wins over it, so the list,
++        // the certificate and the upstream all use that name.
++        let server_name = effective_server_name(&sent, flow);
++        let named = !sent.is_empty() && &*sent == server_name.as_str();
+         let hosts = &self.config.hosts;
+         if !hosts.matches_sniffed(&server_name, flow.port) {
+             return Err(self.tell_unlisted(flow, &server_name));
 diff --git a/crates/mitm/src/engine_tests.rs b/crates/mitm/src/engine_tests.rs
-index fe07ce2c..41edd847 100644
+index 981d8434..1a75604e 100644
 --- a/crates/mitm/src/engine_tests.rs
 +++ b/crates/mitm/src/engine_tests.rs
-@@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, InboundKind};
+@@ -9,6 +9,7 @@ use concord_common::{Address, ConnStep, Decryption, InboundKind, Undecrypted};
  use serde_json::json;
  use tokio::io::{AsyncReadExt, AsyncWriteExt};
  
 +use crate::engine::effective_server_name;
  use crate::testing::{
-     Client, Diagnostics, Handler, Reply, Rig, Service, Wire, client_config, decrypting, echo, flow,
-     flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
-@@ -1051,6 +1052,80 @@ async fn reads_the_server_name_when_only_the_address_is_known() {
+     Client, Diagnostics, Fault, Handler, Reply, Rig, Service, Wire, client_config, decrypting,
+     echo, flow, flow_of, full_body, leave_free, offer_on, rig_for, start_server, start_service,
+@@ -1140,6 +1141,80 @@ async fn reads_the_server_name_when_only_the_address_is_known() {
      assert_eq!(declined(&rig, unlisted, &wire).await, wire);
  }
  
 +#[test]
 +fn an_address_server_name_falls_back_to_the_backfilled_name() {
 +    let mut backfilled = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
-+    backfilled.name = concord_common::intercept::FlowName::Given("example.test".into());
++    backfilled.name = FlowName::Given("example.test".into());
 +    // The client sent the address itself as the server name, or none:
 +    // the backfilled name is what the list, the certificate and the
 +    // upstream use.
@@ -126,7 +121,7 @@ index fe07ce2c..41edd847 100644
 +    let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
 +    // What pre_handle leaves behind for a bare address the core itself
 +    // resolved earlier: the name is known, the address remains.
-+    flow.name = concord_common::intercept::FlowName::Given("example.test".into());
++    flow.name = FlowName::Given("example.test".into());
 +    let (near, offer) = offer_on(rig.mitm.interceptor(), flow);
 +    let connector = tokio_rustls::TlsConnector::from(unverifying_client(&["http/1.1"]));
 +    let name = rustls::pki_types::ServerName::try_from("203.0.113.9").unwrap();
@@ -149,7 +144,7 @@ index fe07ce2c..41edd847 100644
 +        (dialed.dst_ip, dialed.name),
 +        (
 +            Some("203.0.113.9".parse().unwrap()),
-+            concord_common::intercept::FlowName::Given("example.test".into())
++            FlowName::Given("example.test".into())
 +        ),
 +        "the address is dialed under the backfilled name"
 +    );
@@ -165,7 +160,7 @@ index fe07ce2c..41edd847 100644
 +    })))
 +    .await;
 +    let mut flow = flow_of(InboundKind::Tun, Address::new("203.0.113.9", 443));
-+    flow.name = concord_common::intercept::FlowName::Given("example.test".into());
++    flow.name = FlowName::Given("example.test".into());
 +    let wire = hello("203.0.113.9", &["http/1.1"]);
 +    assert_eq!(declined(&rig, flow, &wire).await, wire);
 +}

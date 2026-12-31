@@ -84,7 +84,6 @@ import UserNotifications
 //       snapshots/logs.json         {"updatedAt": <ms>, "data": {"entries": [...]}}
 //       snapshots/dns.json          {"updatedAt": <ms>, "data": {"entries": [...]}}
 //       snapshots/proxies.json      {"updatedAt": <ms>, "data": <ProxyGroups>}
-//       snapshots/delay.json        {"updatedAt": <ms>, "data": {"runId": N, "done": bool, "results": [...]}}
 //     Stream events arrive as `$/event` notifications
 //     {"sub": N, "seq": M, "data": [...]}; traffic events are full
 //     Traffic values, connection events are ConnectionDelta
@@ -369,19 +368,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var proxyOrder: [String] = []
     private var proxyGroups: [[String: Any]] = []
     private var proxyNodes: [[String: Any]] = []
-
-    // delay.run accumulator: one batch delay test at a time. The app
-    // starts a run with delay.run; its Result/Done events accumulate
-    // here and are written to snapshots/delay.json for the app to poll.
-    // A new run replaces the accumulator; the old stream's late events
-    // are ignored (its sub no longer matches) and the run ends by
-    // itself with its Done event.
-    private struct DelayRunAccumulator {
-        let sub: Int
-        var results: [[String: Any]] = []
-        var done: Bool = false
-    }
-    private var delayRun: DelayRunAccumulator?
 
     private var packetsIn: UInt64 = 0
     private var packetsOut: UInt64 = 0
@@ -1294,7 +1280,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // A reused extension process keeps the previous run's tables
         // in memory (FlClash clears its runtime at the top of
         // startTunnel): reset them so a stale proxy table or a dead
-        // delay-run accumulator cannot leak into this run.
         coreQueue.sync { self.resetRunState() }
         recordStartup("extension-entered")
         appendStartupStep("process.bootCount: \(nextBootCount())")
@@ -1374,7 +1359,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Clears the per-run in-memory tables before a (re)start, so a
     /// reused extension process never serves the previous run's
-    /// proxy table, connections, buffers or delay-run state.
+    /// proxy table, connections, buffers.
     /// Called at the top of startTunnel (FlClash clears its runtime
     /// there too); tearDownCore already closes the channel/session.
     private func resetRunState() {
@@ -1392,7 +1377,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         logBuffer.removeAll()
         dnsBuffer.removeAll()
         eventBuffer.removeAll()
-        delayRun = nil
         clearFrameQueue()
         lastCoreMessageAt = nil
         locked { memoryForwarding = ["method": "core.stats"] }
@@ -2130,7 +2114,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         pending.removeAll()
         subscriptions.removeAll()
-        delayRun = nil
         // v0.1.17 (F4): the extIDs die with this session; a stale
         // mapping must never translate a cancel in the next run.
         clearForwardedIDs()
@@ -2295,31 +2278,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 legacy: buildApplyOverlay(),
                 capture: readSharedJSON(name: mitmFileName)?["capture"] as? Bool,
                 container: container)
-        }
-        // delay.run is a stream, not a plain request: forward it, then
-        // register the accumulator on the sub it returns so its Result /
-        // Done events land in snapshots/delay.json for the app to poll
-        // (see handleStreamEvent). The app gets the normal subscribe
-        // reply back.
-        if (request["method"] as? String) == "delay.run" {
-            Task {
-                do {
-                    let response = try await self.forwardAppRequest(request, appID: appID, mailboxNonce: mailboxNonce, mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
-                    if let object = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
-                       let result = object["result"] as? [String: Any],
-                       let sub = (result["sub"] as? NSNumber)?.intValue {
-                        try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) {
-                            self.delayRun = DelayRunAccumulator(sub: sub)
-                            self.writeDelaySnapshot()
-                        }
-                    }
-                    try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) { () }
-                    completionHandler?(response)
-                } catch {
-                    completionHandler?(self.errorEnvelope(id: appID, message: error.localizedDescription))
-                }
-            }
-            return
         }
         Task {
             do {
@@ -2543,9 +2501,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // route/events/engine, tracked in `subscriptions`) share the
             // sub-id space with Dart's in-app-core watches — both sessions
             // number subs from 1 — so forwarding them makes Dart misdecode
-            // them (the dns.watch flood) and corrupts its feeds. delay.run
-            // events are NOT in `subscriptions` (tracked via `delayRun`),
-            // so they keep flowing to Dart.
+            // them (the dns.watch flood) and corrupts its feeds. Dart's
+            // own tunnel watches are not in `subscriptions`, so their
+            // events keep flowing to Dart.
             if let params = object["params"] as? [String: Any],
                let sub = (params["sub"] as? NSNumber)?.intValue,
                subscriptions[sub] == nil {
@@ -2744,13 +2702,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
               let sub = (params["sub"] as? NSNumber)?.intValue else {
             return
         }
-        // delay.run events arrive on their own sub, separate from the
-        // five startup subscriptions (see handleAppMessage).
-        if delayRun?.sub == sub {
-            guard let items = params["data"] as? [Any] else { return }
-            handleDelayRunEvent(items: items, sub: sub)
-            return
-        }
         guard let kind = subscriptions[sub] else {
             return
         }
@@ -2847,40 +2798,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // Refill one unit of credit per batch consumed; without this
         // the server pump stops after the initial credit.
         sendCoreNotification(method: "$/credit", params: ["sub": sub, "n": 1])
-    }
-
-    private func handleDelayRunEvent(items: [Any], sub: Int) {
-        // Runs on coreQueue. Events are {type: "result", name, url,
-        // value} and a final {type: "done"}; dropping the stream aborts
-        // the remaining tests, so the app simply stops polling.
-        guard var run = delayRun, run.sub == sub else { return }
-        for item in items {
-            guard let event = item as? [String: Any],
-                  let type = event["type"] as? String else { continue }
-            switch type {
-            case "result":
-                run.results.append(event)
-            case "done":
-                run.done = true
-            default:
-                break
-            }
-        }
-        delayRun = run
-        writeDelaySnapshot()
-        // Refill one unit of credit per batch consumed, like the other
-        // streams; without this the server pump stops after the
-        // initial credit.
-        sendCoreNotification(method: "$/credit", params: ["sub": sub, "n": 1])
-    }
-
-    private func writeDelaySnapshot() {
-        guard let run = delayRun else { return }
-        writeSnapshot(name: "delay", data: [
-            "runId": run.sub,
-            "done": run.done,
-            "results": run.results,
-        ])
     }
 
     private func applyProxyDelta(_ delta: [String: Any]) {
@@ -3251,10 +3168,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self, let source else { return }
             let event = source.data
             let level: Int
+            // be7821a7 two-level setPressure: 1 warning, 2 critical.
             if event.contains(.critical) {
-                level = 3
-            } else if event.contains(.warning) {
                 level = 2
+            } else if event.contains(.warning) {
+                level = 1
             } else {
                 level = 0
             }
@@ -3263,7 +3181,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.logBuffer.removeAll()
                 self.dnsBuffer.removeAll()
                 self.eventBuffer.removeAll()
-                if level >= 3 {
+                if level >= 2 {
                     let mb = self.residentMemoryBytes().map { $0 / 1_048_576 } ?? 0
                     let detail = mb > 0
                         ? "当前扩展内存约 \(mb) MB（接近 iOS 50 MB 上限），核心已自动降载保护。"

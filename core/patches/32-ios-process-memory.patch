@@ -1,31 +1,17 @@
-From f8588f7f08a7049e02a021c80ab3152939b8bcd6 Mon Sep 17 00:00:00 2001
+From 4ea49173a59079dd2a2fe917b1111be8d477a6b6 Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:19 +0000
-Subject: [PATCH] patch 32-ios-process-memory.patch
+Date: Thu, 31 Dec 2026 06:38:20 +0000
+Subject: [PATCH 4/9] patch 32-ios-process-memory.patch
 
 ---
- crates/api/src/control.rs  | 2 +-
- crates/platform/src/mem.rs | 4 ++--
- 2 files changed, 3 insertions(+), 3 deletions(-)
+ crates/platform/src/mem.rs | 16 ++--------------
+ 1 file changed, 2 insertions(+), 14 deletions(-)
 
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 58d59b7e..83e6b283 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-29";
-+const PATCHES: &str = "01-32";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index 93ff04d1..76b985df 100644
+index 89782c64..640b0ce1 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
-@@ -36,7 +36,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
+@@ -55,7 +55,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
          };
          (rss, details)
      }
@@ -34,11 +20,24 @@ index 93ff04d1..76b985df 100644
      {
          // SAFETY: A null zone requests all zones. The output contains only integer fields.
          let heap = unsafe {
-@@ -82,7 +82,7 @@ pub fn process_memory() -> (u64, ProcessMemory) {
+@@ -100,20 +100,8 @@ pub fn process_memory() -> (u64, ProcessMemory) {
+         }
          (resident_memory(), ProcessMemory::default())
      }
+-    #[cfg(target_os = "ios")]
+-    {
+-        let rss = resident_memory();
+-        (
+-            rss,
+-            ProcessMemory {
+-                physical_footprint_bytes: (rss != 0).then_some(rss),
+-                ..Default::default()
+-            },
+-        )
+-    }
      #[cfg(not(any(
 -        target_os = "macos",
+-        target_os = "ios",
 +        target_vendor = "apple",
          target_os = "linux",
          target_os = "android",

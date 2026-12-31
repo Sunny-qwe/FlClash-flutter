@@ -15,7 +15,7 @@ TrackerInfo _tracker({
   String network = 'tcp',
   String host = 'app.example.com',
   bool mitm = false,
-  bool mitmRefused = false,
+  String? decryptionOutcome,
 }) {
   return TrackerInfo(
     id: 1,
@@ -28,7 +28,7 @@ TrackerInfo _tracker({
       destinationIP: '1.1.1.1',
       destinationPort: '443',
       mitm: mitm,
-      mitmRefused: mitmRefused,
+      decryptionOutcome: decryptionOutcome,
     ),
     chains: const ['DIRECT'],
     rule: 'Match',
@@ -99,7 +99,7 @@ void main() {
   ) async {
     await pumpDetail(
       tester,
-      _tracker(mitmRefused: true),
+      _tracker(decryptionOutcome: 'relayed'),
       mitm: const Mitm(enable: true, hostname: ['*.example.com']),
     );
 

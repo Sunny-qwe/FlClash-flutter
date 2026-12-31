@@ -14,8 +14,7 @@ enum MeshState {
 
 enum MeshPath {
   direct,
-  relay,
-  peer;
+  relay;
 
   static MeshPath parse(Object? name) => _enum(values, name, MeshPath.relay);
 }
@@ -159,7 +158,7 @@ class MeshPingResult {
   final Duration latency;
   final MeshPath path;
 
-  /// The address, relay region or relaying peer, as [path] says.
+  /// The address or relay region, as [path] says.
   final String via;
 
   const MeshPingResult({

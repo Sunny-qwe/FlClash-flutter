@@ -188,8 +188,6 @@ abstract interface class CoreApi {
 
   Stream<MeshStatus> watchTailnet();
 
-  Future<void> setExitNode(String exitNode);
-
   Future<void> logoutTailnet();
 
   Future<void> loginTailnet();
@@ -231,6 +229,8 @@ abstract interface class CoreApi {
 
   Future<List<IssueInfo>> validateConfig(String profilePath);
 
+  /// Concord be7821a7 removed `config.decrypt`; the implementation
+  /// fails gracefully instead of sending a dead RPC.
   Future<TextOutput> decryptConfig(
     String profilePath,
     String key, {
@@ -241,6 +241,7 @@ abstract interface class CoreApi {
   /// and assemble the profile in the host, as the Swift app does.
   Future<ConfigReadOutput> readConfig(String profilePath, {String? outputFile});
 
+  /// Local since be7821a7 removed `profile.inspect`: reads the file.
   Future<ProfileInspect> inspectProfile(String profilePath);
 
   Future<ProfileOutbounds> profileOutbounds(String profilePath);
@@ -276,17 +277,12 @@ abstract interface class CoreApi {
     Future<void>? abort,
   });
 
-  Stream<DelayRunEvent> runDelays(
-    List<String> proxies, {
-    String? url,
-    int? timeout,
-    int? concurrency,
-  });
-
   Future<Map<int, String>> validateProxies(List<JsonMap> proxies);
 
   Future<Map<int, String>> validateFilters(List<String> filters);
 
+  /// Local since be7821a7 removed `convert.subscription`: share-link
+  /// lines decoded through `convert.decodeLinks`.
   Future<List<JsonMap>> convertSubscription(String profilePath);
 
   Future<List<String>> encodeLinks(List<JsonMap> proxies);
@@ -299,6 +295,10 @@ abstract interface class CoreApi {
 
   Future<void> updateProvider(String name);
 
+  /// be7821a7 removed the `provider.healthCheck` RPC; while the tunnel
+  /// is up the Runner answers this over the controller
+  /// (GET /providers/proxies/{name}/healthcheck), and with the tunnel
+  /// down it fails as an unknown method instead of pretending.
   Future<void> healthCheckProvider(String name);
 
   Future<void> sideLoadProvider(String name, String data);
@@ -306,8 +306,6 @@ abstract interface class CoreApi {
   Future<TextOutput> dumpRuleSet(String profilePath, {String? outputFile});
 
   Future<Object?> ruleList();
-
-  Future<RuleSetInfoDto> compileRuleSet(String name, {String? url});
 
   Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url});
 
@@ -402,8 +400,6 @@ abstract interface class CoreApi {
     int? before,
     int? limit,
     int? since,
-    bool facets = false,
-    int? rateFrom,
   });
 
   Future<Object?> mitmExchange(int id);

@@ -26,7 +26,7 @@ Do not present this as a working app.
 | `lib/core/core.dart`, `lib/core/controller.dart` | Patched: export + select `coreIos` on iOS |
 | `ios/Runner/` | Flutter app target + `ConcordTunnelPlugin.swift` (method channels `com.follow.clash/service` and `com.follow.clash/core` → NEVPNManager + `sendProviderMessage`) |
 | `ios/PacketTunnel/` | Vendored SwiftUI tunnel provider (5 Swift files + `ConcordFFI.h`), wired by `tools/add-packet-tunnel-target.py` |
-| `core/` | The shared Rust core: `UPSTREAM_REF` (21c79090), 22 patches, build + packaging tools |
+| `core/` | The shared Rust core: `UPSTREAM_REF` (be7821a7), 29 patches, build + packaging tools |
 | `rust/concord-ios-ffi/` | Thin Rust wrapper exposing the 9 `concord_ios_*` symbols |
 | `concord/assets/` | CA bundle (`ca-certificates.crt`, fetched by `tools/fetch-ca-bundle.sh`) |
 | `plugins/` | Upstream Flutter plugins (`rust_api` native build **disabled** on iOS — see `VENDORED.md`) |
@@ -42,7 +42,8 @@ Do not present this as a working app.
 1. Checkout upstream Concord at `core/UPSTREAM_REF` into `core/upstream/`,
    apply `core/patches/*.patch` in order.
 2. `sh tools/fetch-ca-bundle.sh`.
-3. Setup Go 1.27.3, run `core/tools/build-tsnet-ios.sh`.
+3. (No Go step: Tailscale is Rust since be7821a7;
+   `core/tools/build-tsnet-ios.sh` is a no-op stub.)
 4. Build the dylib (`cargo build --release --target aarch64-apple-ios
    -p concord-ios`, iOS SDK bindgen args, `RUSTFLAGS` with clang_rt +
    CoreFoundation + Security), then `core/tools/package-framework.sh`.

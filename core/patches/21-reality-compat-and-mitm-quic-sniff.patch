@@ -1,21 +1,16 @@
-From 9897200e248479b29e4d8de1212032ab8a6a8efb Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:17 +0000
-Subject: [PATCH] patch 21-reality-compat-and-mitm-quic-sniff.patch
+From e84fbb153c6df91f6c4b46f06fc886f1ac520ee7 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 31 Dec 2026 06:27:17 +0000
+Subject: [PATCH 3/8] patch 21-reality-compat-and-mitm-quic-sniff.patch
 
 ---
- crates/config/src/mitm/module/surge.rs | 77 +++++++++++++++++++++-
+ crates/config/src/mitm/module/surge.rs | 79 ++++++++++++++++++++++++-
  crates/config/src/proxy/parse.rs       | 16 ++++-
- crates/config/src/proxy/parse/tls.rs   | 90 +++++++++++++++++++++++++-
- crates/tunnel/src/sniff/mod.rs         |  2 +-
- crates/tunnel/src/sniff/quic.rs        | 10 +++
- crates/tunnel/src/sniff/quic_tests.rs  |  7 ++
- crates/tunnel/src/udp/mod.rs           |  2 +-
- crates/tunnel/src/udp/nat.rs           | 28 +++++++-
- 8 files changed, 222 insertions(+), 10 deletions(-)
+ crates/config/src/proxy/parse/tls.rs   | 82 +++++++++++++++++++++++++-
+ 3 files changed, 172 insertions(+), 5 deletions(-)
 
 diff --git a/crates/config/src/mitm/module/surge.rs b/crates/config/src/mitm/module/surge.rs
-index 88f1c640..4f591003 100644
+index 0b5a5020..f142be8f 100644
 --- a/crates/config/src/mitm/module/surge.rs
 +++ b/crates/config/src/mitm/module/surge.rs
 @@ -170,19 +170,50 @@ impl<'l> Section<'l> {
@@ -78,7 +73,7 @@ index 88f1c640..4f591003 100644
                  None if reader.def.format == ModuleFormat::QuantumultX => {
                      reader.ignore(number, IgnoreReason::Unreadable, None)
                  }
-@@ -760,3 +792,48 @@ mod tests {
+@@ -767,3 +799,48 @@ mod tests {
          );
      }
  }
@@ -128,10 +123,10 @@ index 88f1c640..4f591003 100644
 +    }
 +}
 diff --git a/crates/config/src/proxy/parse.rs b/crates/config/src/proxy/parse.rs
-index 3ffbaae1..f8f76f15 100644
+index 8ea3e64f..e1e9543f 100644
 --- a/crates/config/src/proxy/parse.rs
 +++ b/crates/config/src/proxy/parse.rs
-@@ -298,7 +298,13 @@ fn parse_vmess(f: &mut Fields<'_>) -> R<VmessOpts> {
+@@ -342,7 +342,13 @@ fn parse_vmess(f: &mut Fields<'_>) -> R<VmessOpts> {
      let uuid = f.req_string("uuid")?;
      let cipher = f.req_string("cipher")?;
      let mut tls = tls_opts(f, "servername")?;
@@ -146,7 +141,7 @@ index 3ffbaae1..f8f76f15 100644
      let network = f.string("network")?;
      // Templates may keep these VMess options when a different network is selected.
      f.has("mekya-opts");
-@@ -326,7 +332,13 @@ fn parse_vless(f: &mut Fields<'_>) -> R<VlessOpts> {
+@@ -370,7 +376,13 @@ fn parse_vless(f: &mut Fields<'_>) -> R<VlessOpts> {
      let (server, port) = server_port(f)?;
      let uuid = f.req_string("uuid")?;
      let mut tls = tls_opts(f, "servername")?;
@@ -162,10 +157,10 @@ index 3ffbaae1..f8f76f15 100644
      let transport = transport(f, &network)?;
      ignore_ws_reality(f, &tls, &transport);
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index 506b0dfa..735c6243 100644
+index b2c8930c..25aae972 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
-@@ -150,18 +150,47 @@ pub(super) fn ignore_ws_reality(f: &mut Fields<'_>, tls: &TlsOpts, transport: &T
+@@ -151,18 +151,47 @@ pub(super) fn ignore_ws_reality(f: &mut Fields<'_>, tls: &TlsOpts, transport: &T
      }
  }
  
@@ -215,7 +210,7 @@ index 506b0dfa..735c6243 100644
  pub(super) fn certificates(f: &mut Fields<'_>) -> R<TlsOpts> {
      Ok(TlsOpts {
          skip_cert_verify: f.boolean("skip-cert-verify")?,
-@@ -183,3 +212,60 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
+@@ -184,3 +213,52 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
          ..certificates(f)?
      })
  }
@@ -224,7 +219,7 @@ index 506b0dfa..735c6243 100644
 +mod reality_compat_tests {
 +    use serde_json::json;
 +
-+    use crate::proxy::{Capabilities, ProxyKind, ProxyParse, parse_proxy};
++    use crate::proxy::{Capabilities, ProxyKind, parse_proxy};
 +
 +    #[test]
 +    fn vless_reality_infers_tls_and_utls_fingerprint() {
@@ -242,11 +237,7 @@ index 506b0dfa..735c6243 100644
 +            },
 +            "flow": "xtls-rprx-vision",
 +        });
-+        let ProxyParse::Ok(def) =
-+            parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap()
-+        else {
-+            panic!("expected parsed vless proxy");
-+        };
++        let def = parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap();
 +        let ProxyKind::Vless(vless) = def.kind else {
 +            panic!("expected vless kind");
 +        };
@@ -265,136 +256,13 @@ index 506b0dfa..735c6243 100644
 +                "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 +            },
 +        });
-+        let ProxyParse::Ok(def) =
-+            parse_proxy(explicit_false.as_object().unwrap(), &Capabilities::full()).unwrap()
-+        else {
-+            panic!("expected parsed vless proxy");
-+        };
++        let def = parse_proxy(explicit_false.as_object().unwrap(), &Capabilities::full()).unwrap();
 +        let ProxyKind::Vless(vless) = def.kind else {
 +            panic!("expected vless kind");
 +        };
 +        assert!(!vless.tls.enabled);
 +    }
 +}
-diff --git a/crates/tunnel/src/sniff/mod.rs b/crates/tunnel/src/sniff/mod.rs
-index 5771444c..89abafb3 100644
---- a/crates/tunnel/src/sniff/mod.rs
-+++ b/crates/tunnel/src/sniff/mod.rs
-@@ -21,4 +21,4 @@ pub(crate) mod testkit;
- pub use concord_dns::{DomainMatch, IpMatch};
- pub(crate) use dispatcher::QuicPlan;
- pub use dispatcher::{Dispatcher, DispatcherConfig, SniffTarget, SnifferEntry, SnifferKind};
--pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome};
-+pub(crate) use quic::{QUIC_WAIT, QuicSniffer, SniffOutcome, peek_initial_sni};
-diff --git a/crates/tunnel/src/sniff/quic.rs b/crates/tunnel/src/sniff/quic.rs
-index c642344b..9cd87004 100644
---- a/crates/tunnel/src/sniff/quic.rs
-+++ b/crates/tunnel/src/sniff/quic.rs
-@@ -112,6 +112,16 @@ impl SniffOutcome {
-     }
- }
- 
-+/// Extracts a validated SNI from a single QUIC Initial datagram when present.
-+pub(crate) fn peek_initial_sni(packet: &[u8]) -> Option<String> {
-+    if packet.first().is_none_or(|byte| byte & 0x80 == 0) {
-+        return None;
-+    }
-+    let mut reassembler = Reassembler::default();
-+    let host = reassembler.read_datagram(packet).ok()??;
-+    ValidatedHost::parse(host).map(|validated| validated.as_str().to_string())
-+}
-+
- impl QuicSniffer {
-     pub(super) fn new(policy: Arc<Policy>, override_dest: DestOverride) -> Self {
-         QuicSniffer {
-diff --git a/crates/tunnel/src/sniff/quic_tests.rs b/crates/tunnel/src/sniff/quic_tests.rs
-index c5cc538d..62169d97 100644
---- a/crates/tunnel/src/sniff/quic_tests.rs
-+++ b/crates/tunnel/src/sniff/quic_tests.rs
-@@ -484,3 +484,10 @@ fn random_bytes_never_panic() {
-         let _ = r.try_assemble();
-     }
- }
-+
-+#[test]
-+fn peek_initial_sni_extracts_host_from_single_initial_datagram() {
-+    let pkt = unhex(QUIC_GOOGLE[0]);
-+    assert_eq!(peek_initial_sni(&pkt).as_deref(), Some("www.google.com"));
-+    assert_eq!(peek_initial_sni(b"not-quic"), None);
-+}
-diff --git a/crates/tunnel/src/udp/mod.rs b/crates/tunnel/src/udp/mod.rs
-index a17e9d9a..784cc571 100644
---- a/crates/tunnel/src/udp/mod.rs
-+++ b/crates/tunnel/src/udp/mod.rs
-@@ -43,7 +43,7 @@ use self::sweep::start_scanner;
- use crate::flow::{FlowState, pre_handle};
- use crate::route::{Decision, route};
- use crate::runtime::{Inner, Runtime};
--use crate::sniff::{QUIC_WAIT, QuicPlan, QuicSniffer, SniffOutcome};
-+use crate::sniff::{QUIC_WAIT, QuicPlan, QuicSniffer, SniffOutcome, peek_initial_sni};
- use crate::table::{Registration, Tracked};
- use crate::target::datagram_target;
- use crate::tcp::{failed_record, new_record, server_host};
-diff --git a/crates/tunnel/src/udp/nat.rs b/crates/tunnel/src/udp/nat.rs
-index a87b3295..e91d411a 100644
---- a/crates/tunnel/src/udp/nat.rs
-+++ b/crates/tunnel/src/udp/nat.rs
-@@ -309,7 +309,12 @@ pub(super) fn deliver(
-     }
- }
- 
--fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, Option<QuicPlan>)> {
-+fn prepare_flow_state(
-+    inner: &Inner,
-+    runtime: &Runtime,
-+    meta: FlowMeta,
-+    payload: &[u8],
-+) -> Option<(FlowState, Option<QuicPlan>)> {
-     let mut state = FlowState::new(meta);
-     if !state.valid() {
-         tracing::warn!(
-@@ -323,6 +328,20 @@ fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, O
-         tracing::debug!("[Metadata PreHandle] error: {err}");
-         return None;
-     }
-+    if let Some(slot) = inner.interceptor.load_full() {
-+        let mut intercept = state.intercept();
-+        if slot.0.drop_quic(&intercept) {
-+            return None;
-+        }
-+        if intercept.domain().is_empty()
-+            && let Some(sni) = peek_initial_sni(payload)
-+        {
-+            intercept.name.sniff_unnamed(&sni);
-+            if slot.0.drop_quic(&intercept) {
-+                return None;
-+            }
-+        }
-+    }
- 
-     let plan = runtime
-         .sniffer
-@@ -354,7 +373,7 @@ fn start_flow(
-     payload: UdpPayload<'_>,
-     reply: Arc<dyn UdpReply>,
- ) {
--    let Some((state, plan)) = prepare_flow_state(&runtime, meta) else {
-+    let Some((state, plan)) = prepare_flow_state(inner, &runtime, meta, payload.as_slice()) else {
-         return;
-     };
-     let idle = idle_for(id.dst.port(), payload.as_slice());
-@@ -395,7 +414,10 @@ pub(super) async fn establish(inner: Arc<Inner>, mut init: FlowInit) {
-         if let Some(slot) = inner.interceptor.load_full()
-             && slot.0.drop_quic(&init.state.intercept())
-         {
--            return Err(io::Error::other("QUIC dropped for MITM"));
-+            return Err(io::Error::new(
-+                io::ErrorKind::ConnectionAborted,
-+                "QUIC blocked by MITM",
-+            ));
-         }
-         connect(&inner, &mut init).await
-     };
 -- 
 2.43.0
 

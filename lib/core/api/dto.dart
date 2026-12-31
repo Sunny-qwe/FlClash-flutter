@@ -427,20 +427,6 @@ class CoreRuleStats {
 }
 
 @immutable
-class CoreTailscaleStats {
-  final int goBytes;
-
-  const CoreTailscaleStats({required this.goBytes});
-
-  static CoreTailscaleStats? tryFromJson(Object? raw) {
-    final map = _optMap(raw);
-    if (map == null) return null;
-    final goBytes = _optNonNegInt(map['goBytes']);
-    return goBytes == null ? null : CoreTailscaleStats(goBytes: goBytes);
-  }
-}
-
-@immutable
 class CoreTunStats {
   final int rxPackets;
   final int rxDropped;
@@ -525,7 +511,6 @@ class CoreStats {
   final CoreDnsStats? dns;
   final CoreRuleStats? rules;
   final int? sharedIdleBytes;
-  final CoreTailscaleStats? tailscale;
   final CoreTunStats? tun;
   final CoreRuntimeStats? runtime;
 
@@ -540,7 +525,6 @@ class CoreStats {
     this.dns,
     this.rules,
     this.sharedIdleBytes,
-    this.tailscale,
     this.tun,
     this.runtime,
   });
@@ -554,7 +538,6 @@ class CoreStats {
       dns != null ||
       rules != null ||
       sharedIdleBytes != null ||
-      tailscale != null ||
       tun != null ||
       runtime != null;
 
@@ -580,7 +563,6 @@ class CoreStats {
       dns: CoreDnsStats.tryFromJson(json['dns']),
       rules: CoreRuleStats.tryFromJson(json['rules']),
       sharedIdleBytes: _optNonNegInt(json['sharedIdleBytes']),
-      tailscale: CoreTailscaleStats.tryFromJson(json['tailscale']),
       tun: CoreTunStats.tryFromJson(json['tun']),
       runtime: CoreRuntimeStats.tryFromJson(json['runtime']),
     );
@@ -957,26 +939,6 @@ class DelayResult {
 }
 
 @immutable
-sealed class DelayRunEvent {
-  const DelayRunEvent();
-
-  factory DelayRunEvent.fromJson(JsonMap json) => switch (json['type']) {
-    'result' => DelayRunResult(DelayResult.fromJson(json)),
-    _ => const DelayRunDone(),
-  };
-}
-
-final class DelayRunResult extends DelayRunEvent {
-  final DelayResult result;
-
-  const DelayRunResult(this.result);
-}
-
-final class DelayRunDone extends DelayRunEvent {
-  const DelayRunDone();
-}
-
-@immutable
 class SubscriptionInfoDto {
   final int upload;
   final int download;
@@ -1239,7 +1201,11 @@ class ConnectionInfo {
   final String? specialRules;
   final String? specialProxy;
   final bool mitm;
-  final bool mitmRefused;
+  /// `decryption.outcome`: decrypted | relayed | failed, absent when
+  /// MITM never considered the connection (be7821a7 replaced the old
+  /// mitmRefused flag with this).
+  final String? decryptionOutcome;
+  final String? decryptionReason;
   final List<String> chains;
   final List<String> providerChains;
   final String rule;
@@ -1278,7 +1244,8 @@ class ConnectionInfo {
     this.specialRules,
     this.specialProxy,
     this.mitm = false,
-    this.mitmRefused = false,
+    this.decryptionOutcome,
+    this.decryptionReason,
     required this.chains,
     this.providerChains = const [],
     required this.rule,
@@ -1322,7 +1289,8 @@ class ConnectionInfo {
     specialRules: json['specialRules'] as String?,
     specialProxy: json['specialProxy'] as String?,
     mitm: json['mitm'] as bool? ?? false,
-    mitmRefused: json['mitmRefused'] as bool? ?? false,
+    decryptionOutcome: _optionalMap(json['decryption'])?['outcome'] as String?,
+    decryptionReason: _optionalMap(json['decryption'])?['reason'] as String?,
     chains: _strings(json['chains']),
     providerChains: _strings(json['providerChains']),
     rule: json['rule'] as String,

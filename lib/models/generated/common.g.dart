@@ -49,7 +49,8 @@ _Metadata _$MetadataFromJson(Map<String, dynamic> json) => _Metadata(
   specialRules: json['specialRules'] as String? ?? '',
   specialProxy: json['specialProxy'] as String? ?? '',
   mitm: json['mitm'] as bool? ?? false,
-  mitmRefused: json['mitmRefused'] as bool? ?? false,
+  decryptionOutcome: json['decryptionOutcome'] as String?,
+  decryptionReason: json['decryptionReason'] as String?,
 );
 
 Map<String, dynamic> _$MetadataToJson(_Metadata instance) => <String, dynamic>{
@@ -71,7 +72,8 @@ Map<String, dynamic> _$MetadataToJson(_Metadata instance) => <String, dynamic>{
   'specialRules': instance.specialRules,
   'specialProxy': instance.specialProxy,
   'mitm': instance.mitm,
-  'mitmRefused': instance.mitmRefused,
+  'decryptionOutcome': instance.decryptionOutcome,
+  'decryptionReason': instance.decryptionReason,
 };
 
 const _$DnsModeEnumMap = {

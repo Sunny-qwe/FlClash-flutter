@@ -15,18 +15,16 @@ The two layout/path adaptations are noted below.
 ## What is here
 
 - `UPSTREAM_REF` — the pinned upstream Concord commit:
-  `7305c410cbba7d09e75aef7f9e74c8cf85f375c3` (concord-net/concord main).
+  `be7821a704ab58f889bb95b0b7f0fe2d121dac87` (concord-net/concord main).
   CI checks the checkout's HEAD against this file before applying patches.
-- `patches/` — 31 patches, applied in order (`01`–`38`, gaps where upstream absorbed 03/05/06/16/23/31). Base `01`–`13`
-  match concord-ios (the historical `patches/README.md` describes the base):
+- `patches/` — 29 patches, applied in numeric order (01,02,07,08,10,11,12,
+  14,15,17–22,24–30,32–38; gaps where upstream absorbed the rest —
+  04 nix vendoring, 09 iOS resident-memory and 13 tsnet Go archive were
+  deleted at the be7821a7 rebase, see `patches/README.md`):
   `01` bins/ios crate (`cdylib` + `rlib`, the `concord_ios` dylib target),
-  `02` packet channel, `03`–`07` iOS build fixes, `08` QUIC IPv4 fallback,
-  `09` iOS resident-memory, `10` controller services route, `11` zombie-lock
-  timeout, `12` iOS MITM limits (per-field caps, worst case ~13.7 MiB;
-  upstream removed the `memory-budget` key at ff4eae92's parent rewrite),
-  `13` tsnet Go static library (merged with upstream's own `build.rs`,
-  which ff4eae92 added: iOS links the prebuilt archive, other targets run
-  the Go build).
+  `02` packet channel, `07` iOS build fix, `08` QUIC IPv4 fallback,
+  `10` controller services route, `11` zombie-lock timeout,
+  `12` iOS MITM limits.
   Local `14` adds authenticated POST `/probe/outbound-ip` and `/route/check`
   using the same core control methods and DTOs as JSON-RPC, with offline
   real-exit integration tests; `15` prevents outbound echo redirects from
@@ -49,11 +47,10 @@ The two layout/path adaptations are noted below.
   log shows where a stalled connection's bytes stopped. The `core_pin` and
   `patches` constants in `crates/api/src/control.rs` must be updated on every
   core rebase or patch-set change.
-- `tools/build-tsnet-ios.sh` — builds the Tailscale Go library as a static
-  archive (`libconcord_tsnet.a`) for iOS. Runs on the macOS CI runner before
-  the dylib build; patch 13's `build.rs` fails loudly if the archive is
-  absent. Path-adapted for this layout (upstream checkout at
-  `core/upstream/`).
+- `tools/build-tsnet-ios.sh` — no-op stub. Tailscale is Rust
+  (`crates/tailscale`) since be7821a7; the Go tsnet archive and
+  patch 13 are gone. The stub keeps old CI steps green until the
+  workflow drops them.
 - `tools/package-framework.sh` — wraps the built dylib as
   `ios/build/Frameworks/ConcordCore.framework` (install name
   `@rpath/ConcordCore.framework/ConcordCore`, bundle id
@@ -67,9 +64,9 @@ The two layout/path adaptations are noted below.
 ## Build order (CI)
 
 1. Checkout upstream Concord at `UPSTREAM_REF` into `core/upstream/`.
-2. `git apply` all 31 patches in order.
+2. `git apply` all 29 patches in order.
 3. Install CA certificates (`tools/fetch-ca-bundle.sh`).
-4. Setup Go 1.27.3, run `core/tools/build-tsnet-ios.sh`.
+4. (No Go step since be7821a7; build-tsnet-ios.sh is a stub.)
 5. `cargo build --release --target aarch64-apple-ios -p concord-ios`
    with the iOS SDK bindgen args and the `RUSTFLAGS` from the SwiftUI
    `ios.yml` (clang_rt + `-framework CoreFoundation -framework Security` —

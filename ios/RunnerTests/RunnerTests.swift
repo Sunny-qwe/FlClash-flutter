@@ -471,65 +471,6 @@ extension RunnerTests {
     XCTAssertEqual(seenAuth, "Bearer s3cr3t")
   }
 
-  func testDelayRunnerEmitsResultsThenDoneOnce() throws {
-    let session = stubSession()
-    StubURLProtocol.handler = { request in
-      if request.url?.path.contains("node-a") == true {
-        return (200, "{\"delay\": 42}".data(using: .utf8), nil)
-      }
-      return (504, nil, nil)
-    }
-    defer { StubURLProtocol.handler = nil }
-    let client = TunnelControllerClient(session: session, secret: { nil })
-    var results: [String: Int] = [:]
-    var doneCount = 0
-    let finished = expectation(description: "run finished")
-    let runner = ControllerDelayRunner(
-      client: client,
-      proxies: ["node-a", "node-b"],
-      url: "http://www.gstatic.com/generate_204",
-      timeoutMs: 5000,
-      concurrency: 2,
-      onResult: { name, _, value in results[name] = value },
-      onDone: {
-        doneCount += 1
-        finished.fulfill()
-      },
-      isCancelled: { false }
-    )
-    runner.start()
-    wait(for: [finished], timeout: 5)
-    XCTAssertEqual(results, ["node-a": 42, "node-b": -1])
-    XCTAssertEqual(doneCount, 1)
-  }
-
-  func testDelayRunnerCancelDropsLateResults() throws {
-    let session = stubSession()
-    StubURLProtocol.handler = { _ in (200, "{\"delay\": 7}".data(using: .utf8), nil) }
-    defer { StubURLProtocol.handler = nil }
-    let client = TunnelControllerClient(session: session, secret: { nil })
-    var results: [String: Int] = [:]
-    var doneCount = 0
-    let runner = ControllerDelayRunner(
-      client: client,
-      proxies: ["node-a", "node-b", "node-c"],
-      url: nil,
-      timeoutMs: 5000,
-      concurrency: 1,
-      onResult: { name, _, value in results[name] = value },
-      onDone: { doneCount += 1 },
-      isCancelled: { true }
-    )
-    runner.start()
-    runner.cancel()
-    let settled = expectation(description: "cancel settled")
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { settled.fulfill() }
-    wait(for: [settled], timeout: 5)
-    // isCancelled is consulted before every emission, so nothing lands.
-    XCTAssertTrue(results.isEmpty)
-    XCTAssertEqual(doneCount, 0)
-  }
-
   func testOutboundIpProberTakesFirstAnswerWithPublicIP() throws {
     let session = stubSession()
     StubURLProtocol.handler = { request in
@@ -644,8 +585,7 @@ extension RunnerTests {
   func testPureFileAndInitializationMethodsStayOnAppCoreWhileVPNIsRunning() throws {
     let router = CoreFrameRouter()
     let local = ["core.hello", "core.init", "core.capabilities", "config.validate",
-                 "config.decrypt", "profile.inspect",
-                 "validate.proxies", "validate.filters", "convert.subscription", "convert.encodeLinks",
+                 "validate.proxies", "validate.filters", "convert.encodeLinks",
                  "convert.decodeLinks", "mitm.certificate", "mitm.generateCertificate",
                  "mitm.issueCertificate", "engine.state"]
     for (index, method) in local.enumerated() {
@@ -667,7 +607,7 @@ extension RunnerTests {
   func testAppRuntimeRetirementRejectsLateRepliesWithoutRetiringFileOrTunnelWork() throws {
     let router = CoreFrameRouter()
     _ = router.outgoing(try frame(["id": 911, "method": "config.apply"]), current: .app)
-    _ = router.outgoing(try frame(["id": 912, "method": "profile.inspect"]), current: .tunnel)
+    _ = router.outgoing(try frame(["id": 912, "method": "config.validate"]), current: .tunnel)
     _ = router.outgoing(try frame(["id": 913, "method": "core.init"]), current: .tunnel)
     _ = router.outgoing(try frame(["id": 914, "method": "engine.state"]), current: .app)
     _ = router.outgoing(try frame(["id": 915, "method": "proxy.select"]), current: .tunnel)

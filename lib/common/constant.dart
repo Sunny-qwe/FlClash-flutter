@@ -139,7 +139,8 @@ Duration coreGuardFor(int timeout, {int budgetFactor = 2}) =>
 /// Kept in step with the Core's service sweep budget.
 const serviceSweepBudgetFactor = 6;
 
-/// The width of one `delay.run`.
+/// How many delay tests run at once (delay.run is gone; the app
+/// tests proxies one by one).
 const maxConcurrentDelayTests = 32;
 const maxConcurrentImports = 4;
 const maxConcurrentIconLoads = 8;

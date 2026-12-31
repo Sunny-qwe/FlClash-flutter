@@ -1,28 +1,14 @@
-From 8f82e68012b20980f147bab6bc43b4f26f5b81fb Mon Sep 17 00:00:00 2001
+From 43c4a2250745761659ada03956c07e7bc4e7b7a2 Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:19 +0000
-Subject: [PATCH] patch 33-mitm-rsa-leaf-compat.patch
+Date: Thu, 31 Dec 2026 06:38:22 +0000
+Subject: [PATCH 5/9] patch 33-mitm-rsa-leaf-compat.patch
 
 ---
- crates/api/src/control.rs |  2 +-
- crates/mitm/src/ca.rs     | 12 +++++++-----
- 2 files changed, 8 insertions(+), 6 deletions(-)
+ crates/mitm/src/ca.rs | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
 
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 83e6b283..fa04ac77 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-32";
-+const PATCHES: &str = "01-33";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/mitm/src/ca.rs b/crates/mitm/src/ca.rs
-index 73f70065..97bb4b5c 100644
+index ad6b7292..a43dfcec 100644
 --- a/crates/mitm/src/ca.rs
 +++ b/crates/mitm/src/ca.rs
 @@ -13,8 +13,7 @@ use concord_platform::HomeDir;
@@ -35,7 +21,7 @@ index 73f70065..97bb4b5c 100644
  };
  use rustls::ServerConfig;
  use rustls::crypto::aws_lc_rs;
-@@ -372,7 +371,10 @@ impl Ca {
+@@ -385,7 +384,10 @@ impl Ca {
          params.serial_number = Some(random_serial());
          params.not_before = (now - BACKDATE).max(self.not_before);
          params.not_after = (now + LEAF_VALIDITY).min(self.not_after);
@@ -47,7 +33,7 @@ index 73f70065..97bb4b5c 100644
          params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
          params.is_ca = IsCa::ExplicitNoCa;
          params.use_authority_key_identifier_extension = true;
-@@ -396,7 +398,7 @@ impl Ca {
+@@ -409,7 +411,7 @@ impl Ca {
          let der = certificate.der().clone();
          Ok(Leaf {
              certified: Arc::new(CertifiedKey::new(
@@ -56,7 +42,7 @@ index 73f70065..97bb4b5c 100644
                  self.leaf_key.signing.clone(),
              )),
              der,
-@@ -478,7 +480,7 @@ fn parse_ca(cert_pem: &str, key_pem: &str) -> Result<Ca, CaError> {
+@@ -491,7 +493,7 @@ fn parse_ca(cert_pem: &str, key_pem: &str) -> Result<Ca, CaError> {
      }
      let issuer = Issuer::from_ca_cert_der(&cert_der, key)
          .map_err(|err| CaError::invalid(err.to_string()))?;

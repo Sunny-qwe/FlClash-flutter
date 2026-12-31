@@ -26,7 +26,7 @@ MitmHostChange? mitmHostChangeOf(
     return null;
   }
   final hostname = mitm.hostname;
-  final decrypted = metadata.mitm || metadata.mitmRefused;
+  final decrypted = metadata.mitm || metadata.decryptionOutcome != null;
   if (!hostname.contains('-$host') && (decrypted || hostname.contains(host))) {
     return (
       title: appLocalizations.mitmExcludeHost,
@@ -79,7 +79,7 @@ class MitmHostSection extends ConsumerWidget {
           onTap: () => applyMitmHostChange(ref, change),
         ),
       ],
-      footer: metadata.mitmRefused
+      footer: metadata.decryptionRefused
           ? appLocalizations.mitmClientRefusedCertificate
           : null,
       last: last,

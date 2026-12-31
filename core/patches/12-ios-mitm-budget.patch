@@ -1,33 +1,16 @@
-From f2c84b1a970ea34fc4215478f7462d61f383772f Mon Sep 17 00:00:00 2001
+From b32bf853c7a4b0d9741db2ead7f7a113510acfca Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:16 +0000
+Date: Thu, 31 Dec 2026 06:24:48 +0000
 Subject: [PATCH] patch 12-ios-mitm-budget.patch
 
 ---
- crates/engine/src/host.rs       |  5 ++++-
  crates/mitm/src/limits.rs       | 35 +++++++++++++++++++++++++++++++++
- crates/mitm/src/limits_tests.rs | 17 ++++++++++++++++
- crates/mitm/src/session.rs      |  8 ++++++++
- 4 files changed, 64 insertions(+), 1 deletion(-)
+ crates/mitm/src/limits_tests.rs | 16 +++++++++++++++
+ crates/mitm/src/session.rs      | 10 ++++++++++
+ 3 files changed, 61 insertions(+)
 
-diff --git a/crates/engine/src/host.rs b/crates/engine/src/host.rs
-index 3977cfdc..c93a3e21 100644
---- a/crates/engine/src/host.rs
-+++ b/crates/engine/src/host.rs
-@@ -64,7 +64,10 @@ const IOS_CONNECTION_WINDOW: NonZeroU32 = NonZeroU32::new(4 << 20).unwrap();
- const IOS_MITM_BODY: i64 = 1 << 20;
- const IOS_MITM_BODIES: i64 = 2 * IOS_MITM_BODY;
- const IOS_MITM_CERTIFICATES: usize = 128;
--const IOS_MITM_SESSIONS: usize = 48;
-+// 96, not the official 48: per-request clients burst past 64 and a
-+// slot is idle-held for the connection's life (48 declines on device,
-+// 2026-12-12); idle sessions close after 10 s on iOS.
-+const IOS_MITM_SESSIONS: usize = 96;
- const IOS_MITM_SCRIPTS: usize = 1;
- const IOS_MITM_SCRIPT_HEAP: u64 = 12 * IOS_MITM_BODY as u64;
- const IOS_MITM_CAPTURE_ENTRIES: usize = 500;
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 75705289..09a7533e 100644
+index 0dae2991..fb5abec1 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
 @@ -10,7 +10,12 @@ pub(crate) const DEFAULT_SCRIPT_CONCURRENCY: i64 = 4;
@@ -56,24 +39,24 @@ index 75705289..09a7533e 100644
  
  pub use concord_config::mitm::MitmLimits as RawLimits;
  
-@@ -134,7 +144,32 @@ impl HostCeilings {
+@@ -145,7 +155,32 @@ impl HostCeilings {
  }
  
  impl Limits {
 +    /// iOS (app + Network Extension) defaults: the official iOS host
 +    /// ceilings (body 1 MiB, body buffer 2 MiB, script heap 12 MiB,
-+    /// capture 500 entries / 2 MiB, certificate cache 128, one script),
-+    /// with sessions kept at 96, not the official 48 — a slot is held
-+    /// for a connection's whole life (idle-held up to the session idle
-+    /// timeout), and per-request clients burst past 64 (48 declines on
-+    /// device, 2026-12-12). `HostProfile::ios` carries the same values
-+    /// as ceilings; these defaults cover a core built without them.
++    /// capture 500 entries / 2 MiB, certificate cache 128, one script,
++    /// 256 sessions — upstream raised the session limit past this
++    /// fork's 96, which had replaced the old official 48 after bursts
++    /// declined on device, 2026-12-12). `HostProfile::ios` carries the
++    /// same values as ceilings; these defaults cover a core built
++    /// without them.
 +    pub const fn ios_defaults() -> Self {
 +        Limits {
 +            max_body_size: 1 << 20,
 +            body_buffer: 2 << 20,
 +            certificate_cache: 128,
-+            max_sessions: 96,
++            max_sessions: 256,
 +            script_concurrency: 1,
 +            script_memory: 12 << 20,
 +            capture_entries: 500,
@@ -90,10 +73,10 @@ index 75705289..09a7533e 100644
          Limits {
              max_body_size: DEFAULT_MAX_BODY_SIZE,
 diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
-index 2eb3c37a..d03aa6e2 100644
+index cf891e87..28bba8f1 100644
 --- a/crates/mitm/src/limits_tests.rs
 +++ b/crates/mitm/src/limits_tests.rs
-@@ -295,3 +295,20 @@ fn a_script_body_fits_a_buffer_the_section_made_smaller() {
+@@ -301,3 +301,19 @@ fn a_script_body_fits_a_buffer_the_section_made_smaller() {
      let (limits, _) = resolve_limits(raw, Some(&ceilings())).unwrap();
      assert_eq!(limits.script_body, 512 << 10);
  }
@@ -101,8 +84,7 @@ index 2eb3c37a..d03aa6e2 100644
 +#[test]
 +fn ios_limits_keep_the_extension_budget() {
 +    // The official iOS host ceilings (body 1 MiB, total 2 MiB, heap
-+    // 12 MiB, capture 500/2 MiB), with sessions kept at the 96 this
-+    // fork proved on device (48 declines in bursts, 2026-12-12).
++    // 12 MiB, capture 500/2 MiB, 256 sessions).
 +    let limits = Limits::ios_defaults();
 +    assert_eq!(limits.max_body_size, 1 << 20);
 +    assert_eq!(limits.certificate_cache, 128);
@@ -111,23 +93,25 @@ index 2eb3c37a..d03aa6e2 100644
 +    assert_eq!(limits.script_memory, 12 << 20);
 +    assert_eq!(limits.capture_bytes, 2 << 20);
 +    assert_eq!(limits.script_concurrency, 1);
-+    assert_eq!(limits.max_sessions, 96);
++    assert_eq!(limits.max_sessions, 256);
 +    assert_eq!(limits.script_body, 1 << 20);
 +}
 diff --git a/crates/mitm/src/session.rs b/crates/mitm/src/session.rs
-index fb0d6401..fbb212b3 100644
+index d1544ec6..bee511f7 100644
 --- a/crates/mitm/src/session.rs
 +++ b/crates/mitm/src/session.rs
-@@ -31,7 +31,15 @@ use crate::capture::Cap;
- use crate::engine::{ALPN_H2, ALPN_HTTP1, Core, HANDSHAKE_TIMEOUT};
- use crate::script::ScriptDial;
+@@ -36,7 +36,17 @@ mod connect;
+ 
+ pub(crate) use connect::Unopened;
  
 +#[cfg(not(target_os = "ios"))]
  const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 +/// iOS: a session slot is held for the connection's whole life, and clients
 +/// that open a connection per request (BodianMusic's bd-api batch) leave
 +/// each one idle-held afterwards; 30 s of that saturates the session limit
-+/// in bursts (48 declines, 2026-12-12). Closing idle sooner only costs a
++/// in bursts (48 declined on device, 2026-12-12; the official iOS limit is
++/// now 256, and idle-held slots still pin their buffers until they close).
++/// Closing idle sooner only costs a
 +/// reconnect the client already makes.
 +#[cfg(target_os = "ios")]
 +const IDLE_TIMEOUT: Duration = Duration::from_secs(10);

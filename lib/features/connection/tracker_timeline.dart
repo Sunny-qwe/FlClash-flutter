@@ -210,7 +210,7 @@ List<TimelineEvent> trackerTimelineEvents(
         title: appLocalizations.connectionsDecrypted,
         at: at(timing?.decrypted),
       ),
-    if (metadata.mitmRefused)
+    if (metadata.decryptionRefused)
       TimelineEvent(
         kind: appLocalizations.decryption,
         title: appLocalizations.mitmCertificateRefused,

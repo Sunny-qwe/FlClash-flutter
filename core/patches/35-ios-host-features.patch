@@ -1,21 +1,21 @@
-From e1e30864d0b31eca2fa0662a90e810c830d78b4c Mon Sep 17 00:00:00 2001
+From d0b4a77a8cae0dc7c1f377b137aac5d9b9ed4719 Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:20 +0000
-Subject: [PATCH] patch 35-ios-host-features.patch
+Date: Thu, 31 Dec 2026 06:38:23 +0000
+Subject: [PATCH 6/9] patch 35-ios-host-features.patch
 
 ---
- crates/controller/src/ios_host.rs | 74 +++++++++++++++++++++++++++++++
+ crates/controller/src/ios_host.rs | 76 +++++++++++++++++++++++++++++++
  crates/controller/src/lib.rs      |  2 +
- crates/controller/src/routes.rs   | 25 ++++++++++-
- 3 files changed, 99 insertions(+), 2 deletions(-)
+ crates/controller/src/routes.rs   | 19 ++++++++
+ 3 files changed, 97 insertions(+)
  create mode 100644 crates/controller/src/ios_host.rs
 
 diff --git a/crates/controller/src/ios_host.rs b/crates/controller/src/ios_host.rs
 new file mode 100644
-index 00000000..49500053
+index 00000000..8ae8f658
 --- /dev/null
 +++ b/crates/controller/src/ios_host.rs
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,76 @@
 +use concord_api::{Control, ControlService};
 +use concord_proto::{ApiError, types::*};
 +use serde::de::DeserializeOwned;
@@ -60,13 +60,12 @@ index 00000000..49500053
 +                .await?,
 +        ),
 +        "mesh.status" => encode(control.mesh_status(decode::<MeshParams>(params)?).await?),
-+        "mesh.login" => encode(control.mesh_login(decode::<MeshParams>(params)?).await?),
-+        "mesh.logout" => encode(control.mesh_logout(decode::<MeshParams>(params)?).await?),
-+        "mesh.setExitNode" => encode(
++        "mesh.login" => encode(
 +            control
-+                .mesh_set_exit_node(decode::<MeshExitNodeParams>(params)?)
++                .mesh_login(decode::<MeshLoginParams>(params)?)
 +                .await?,
 +        ),
++        "mesh.logout" => encode(control.mesh_logout(decode::<MeshParams>(params)?).await?),
 +        "mesh.ping" => encode(control.mesh_ping(decode::<MeshPingParams>(params)?).await?),
 +        _ => Err(ApiError::unsupported_method(request.method)),
 +    }
@@ -79,19 +78,22 @@ index 00000000..49500053
 +
 +    #[test]
 +    fn host_params_preserve_camel_case_and_validate_shape() {
-+        let params: MeshExitNodeParams =
-+            decode(json!({"network": "tailscale", "exitNode": "auto:any"})).unwrap();
-+        assert_eq!(params.exit_node, "auto:any");
++        let params: MeshPingParams =
++            decode(json!({"network": "tailscale", "addr": "100.64.0.1", "timeoutMs": 5000}))
++                .unwrap();
++        assert_eq!(params.timeout_ms, 5000);
 +        assert!(
-+            decode::<MeshExitNodeParams>(json!({"network": "tailscale", "exit_node": "x"}))
-+                .is_err()
++            decode::<MeshPingParams>(
++                json!({"network": "tailscale", "addr": "100.64.0.1", "timeout_ms": 5000})
++            )
++            .is_err()
 +        );
 +        assert!(decode::<Empty>(json!([])).is_err());
 +        assert!(decode::<MeshParams>(json!({"network": "other"})).is_err());
 +    }
 +}
 diff --git a/crates/controller/src/lib.rs b/crates/controller/src/lib.rs
-index 4e982178..04822b1a 100644
+index e29b425f..096aca90 100644
 --- a/crates/controller/src/lib.rs
 +++ b/crates/controller/src/lib.rs
 @@ -4,6 +4,8 @@
@@ -104,7 +106,7 @@ index 4e982178..04822b1a 100644
  mod routes;
  mod shapes;
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index e6fdc52e..d234aa4d 100644
+index 069e7ea7..3d324319 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -39,6 +39,8 @@ impl Routes {
@@ -116,8 +118,8 @@ index e6fdc52e..d234aa4d 100644
              (&Method::GET, []) => {
                  json(&json!({ "hello": self.control.info().server.implementation }))
              }
-@@ -107,6 +109,23 @@ impl Routes {
-         stream::respond(request, values, &self.sessions)
+@@ -93,6 +95,23 @@ impl Routes {
+         }
      }
  
 +    #[cfg(target_os = "ios")]
@@ -137,29 +139,9 @@ index e6fdc52e..d234aa4d 100644
 +        }
 +    }
 +
-     /// Service availability through the core's own prober
-     /// (`probe.services`): each check is pinned to `proxy`, exactly
-     /// like FlClash's `checkServices` — an empty `proxy` lets the
-@@ -166,7 +185,10 @@ impl Routes {
-         ];
-         if params.urls.is_empty()
-             || params.urls.len() > SOURCES.len()
--            || params.urls.iter().any(|url| !SOURCES.contains(&url.as_str()))
-+            || params
-+                .urls
-+                .iter()
-+                .any(|url| !SOURCES.contains(&url.as_str()))
-             || params.timeout.is_some_and(|ms| ms == 0 || ms > 30_000)
-         {
-             return bad_request();
-@@ -177,7 +199,6 @@ impl Routes {
-         }
-     }
- 
--
-     async fn catalog(&self) -> Option<Catalog> {
-         let groups = self.control.proxy_groups(Empty {}).await.ok()?;
-         let states = self
+     async fn logs(&self, request: Request<Incoming>) -> Response<Body> {
+         let level = query(request.uri(), "level").unwrap_or_else(|| "info".to_string());
+         let Some(level) = shapes::parse_level(&level) else {
 -- 
 2.43.0
 

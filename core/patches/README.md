@@ -6,7 +6,26 @@ never copied into this repo: the GitHub workflow checks out
 build time. A local inspection copy lives at `../upstream/` (gitignored,
 never uploaded).
 
-- **Pinned upstream commit:** `7305c410cbba7d09e75aef7f9e74c8cf85f375c3`
+- **Pinned upstream commit:** `be7821a704ab58f889bb95b0b7f0fe2d121dac87`
+  Rebased 2026-12-31 to `be7821a7` (v0.2.1): Rust Tailscale replaces Go
+  tsnet, iOS MITM budget raised upstream (256 sessions), decryption outcome
+  replaces mitmRefused, setPressure two-level (1 warning / 2 critical), and
+  seven RPC methods removed upstream (profile.inspect, convert.subscription,
+  ruleSet.compile, delay.run, provider.healthCheck, config.decrypt,
+  mesh.setExitNode) — the app adapts locally. Patches 04 (nix vendoring),
+  09 (iOS resident memory) and 13 (tsnet static archive) DELETED as
+  absorbed/obsolete upstream. Remaining set is 29 patches:
+  01,02,07,08,10,11,12,14,15,17,18,19,20,21,22,24,25,26,27,28,29,30,32,33,
+  34,35,36,37,38, applied in numeric order. Integration fixes where the
+  refreshed groups had been verified without each other: 19 re-anchored
+  after 17 (prelude timers / tests), 28 after 27 (engine_tests import),
+  29 merged over 26 (BODY_RESERVE_UPFRONT 128 KiB -> 16 KiB, coding-agnostic
+  admission, pool log, test expectations), 37 test module appended after
+  21's tests (module renamed, 21 already had one), 30 also passes
+  loopback on the channel-TUN path (patch 02). CORE_PIN=`be7821a7` (patch 22) and PATCHES (patch 38) match
+  this set. Verification: sequential `git apply` of all 29 on a clean
+  be7821a7 tree. Previous pin:
+  `7305c410cbba7d09e75aef7f9e74c8cf85f375c3`
   (2026-12-25, v0.1.83: recipes removed upstream — `config.compose` /
   `profile.preview` / `profile.clearEffect` gone, the host assembles the
   whole file and applies it whole; official iOS MITM on with small limits

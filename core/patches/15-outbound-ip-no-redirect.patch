@@ -1,6 +1,6 @@
-From ca121bc0f09b49bd02d4aa829089c4531d34ce94 Mon Sep 17 00:00:00 2001
+From cd40d73408cfcedad0f96c4e9f867427b11a7a68 Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:16 +0000
+Date: Thu, 31 Dec 2026 06:24:48 +0000
 Subject: [PATCH] patch 15-outbound-ip-no-redirect.patch
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH] patch 15-outbound-ip-no-redirect.patch
  4 files changed, 89 insertions(+), 2 deletions(-)
 
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index f109d821..e6fdc52e 100644
+index 45bca03b..6c0ca65b 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -153,7 +153,7 @@ impl Routes {
@@ -24,10 +24,10 @@ index f109d821..e6fdc52e 100644
              "https://www.cloudflare.com/cdn-cgi/trace",
              "https://api.ip.sb/geoip",
 diff --git a/crates/engine/src/probe/fetch.rs b/crates/engine/src/probe/fetch.rs
-index d255e5b8..b60150c8 100644
+index 9c79f803..4b3dc437 100644
 --- a/crates/engine/src/probe/fetch.rs
 +++ b/crates/engine/src/probe/fetch.rs
-@@ -36,6 +36,9 @@ pub struct ProbeRequest {
+@@ -37,6 +37,9 @@ pub struct ProbeRequest {
      pub max_body: usize,
      /// A followed redirect loses the Location that Netflix names its region in.
      pub no_redirect: bool,
@@ -37,7 +37,7 @@ index d255e5b8..b60150c8 100644
      /// Sees the latest frame of the body and 256 bytes before it.
      pub until: Option<Until>,
  }
-@@ -53,6 +56,7 @@ impl ProbeRequest {
+@@ -54,6 +57,7 @@ impl ProbeRequest {
              timeout: Duration::ZERO,
              max_body: 0,
              no_redirect: false,
@@ -45,15 +45,15 @@ index d255e5b8..b60150c8 100644
              until: None,
          }
      }
-@@ -229,6 +233,7 @@ impl Prober {
+@@ -210,6 +214,7 @@ impl Prober {
  
      async fn exchange(&self, req: &ProbeRequest) -> Result<Head, ProbeError> {
-         let mut hop = HopTarget::parse(&req.url)?;
+         let mut hop = Hop::new(Url::parse(&req.url).map_err(|_| ProbeError::Failed)?)?;
 +        let first_origin = hop.url.origin();
          let mut headers = req.headers.clone();
          let mut method = req.method.clone();
          let mut body = Bytes::from(req.body.clone());
-@@ -241,6 +246,7 @@ impl Prober {
+@@ -222,6 +227,7 @@ impl Prober {
                  None
              } else {
                  redirect_target(&hop.url, &response)
@@ -62,10 +62,10 @@ index d255e5b8..b60150c8 100644
              let Some(next) = next else {
                  return Ok(Head {
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
-index 269f467f..8eacf28d 100644
+index 295f8fa1..f93f7dde 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
-@@ -234,6 +234,9 @@ impl Prober {
+@@ -233,6 +233,9 @@ impl Prober {
          request.headers = vec![("User-Agent".to_string(), BROWSER_USER_AGENT.to_string())];
          request.timeout = timeout;
          request.max_body = MAX_BODY;
@@ -73,10 +73,10 @@ index 269f467f..8eacf28d 100644
 +        // within its own origin, but never to another (possibly local) host.
 +        request.same_origin_redirects_only = true;
          let result = self.run_probe(ctx, request).await;
-         if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
-             return None;
+         // A rate-limit or captcha page can still answer 200, and Dart cannot fall back once the
+         // race is decided.
 diff --git a/crates/engine/src/probe/tests/outbound_ip.rs b/crates/engine/src/probe/tests/outbound_ip.rs
-index 9f6b28fa..28ae474a 100644
+index e5241c27..318267aa 100644
 --- a/crates/engine/src/probe/tests/outbound_ip.rs
 +++ b/crates/engine/src/probe/tests/outbound_ip.rs
 @@ -66,8 +66,10 @@ async fn an_answer_reached_through_a_redirect_offers_nothing_to_reuse() {
@@ -91,7 +91,7 @@ index 9f6b28fa..28ae474a 100644
      assert_eq!(followed.route, None);
  }
  
-@@ -345,3 +347,79 @@ async fn the_chains_name_the_node_under_a_group() {
+@@ -342,3 +344,79 @@ async fn the_chains_name_the_node_under_a_group() {
  
      assert_eq!(answer.chains, ["node-of-group-x", "group-x"]);
  }

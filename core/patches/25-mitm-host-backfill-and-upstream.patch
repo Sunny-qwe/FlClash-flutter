@@ -1,7 +1,7 @@
-From 78fe010b1ad1a8fa6d777fda714a14b7243d67f9 Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:18 +0000
-Subject: [PATCH] patch 25-mitm-host-backfill-and-upstream.patch
+From ec792181e6151bdad595126fddc6e818a969ab7a Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 31 Dec 2026 06:33:45 +0000
+Subject: [PATCH 6/8] patch 25-mitm-host-backfill-and-upstream.patch
 
 ---
  crates/api/src/control.rs     |  2 +-
@@ -10,27 +10,27 @@ Subject: [PATCH] patch 25-mitm-host-backfill-and-upstream.patch
  crates/dns/src/tests/mod.rs   | 26 ++++++++++++++++++++++++++
  crates/mitm/src/engine.rs     |  5 +++++
  crates/tunnel/src/flow.rs     |  3 +++
- crates/tunnel/src/upstream.rs | 16 +++++++++++++++-
- 7 files changed, 79 insertions(+), 3 deletions(-)
+ crates/tunnel/src/upstream.rs | 13 +++++++++++++
+ 7 files changed, 77 insertions(+), 2 deletions(-)
 
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 90b7eef2..c6333249 100644
+index 2d7fdf0a..ac6c8068 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
+@@ -35,7 +35,7 @@ pub use config::Reload;
  /// Update both on every core rebase or patch-set change; the pin must match
  /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
+ const CORE_PIN: &str = "be7821a7";
 -const PATCHES: &str = "01-24";
 +const PATCHES: &str = "01-25";
  
  /// What the process that embeds the core knows and the core cannot find out.
  #[derive(Clone, Debug, Default)]
 diff --git a/crates/dns/src/engine.rs b/crates/dns/src/engine.rs
-index 0438375d..0a488a00 100644
+index 4aa75819..b19c112a 100644
 --- a/crates/dns/src/engine.rs
 +++ b/crates/dns/src/engine.rs
-@@ -341,6 +341,34 @@ impl Resolver {
+@@ -325,6 +325,34 @@ impl Resolver {
          version: IpVersion,
          initiator: Initiator,
          view: &Scope,
@@ -63,10 +63,10 @@ index 0438375d..0a488a00 100644
 +        initiator: Initiator,
 +        view: &Scope,
      ) -> io::Result<LookupIps> {
-         if version == IpVersion::Ipv6 && !self.ipv6.load(Ordering::Relaxed) {
+         if version == IpVersion::Ipv6 && !self.dial.ipv6() {
              return Err(CoreError::Ipv6Disabled.into());
 diff --git a/crates/dns/src/enhance.rs b/crates/dns/src/enhance.rs
-index c7f6c5da..ebfc2f92 100644
+index b7ffabdb..d07d75b2 100644
 --- a/crates/dns/src/enhance.rs
 +++ b/crates/dns/src/enhance.rs
 @@ -67,7 +67,7 @@ impl Enhancer {
@@ -79,10 +79,10 @@ index c7f6c5da..ebfc2f92 100644
          ips: impl IntoIterator<Item = IpAddr>,
          host: &str,
 diff --git a/crates/dns/src/tests/mod.rs b/crates/dns/src/tests/mod.rs
-index fdadd777..b9ee4c3b 100644
+index 47a4390a..68f6349b 100644
 --- a/crates/dns/src/tests/mod.rs
 +++ b/crates/dns/src/tests/mod.rs
-@@ -1265,6 +1265,32 @@ async fn a_disabled_fake_ip_mapping_forgets_answers_but_not_hosts() {
+@@ -1319,6 +1319,32 @@ async fn a_disabled_fake_ip_mapping_forgets_answers_but_not_hosts() {
      }
  }
  
@@ -116,12 +116,12 @@ index fdadd777..b9ee4c3b 100644
  async fn a_hijacked_udp_answer_fits_what_the_client_advertised() {
      let big: Handler = Arc::new(|req: &Message| {
 diff --git a/crates/mitm/src/engine.rs b/crates/mitm/src/engine.rs
-index 84534ae3..11ea22a9 100644
+index a4337326..2827c1f3 100644
 --- a/crates/mitm/src/engine.rs
 +++ b/crates/mitm/src/engine.rs
-@@ -538,6 +538,11 @@ impl MitmEngine {
+@@ -633,6 +633,11 @@ impl MitmEngine {
          match accepted {
-             Ok(Ok(tls)) => {
+             Ok(tls) => {
                  session.decrypted();
 +                tracing::info!(
 +                    "[MITM] decrypting {server_name}:{} src={}",
@@ -132,7 +132,7 @@ index 84534ae3..11ea22a9 100644
                  let retired = ca.retired().clone();
                  return Offer::Serve(Box::pin(async move {
 diff --git a/crates/tunnel/src/flow.rs b/crates/tunnel/src/flow.rs
-index 72af09e0..6694b08e 100644
+index d8decad0..2c9c12cc 100644
 --- a/crates/tunnel/src/flow.rs
 +++ b/crates/tunnel/src/flow.rs
 @@ -335,6 +335,9 @@ pub(crate) fn pre_handle(flow: &mut FlowState, dns: &Resolver) -> Result<(), Str
@@ -146,15 +146,13 @@ index 72af09e0..6694b08e 100644
                  flow.dst_ip = None;
                  flow.dns_mode = Some(DnsMode::FakeIp);
 diff --git a/crates/tunnel/src/upstream.rs b/crates/tunnel/src/upstream.rs
-index 08afa1fc..8cfc7d95 100644
+index c54b6b24..3784ffae 100644
 --- a/crates/tunnel/src/upstream.rs
 +++ b/crates/tunnel/src/upstream.rs
-@@ -108,7 +108,21 @@ impl RoutePlan for Plan {
-         let inner = inner
+@@ -116,6 +116,19 @@ impl RoutePlan for Plan {
              .upgrade()
              .ok_or_else(|| io_error("the tunnel is gone"))?;
--        let (remote, decision, _) = dial_decided(&inner, &runtime, &mut flow, decision).await?;
-+        let dialed = dial_decided(&inner, &runtime, &mut flow, decision).await;
+         let dialed = dial_decided(&inner, &runtime, &mut flow, decision).await;
 +        if request.hold {
 +            tracing::info!(
 +                "[MITM] upstream src={} host={} sniff={} target={} ok={}",
@@ -168,10 +166,9 @@ index 08afa1fc..8cfc7d95 100644
 +                dialed.is_ok()
 +            );
 +        }
-+        let (remote, decision, _) = dialed?;
-         tracing::info!("{}", decision.match_text(&flow, &runtime.live()));
-         let record = record_of(&flow, &decision, &remote);
-         let all_closed = || DialFailure {
+         let (remote, decision, _) = match dialed {
+             Ok(dialed) => dialed,
+             Err(failed) => {
 -- 
 2.43.0
 

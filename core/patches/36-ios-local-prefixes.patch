@@ -1,83 +1,27 @@
-From df4e02e75bc7d69c1daa31a95c729522b5b627ec Mon Sep 17 00:00:00 2001
+From 66b0359cbd03f44114a53653e9aa187627ac960a Mon Sep 17 00:00:00 2001
 From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:20 +0000
-Subject: [PATCH] patch 36-ios-local-prefixes.patch
+Date: Thu, 31 Dec 2026 06:38:24 +0000
+Subject: [PATCH 7/9] patch 36-ios-local-prefixes.patch
 
 ---
- bins/ios/src/platform.rs  | 22 +++++++++++++++++++++-
- crates/api/src/control.rs |  4 ++--
- 2 files changed, 23 insertions(+), 3 deletions(-)
+ bins/ios/src/platform.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
 
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
-index e4aea804..80d12860 100644
+index ea8c2097..528eb2eb 100644
 --- a/bins/ios/src/platform.rs
 +++ b/bins/ios/src/platform.rs
-@@ -1,15 +1,19 @@
-+use std::net::{IpAddr, SocketAddr};
-+
- use async_trait::async_trait;
- use concord_common::{FlowKey, ProcessInfo, RawSocket};
--use concord_platform::{FdPressure, Platform, Protection};
-+use concord_platform::{FdPressure, InterfaceInfo, NativePlatform, Platform, Protection};
- 
- pub struct IosPlatform {
-     pressure: FdPressure,
-+    interfaces: NativePlatform,
- }
- 
- impl IosPlatform {
-     pub fn new() -> Self {
-         IosPlatform {
-             pressure: FdPressure::new(),
-+            interfaces: NativePlatform::new(),
-         }
+@@ -49,6 +49,10 @@ impl Platform for IosPlatform {
+         self.native.lan_prefixes()
      }
- }
-@@ -28,4 +32,20 @@ impl Platform for IosPlatform {
-     fn fd_pressure(&self) -> bool {
-         self.pressure.should_block()
-     }
-+
-+    fn is_local_ip(&self, ip: IpAddr) -> bool {
-+        self.interfaces.is_local_ip(ip)
-+    }
-+
-+    fn local_prefixes(&self) -> Vec<(IpAddr, u8)> {
-+        self.interfaces.local_prefixes()
-+    }
-+
+ 
 +    fn set_excluded_interfaces(&self, names: Vec<String>) {
-+        self.interfaces.set_excluded_interfaces(names);
++        self.native.set_excluded_interfaces(names);
 +    }
 +
-+    fn network_changed(&self) {
-+        self.interfaces.network_changed();
-+    }
- }
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index fa04ac77..10b73d54 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -12,9 +12,9 @@ use crate::convert::{self, Blame, api_error};
- use crate::service::ServiceInfo;
- use crate::stream::Subscription;
- 
-+use crate::channels::PacketChannels;
- #[cfg(unix)]
- use crate::fds::AdoptedFds;
--use crate::channels::PacketChannels;
- 
- mod config;
- mod lifecycle;
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-33";
-+const PATCHES: &str = "01-36";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
+     fn network_changed(&self) {
+         self.native.network_changed();
+     }
 -- 
 2.43.0
 

@@ -1,8 +1,26 @@
+From 69b6d78c0dbca1c7e09ee19e0e121a00e68be89a Mon Sep 17 00:00:00 2001
+From: rebase <a@b.c>
+Date: Thu, 31 Dec 2026 06:38:26 +0000
+Subject: [PATCH 9/9] patch 38-ios-no-easytier.patch
+
+---
+ bins/ios/Cargo.toml               | 2 +-
+ crates/engine/Cargo.toml          | 3 ++-
+ crates/proxy/Cargo.toml           | 9 ++++++---
+ crates/proxy/src/build.rs         | 5 +++++
+ crates/proxy/src/capabilities.rs  | 9 ++++++++-
+ crates/proxy/src/ctx.rs           | 2 ++
+ crates/proxy/src/lib.rs           | 1 +
+ crates/proxy/src/node.rs          | 1 +
+ crates/proxy/src/outcome_tests.rs | 1 +
+ crates/proxy/src/stack.rs         | 1 +
+ 10 files changed, 28 insertions(+), 6 deletions(-)
+
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
-index 36810e8f..6fd815c2 100644
+index 91bca621..1f0846c2 100644
 --- a/bins/ios/Cargo.toml
 +++ b/bins/ios/Cargo.toml
-@@ -16,7 +16,7 @@ doctest = false
+@@ -15,7 +15,7 @@ doctest = false
  [dependencies]
  concord-common = { workspace = true, features = ["io"] }
  concord-embed = { workspace = true }
@@ -11,21 +29,8 @@ index 36810e8f..6fd815c2 100644
  concord-ffi = { workspace = true }
  concord-platform = { workspace = true }
  async-trait = { workspace = true }
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 8879cad7..edc696c8 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-37";
-+const PATCHES: &str = "01-38";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/engine/Cargo.toml b/crates/engine/Cargo.toml
-index 1846f00c..a38441d6 100644
+index 619210bd..7b3aed5f 100644
 --- a/crates/engine/Cargo.toml
 +++ b/crates/engine/Cargo.toml
 @@ -13,6 +13,7 @@ doctest = false
@@ -46,7 +51,7 @@ index 1846f00c..a38441d6 100644
  concord-tls = { workspace = true }
  concord-tun = { workspace = true }
 diff --git a/crates/proxy/Cargo.toml b/crates/proxy/Cargo.toml
-index 0b5fca3c..2a8d9d4b 100644
+index fe5ef2e0..ed84f09c 100644
 --- a/crates/proxy/Cargo.toml
 +++ b/crates/proxy/Cargo.toml
 @@ -9,6 +9,9 @@ description = "Outbound proxy protocols for Concord"
@@ -55,42 +60,82 @@ index 0b5fca3c..2a8d9d4b 100644
  [features]
 +# EasyTier mesh nodes. The iOS host leaves it out: the library alone
 +# pushes the IPA past its size ceiling.
-+easytier = ["dep:easytier-core", "dep:easytier-proto"]
++easytier = ["dep:anyhow", "dep:easytier-core", "dep:easytier-proto"]
  server = ["dep:flate2", "dep:ml-kem", "dep:percent-encoding", "dep:regex", "dep:serde"]
  testing = ["concord-common/testing", "concord-transport/testing"]
  # The entry points the targets in `fuzz/` drive.
-@@ -76,8 +79,8 @@ ipnetwork = { workspace = true }
+@@ -76,9 +79,9 @@ ipnetwork = { workspace = true }
  argon2 = { workspace = true }
  russh = { workspace = true }
  hickory-proto = { workspace = true }
 -easytier-core = { workspace = true }
 -easytier-proto = { workspace = true }
+-anyhow = { workspace = true }
 +easytier-core = { workspace = true, optional = true }
 +easytier-proto = { workspace = true, optional = true }
- anyhow = { workspace = true }
++anyhow = { workspace = true, optional = true }
  url = { workspace = true }
  serde = { workspace = true, optional = true }
+ serde_json = { workspace = true }
 diff --git a/crates/proxy/src/build.rs b/crates/proxy/src/build.rs
-index e9e98c15..701f9598 100644
+index 4d1bdf84..55d621b7 100644
 --- a/crates/proxy/src/build.rs
 +++ b/crates/proxy/src/build.rs
-@@ -59,6 +59,11 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
+@@ -76,7 +76,12 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
          ProxyKind::Ssh(opts) => crate::ssh::build(def, opts, ctx),
          ProxyKind::ShadowQuic(opts) => crate::shadowquic::build(def, opts, ctx),
          ProxyKind::Mieru(opts) => crate::mieru::build(def, opts, ctx),
 +        #[cfg(feature = "easytier")]
          ProxyKind::EasyTier(opts) => crate::easytier::build(def, opts, ctx),
 +        #[cfg(not(feature = "easytier"))]
-+        ProxyKind::EasyTier(_) => Err(BuildError::unsupported(
-+            "EasyTier nodes are not built into this core",
++        ProxyKind::EasyTier(_) => Err(BuildError::Unavailable(
++            "EasyTier nodes are not built into this core".into(),
 +        )),
+         ProxyKind::Unavailable(why) => Ok(unavailable(&def.name, why.clone())),
      }
  }
+diff --git a/crates/proxy/src/capabilities.rs b/crates/proxy/src/capabilities.rs
+index 4795454e..5f559355 100644
+--- a/crates/proxy/src/capabilities.rs
++++ b/crates/proxy/src/capabilities.rs
+@@ -61,7 +61,14 @@ fn every_advertised_type_gets_past_unsupported() {
+         };
+         assert!(!matches!(def.kind, ProxyKind::Unavailable(_)), "{kind}");
+         if let Err(err) = build_usable(&def, &ctx) {
+-            assert!(matches!(err, BuildError::Invalid(_)), "{kind}: {err}");
++            // A host may leave EasyTier out for size; its nodes are then
++            // unavailable, not invalid.
++            let left_out = kind == "easytier" && cfg!(not(feature = "easytier"));
++            assert!(
++                matches!(err, BuildError::Invalid(_))
++                    || (left_out && matches!(err, BuildError::Unavailable(_))),
++                "{kind}: {err}"
++            );
+         }
+     }
+ }
+diff --git a/crates/proxy/src/ctx.rs b/crates/proxy/src/ctx.rs
+index 552630b7..221dcaa5 100644
+--- a/crates/proxy/src/ctx.rs
++++ b/crates/proxy/src/ctx.rs
+@@ -23,10 +23,12 @@ impl Underlay {
+         let _ = self.env.set(env.clone());
+     }
+ 
++    #[cfg_attr(not(feature = "easytier"), allow(dead_code))]
+     pub(crate) fn env(&self) -> Option<&DialEnv> {
+         self.env.get()
+     }
+ 
++    #[cfg_attr(not(feature = "easytier"), allow(dead_code))]
+     pub(crate) fn outside_mesh(&self) -> Option<&Arc<dyn HostResolver>> {
+         self.outside_mesh.as_ref()
+     }
 diff --git a/crates/proxy/src/lib.rs b/crates/proxy/src/lib.rs
-index 72910fe7..41cc6fb2 100644
+index 68ff7a61..b7e5276e 100644
 --- a/crates/proxy/src/lib.rs
 +++ b/crates/proxy/src/lib.rs
-@@ -10,6 +10,7 @@ mod ctx;
+@@ -15,6 +15,7 @@ mod ctx;
  mod dgram;
  mod direct;
  mod dns;
@@ -98,3 +143,54 @@ index 72910fe7..41cc6fb2 100644
  mod easytier;
  mod gost_relay;
  mod http;
+diff --git a/crates/proxy/src/node.rs b/crates/proxy/src/node.rs
+index 037a0d6a..1b7b284e 100644
+--- a/crates/proxy/src/node.rs
++++ b/crates/proxy/src/node.rs
+@@ -134,6 +134,7 @@ impl Egress {
+ impl Egress {
+     /// `dial` from the device's own socket. `admits` sees each endpoint as the socket will, with
+     /// `dialer-ip4p-convert` already applied.
++    #[cfg_attr(not(feature = "easytier"), allow(dead_code))]
+     pub(crate) async fn dial_device(
+         &self,
+         cx: &DialCx<'_>,
+diff --git a/crates/proxy/src/outcome_tests.rs b/crates/proxy/src/outcome_tests.rs
+index 7a8f9bc6..4e7aa0be 100644
+--- a/crates/proxy/src/outcome_tests.rs
++++ b/crates/proxy/src/outcome_tests.rs
+@@ -204,6 +204,7 @@ fn what_mihomo_refuses_to_load_rejects_the_profile() {
+             "hysteria2",
+             json!({"certificate": "abc", "private-key": "abc"}),
+         ),
++        #[cfg(feature = "easytier")]
+         ("easytier", json!({"state-dir": "/outside/the/home"})),
+     ] {
+         let got = outcome(&node(kind, &extra));
+diff --git a/crates/proxy/src/stack.rs b/crates/proxy/src/stack.rs
+index da34f5ac..4d9853ff 100644
+--- a/crates/proxy/src/stack.rs
++++ b/crates/proxy/src/stack.rs
+@@ -423,6 +423,7 @@ impl Stack {
+ 
+     /// Moves the stack's IPv4 address, for a tunnel that is assigned one after it starts, as
+     /// EasyTier's DHCP does.
++    #[cfg_attr(not(feature = "easytier"), allow(dead_code))]
+     pub(crate) fn set_v4(&self, addr: Option<std::net::Ipv4Addr>) {
+         lock(&self.inner).v4 = addr.map(IpAddr::V4);
+     }
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -36,7 +36,7 @@ mod tun;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "be7821a7";
+-const PATCHES: &str = "01-27";
++const PATCHES: &str = "01,02,07,08,10-12,14,15,17-22,24-30,32-38 (29)";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+-- 
+2.43.0
+
