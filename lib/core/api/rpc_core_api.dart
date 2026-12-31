@@ -585,8 +585,7 @@ final class RpcCoreApi implements CoreApi {
     // share-link lines through convert.decodeLinks and flatten.
     final text = await File(profilePath).readAsString();
     final lines = [
-      for (final line in text.split('
-'))
+      for (final line in text.split('\n'))
         if (line.trim().isNotEmpty) line.trim(),
     ];
     if (lines.isEmpty) return const [];
