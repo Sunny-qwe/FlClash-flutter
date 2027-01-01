@@ -1227,7 +1227,11 @@ void main() {
           {'name': '9', 'path': 'modules/9.sgmodule', 'enabled': false},
         ]);
         expect(mitm['module-language'], isA<String>());
-        expect(mitm['module-system-version'], isA<String>());
+        // Only written on Apple platforms, where the version is known.
+        expect(
+          mitm['module-system-version'],
+          anyOf(isNull, isA<String>()),
+        );
         expect(mitm, isNot(contains('module-policy')));
         expect(config['rules'], ['MATCH,DIRECT']);
       },

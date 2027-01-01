@@ -401,7 +401,8 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
           },
       ],
       'module-language': mitmModuleLanguage,
-      'module-system-version': mitmModuleSystemVersion,
+      if (mitmModuleSystemVersion.isNotEmpty)
+        'module-system-version': mitmModuleSystemVersion,
     },
   };
   MitmNetwork.merge(
