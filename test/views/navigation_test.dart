@@ -48,6 +48,16 @@ void main() {
     }
   });
 
+  test('lookup opens from the full tools list alone', () {
+    for (final mode in NavigationItemMode.values) {
+      expect(
+        labelsFor(mode).contains(PageLabel.lookup),
+        mode == NavigationItemMode.moreFull,
+        reason: '$mode',
+      );
+    }
+  });
+
   test('logs open from the tools list alone', () {
     for (final mode in NavigationItemMode.values) {
       expect(

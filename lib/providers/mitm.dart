@@ -548,6 +548,7 @@ Future<MitmModuleDetails> readMitmModule(
         arguments: arguments ?? module.arguments,
         attachments: mitmAttachments(module),
         language: mitmModuleLanguage,
+        systemVersion: mitmModuleSystemVersion,
         map: _detailsOf(source),
       );
 }

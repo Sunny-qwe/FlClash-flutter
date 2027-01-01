@@ -4736,6 +4736,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get tailnetSignInPending => 'Fetching sign-in link…';
 
   @override
+  String get tailnetSignInWithKey => 'Iniciar sesión con la clave';
+
+  @override
   String get tailnetApprovalTitle => 'Awaiting Admin Approval';
 
   @override
@@ -4801,4 +4804,126 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => 'Riesgo';
+
+  @override
+  String get lookup => 'Lookup';
+
+  @override
+  String get lookupHint => 'Domain, IP or URL';
+
+  @override
+  String get lookupIdle => 'Look up a domain or IP';
+
+  @override
+  String get lookupIdleTip =>
+      'See the rule it matches, the proxy it goes through and the addresses it resolves to';
+
+  @override
+  String get lookupPaste => 'Paste and look up';
+
+  @override
+  String get lookupInvalid => 'Cannot look this up';
+
+  @override
+  String get lookupInvalidTip => 'Enter a domain, IP or URL';
+
+  @override
+  String get lookupStoppedTip => 'Start it to look things up';
+
+  @override
+  String get lookupPending => 'Looking up';
+
+  @override
+  String get lookupRuleFailed => 'Rule lookup failed';
+
+  @override
+  String get lookupDnsFailed => 'DNS lookup failed';
+
+  @override
+  String get lookupNoRule => 'No rule matched';
+
+  @override
+  String get lookupRulePosition => 'Position';
+
+  @override
+  String get lookupJudgedBy => 'Address judged by';
+
+  @override
+  String get lookupRejected => 'Rejected';
+
+  @override
+  String lookupUnknown(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rules may match first',
+      one: '1 rule may match first',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return 'Depends on $needs';
+  }
+
+  @override
+  String get lookupUnknownRules => 'Rules that may match first';
+
+  @override
+  String get lookupUnknownTip =>
+      'These rules come earlier, but only a real connection can decide them. The result assumes none of them matches.';
+
+  @override
+  String get lookupNeedProcess => 'the app';
+
+  @override
+  String get lookupNeedSource => 'the source device';
+
+  @override
+  String get lookupNeedInbound => 'the inbound';
+
+  @override
+  String get lookupNeedHttp => 'the request content';
+
+  @override
+  String get lookupNeedScript => 'the script result';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNoAddress => 'No addresses';
+
+  @override
+  String get dnsSpecifiedDomains => 'Specified domains';
+
+  @override
+  String get dnsOtherDomains => 'Other domains';
+
+  @override
+  String get dnsSpecifiedSeparately => 'Set separately';
+
+  @override
+  String get dnsPolicyOrderDesc =>
+      'Matched from top to bottom. Among adjacent domains, the more specific one wins.';
+
+  @override
+  String get dnsParallelDesc =>
+      'All are asked at once and the first answer is used.';
+
+  @override
+  String get dnsDirectDomains => 'Direct domains';
+
+  @override
+  String get dnsProxyServerDomains => 'Proxy server domains';
+
+  @override
+  String get dnsServerDomains => 'DNS server domains';
+
+  @override
+  String get advancedSettings => 'Advanced';
+
+  @override
+  String get notSpecified => 'Not set';
 }

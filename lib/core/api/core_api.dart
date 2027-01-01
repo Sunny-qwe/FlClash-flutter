@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:fl_clash/enum/enum.dart';
 
 import 'dto.dart';
+import 'lookup_dto.dart';
 
 /// The options `config.apply` and `config.patch` carry to the Core.
 final class CoreOptionsArg {
@@ -190,7 +191,7 @@ abstract interface class CoreApi {
 
   Future<void> logoutTailnet();
 
-  Future<void> loginTailnet();
+  Future<void> loginTailnet({MeshLoginBy by = MeshLoginBy.link});
 
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout});
 
@@ -307,6 +308,9 @@ abstract interface class CoreApi {
 
   Future<Object?> ruleList();
 
+  /// The route a new TCP connection to [host] would take; none is opened.
+  Future<RuleMatch> matchRule(String host, {required int port});
+
   Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url});
 
   Future<void> updateGeo(String kind);
@@ -413,6 +417,7 @@ abstract interface class CoreApi {
     Map<String, String> arguments = const {},
     Map<String, String> attachments = const {},
     String language = '',
+    String systemVersion = '',
     required T Function(JsonMap answer) read,
   });
 

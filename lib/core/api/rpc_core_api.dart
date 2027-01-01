@@ -11,6 +11,7 @@ import 'core_api.dart';
 import 'core_client.dart';
 import 'dto.dart';
 import 'errors.dart';
+import 'lookup_dto.dart';
 
 JsonMap _profile(String path) => {'path': path};
 
@@ -261,7 +262,8 @@ final class RpcCoreApi implements CoreApi {
   Future<void> logoutTailnet() => _command('mesh.logout', params: _tailnet);
 
   @override
-  Future<void> loginTailnet() => _command('mesh.login', params: _tailnet);
+  Future<void> loginTailnet({MeshLoginBy by = MeshLoginBy.link}) =>
+      _command('mesh.login', params: {..._tailnet, 'by': by.name});
 
   @override
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout}) =>
@@ -654,6 +656,13 @@ final class RpcCoreApi implements CoreApi {
   Future<Object?> ruleList() => _call('rule.list', (r) => _object(r));
 
   @override
+  Future<RuleMatch> matchRule(String host, {required int port}) => _call(
+    'rule.match',
+    (r) => RuleMatch.fromJson(_object(r)),
+    params: {'host': host, 'port': port},
+  );
+
+  @override
   Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url}) => _call(
     'ruleSet.inspect',
     (r) => RuleSetInfoDto.fromJson(_object(r)),
@@ -920,6 +929,7 @@ final class RpcCoreApi implements CoreApi {
     Map<String, String> arguments = const {},
     Map<String, String> attachments = const {},
     String language = '',
+    String systemVersion = '',
     required T Function(JsonMap answer) read,
   }) async {
     final mapped = await _call(
@@ -930,6 +940,7 @@ final class RpcCoreApi implements CoreApi {
         'arguments': arguments,
         'attachments': attachments,
         'language': language,
+        'systemVersion': systemVersion,
       },
     );
     if (mapped.error case final error?) {

@@ -14,6 +14,17 @@ void main() {
     expect(mitmResourceName('https://a.test/x', [1, 2, 4]), hasLength(32));
   });
 
+  test('a system version reads the same in every language', () {
+    for (final reported in [
+      'Version 17.4.1 (Build 21E236)',
+      '版本 17.4.1（版号 21E236）',
+      '版本17.4.1（版號21E236）',
+    ]) {
+      expect(surgeSystemVersion(reported), 'Version 17.4.1 (Build 21E236)');
+    }
+    expect(surgeSystemVersion('unknown'), isEmpty);
+  });
+
   test('only a local module has attachments', () {
     final module = MitmModule(
       id: 1,

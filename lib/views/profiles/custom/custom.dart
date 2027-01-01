@@ -9,7 +9,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
-import 'package:fl_clash/views/config/dns.dart';
+import 'package:fl_clash/views/config/dns_profile.dart';
 import 'package:fl_clash/views/profiles/extend/added_rules.dart';
 import 'package:fl_clash/views/config/ntp.dart';
 import 'package:fl_clash/views/config/sniffer.dart';
@@ -380,7 +380,7 @@ class _Overview extends ConsumerWidget {
         appLocalizations.providers,
         CustomProvidersView(profileId),
       ),
-      (AppGlyphs.dns, 'DNS', DnsView.profile(profileId)),
+      (AppGlyphs.dns, 'DNS', ProfileDnsView(profileId)),
       (
         AppGlyphs.sliders,
         appLocalizations.more,

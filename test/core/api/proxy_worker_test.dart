@@ -26,8 +26,17 @@ GroupInfo _group(
   emptyFallback: '',
 );
 
-NodeInfo _node(String name, {String type = 'ss', String? provider}) =>
-    NodeInfo(name: name, type: type, provider: provider);
+NodeInfo _node(
+  String name, {
+  String type = 'ss',
+  String? provider,
+  String? unavailable,
+}) => NodeInfo(
+  name: name,
+  type: type,
+  provider: provider,
+  unavailable: unavailable,
+);
 
 class _ThrowingGroupsDto extends ProxyGroupsDto {
   const _ThrowingGroupsDto();
@@ -128,6 +137,37 @@ void main() {
         'Zulu',
         'Beta',
       ]);
+    },
+  );
+
+  test(
+    'carries why a node is unavailable from the listing to its Proxy',
+    () async {
+      final dto = ProxyGroupsDto.fromJson({
+        'order': ['G'],
+        'groups': [
+          {
+            'name': 'G',
+            'type': 'Selector',
+            'now': 'a',
+            'all': ['a', 'b'],
+            'testUrl': '',
+            'hidden': false,
+            'icon': '',
+            'emptyFallback': '',
+          },
+        ],
+        'nodes': [
+          {'name': 'a', 'type': 'ss', 'unavailable': 'no such plugin'},
+          {'name': 'b', 'type': 'ss'},
+        ],
+      });
+      worker.apply(ProxiesReset(dto));
+
+      final group = (await _build(worker))!.single;
+
+      expect(group.all.first.unavailable, 'no such plugin');
+      expect(group.all.last.unavailable, isNull);
     },
   );
 

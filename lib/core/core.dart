@@ -2,6 +2,7 @@ export 'api/connection_book.dart';
 export 'api/core_api.dart';
 export 'api/dto.dart';
 export 'api/errors.dart';
+export 'api/lookup_dto.dart';
 export 'api/mapping.dart';
 export 'api/model_api.dart';
 export 'api/proxy_book.dart';

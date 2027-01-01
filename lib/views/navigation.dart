@@ -41,6 +41,12 @@ class Navigation implements NavigationPort {
         builder: (_) => const ProfilesView(),
       ),
       NavigationItem(
+        glyph: AppGlyphs.lookup,
+        label: PageLabel.lookup,
+        builder: (_) => const LookupView(),
+        modes: [NavigationItemMode.moreFull],
+      ),
+      NavigationItem(
         glyph: AppGlyphs.resources,
         label: PageLabel.resources,
         builder: (_) => const ResourcesView(),

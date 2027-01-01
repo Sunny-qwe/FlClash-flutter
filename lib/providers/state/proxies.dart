@@ -208,6 +208,28 @@ int? delay(Ref ref, {required String proxyName, String? testUrl}) {
   );
 }
 
+/// The node [proxyName] leads to if it cannot be used, null for one that can.
+@riverpod
+Proxy? unavailableNode(Ref ref, String proxyName) {
+  final node = ref.watch(
+    realSelectedProxyStateProvider(
+      proxyName,
+    ).select((state) => state.proxyName),
+  );
+  return ref.watch(
+    groupsProvider.select((groups) {
+      for (final group in groups) {
+        for (final proxy in group.all) {
+          if (proxy.name == node) {
+            return proxy.unavailable == null ? null : proxy;
+          }
+        }
+      }
+      return null;
+    }),
+  );
+}
+
 @riverpod
 DelayTestPhase? delayTestPhase(
   Ref ref, {

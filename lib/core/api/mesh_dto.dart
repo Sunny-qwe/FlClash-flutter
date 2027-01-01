@@ -1,5 +1,8 @@
 part of 'dto.dart';
 
+/// What `mesh.login` signs in with.
+enum MeshLoginBy { link, authKey }
+
 enum MeshState {
   starting,
   needsLogin,

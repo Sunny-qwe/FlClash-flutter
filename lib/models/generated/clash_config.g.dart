@@ -97,6 +97,7 @@ _Proxy _$ProxyFromJson(Map<String, dynamic> json) => _Proxy(
   type: json['type'] as String,
   now: json['now'] as String?,
   providerName: json['provider-name'] as String?,
+  unavailable: json['unavailable'] as String?,
 );
 
 Map<String, dynamic> _$ProxyToJson(_Proxy instance) => <String, dynamic>{
@@ -104,6 +105,7 @@ Map<String, dynamic> _$ProxyToJson(_Proxy instance) => <String, dynamic>{
   'type': instance.type,
   'now': instance.now,
   'provider-name': instance.providerName,
+  'unavailable': instance.unavailable,
 };
 
 _CustomProxy _$CustomProxyFromJson(Map<String, dynamic> json) => _CustomProxy(
@@ -368,6 +370,7 @@ _Dns _$DnsFromJson(Map<String, dynamic> json) => _Dns(
       ) ??
       FakeIpFilterMode.blacklist,
   fakeIpTtl: (json['fake-ip-ttl'] as num?)?.toInt() ?? 1,
+  fakeIpDisableMapping: json['fake-ip-disable-mapping'] as bool? ?? false,
   nameserverPolicy:
       (json['nameserver-policy'] as Map<String, dynamic>?)?.map(
         (k, e) => MapEntry(k, e as String),
@@ -382,7 +385,6 @@ _Dns _$DnsFromJson(Map<String, dynamic> json) => _Dns(
       (json['fallback'] as List<dynamic>?)?.map((e) => e as String).toList() ??
       const [],
   fallbackLazyQuery: json['fallback-lazy-query'] as bool? ?? false,
-  fakeIpDisableMapping: json['fake-ip-disable-mapping'] as bool? ?? false,
   proxyServerNameserver:
       (json['proxy-server-nameserver'] as List<dynamic>?)
           ?.map((e) => e as String)
@@ -426,11 +428,11 @@ Map<String, dynamic> _$DnsToJson(_Dns instance) => <String, dynamic>{
   'fake-ip-filter': instance.fakeIpFilter,
   'fake-ip-filter-mode': _$FakeIpFilterModeEnumMap[instance.fakeIpFilterMode]!,
   'fake-ip-ttl': instance.fakeIpTtl,
+  'fake-ip-disable-mapping': instance.fakeIpDisableMapping,
   'nameserver-policy': instance.nameserverPolicy,
   'nameserver': instance.nameserver,
   'fallback': instance.fallback,
   'fallback-lazy-query': instance.fallbackLazyQuery,
-  'fake-ip-disable-mapping': instance.fakeIpDisableMapping,
   'proxy-server-nameserver': instance.proxyServerNameserver,
   'proxy-server-nameserver-policy': instance.proxyServerNameserverPolicy,
   'direct-nameserver': instance.directNameserver,
@@ -624,12 +626,12 @@ const _$DnsOverrideKeyEnumMap = {
   DnsOverrideKey.fakeIpFilter: 'fake-ip-filter',
   DnsOverrideKey.fakeIpFilterMode: 'fake-ip-filter-mode',
   DnsOverrideKey.fakeIpTtl: 'fake-ip-ttl',
+  DnsOverrideKey.fakeIpDisableMapping: 'fake-ip-disable-mapping',
   DnsOverrideKey.defaultNameserver: 'default-nameserver',
   DnsOverrideKey.nameserverPolicy: 'nameserver-policy',
   DnsOverrideKey.nameserver: 'nameserver',
   DnsOverrideKey.fallback: 'fallback',
   DnsOverrideKey.fallbackLazyQuery: 'fallback-lazy-query',
-  DnsOverrideKey.fakeIpDisableMapping: 'fake-ip-disable-mapping',
   DnsOverrideKey.proxyServerNameserver: 'proxy-server-nameserver',
   DnsOverrideKey.proxyServerNameserverPolicy: 'proxy-server-nameserver-policy',
   DnsOverrideKey.directNameserver: 'direct-nameserver',

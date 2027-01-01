@@ -554,6 +554,7 @@ enum PageLabel {
   requests,
   resources,
   dns,
+  lookup,
 }
 
 enum RuleAction {

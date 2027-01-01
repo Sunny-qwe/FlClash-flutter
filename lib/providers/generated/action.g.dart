@@ -142,7 +142,7 @@ final class SetupActionProvider extends $NotifierProvider<SetupAction, void> {
   }
 }
 
-String _$setupActionHash() => r'fd7629f128e60601fc9cadae1541d0327c08198c';
+String _$setupActionHash() => r'6f163046967e1a7cb4018ace3f6656d764f8dda7';
 
 abstract class _$SetupAction extends $Notifier<void> {
   void build();
@@ -501,7 +501,7 @@ final class ProfilesActionProvider
   }
 }
 
-String _$profilesActionHash() => r'49d601b45e4a7a9aa642e13c969cb900195eead0';
+String _$profilesActionHash() => r'dd009a502a8d03996b5fa13a5aa13034a9801cb2';
 
 abstract class _$ProfilesAction extends $Notifier<void> {
   void build();
@@ -605,7 +605,7 @@ final class MitmModulesActionProvider
   }
 }
 
-String _$mitmModulesActionHash() => r'4e89ead52dd0c7b8ce5c50b071d003bb5f4b1627';
+String _$mitmModulesActionHash() => r'f8b52b2c2e8a8a4711cfba9391f1bf2756e1bb4f';
 
 abstract class _$MitmModulesAction extends $Notifier<void> {
   void build();

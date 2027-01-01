@@ -55,6 +55,9 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
     final phase = ref.watch(tailnetPhaseProvider);
     final status = ref.watch(tailnetStatusProvider).current;
     final signingIn = ref.watch(tailnetSignInProvider);
+    final hasAuthKey = ref.watch(
+      tailscaleSettingProvider.select((s) => s.authKey.isNotEmpty),
+    );
     final exitBusy = ref.watch(tailnetExitProvider);
     final configuredExit = ref.watch(
       tailscaleSettingProvider.select((s) => s.exitNode),
@@ -87,17 +90,31 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
                   ].join('\n'),
                 ),
               ),
-              if (phase == TailnetPhase.needsLogin)
+              if (phase == TailnetPhase.needsLogin) ...[
                 ListItem(
-                  title: Text(
-                    signingIn ? l.tailnetSignInPending : l.tailnetLogin,
-                  ),
-                  onTap: signingIn
+                  title: Text(switch (signingIn) {
+                    MeshLoginBy.link => l.tailnetSignInPending,
+                    MeshLoginBy.authKey => l.connecting,
+                    null => l.tailnetLogin,
+                  }),
+                  onTap: signingIn != null
                       ? null
                       : () => unawaited(
                           ref.read(tailnetSignInProvider.notifier).signIn(),
                         ),
                 ),
+                if (hasAuthKey)
+                  ListItem(
+                    title: Text(l.tailnetSignInWithKey),
+                    onTap: signingIn != null
+                        ? null
+                        : () => unawaited(
+                            ref
+                                .read(tailnetSignInProvider.notifier)
+                                .signIn(MeshLoginBy.authKey),
+                          ),
+                  ),
+              ],
               if (status != null &&
                   status.state == MeshState.running &&
                   exitPeers.isNotEmpty)

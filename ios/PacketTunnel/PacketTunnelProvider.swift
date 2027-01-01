@@ -2129,7 +2129,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
-        completionHandler()
+        // Ask the core to close idle connections before the device
+        // sleeps (upstream does the same), but never hold the system
+        // past a second: whichever of the request and the fallback
+        // timer lands first answers, exactly once.
+        let finishLock = NSLock()
+        var finished = false
+        let finish = {
+            finishLock.lock()
+            let shouldFinish = !finished
+            finished = true
+            finishLock.unlock()
+            if shouldFinish {
+                completionHandler()
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            finish()
+        }
+        coreQueue.async {
+            guard self.session != 0, !self.isStopping else {
+                finish()
+                return
+            }
+            Task {
+                do {
+                    _ = try await self.sendCoreRequest(
+                        method: "network.closeIdle", params: [:], timeoutSeconds: 1)
+                } catch {
+                    Self.log.error(
+                        "sleep network.closeIdle failed: \(error, privacy: .public)")
+                }
+                finish()
+            }
+        }
     }
 
     override func wake() {

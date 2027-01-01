@@ -275,6 +275,44 @@ void main() {
       expect(names.indexOf('proxy-b'), lessThan(names.indexOf('proxy-a')));
     });
 
+    test('delay sort puts an unavailable node, and a group that picked '
+        'it, with the timed-out ones', () {
+      const bad = Proxy(name: 'bad', type: 'ss', unavailable: 'why');
+      const main = Group(
+        name: 'main',
+        type: GroupType.Selector,
+        all: [
+          bad,
+          Proxy(name: 'picks-bad', type: 'Selector'),
+          Proxy(name: 'timeout', type: 'ss'),
+          Proxy(name: 'untested', type: 'ss'),
+          Proxy(name: 'fast', type: 'ss'),
+        ],
+      );
+      const picksBad = Group(
+        name: 'picks-bad',
+        type: GroupType.Selector,
+        now: 'bad',
+        all: [bad],
+      );
+      final result = computeSort(
+        groups: const [main, picksBad],
+        sortType: ProxiesSortType.delay,
+        delayMap: const {
+          'http://test.com': {'bad': 5, 'timeout': -1, 'fast': 20},
+        },
+        selectedMap: const {},
+        defaultTestUrl: 'http://test.com',
+      );
+      expect(result.first.all.map((proxy) => proxy.name), [
+        'fast',
+        'untested',
+        'bad',
+        'picks-bad',
+        'timeout',
+      ]);
+    });
+
     test('preserves group count in result', () {
       final multiGroups = [
         ...groups,
@@ -431,6 +469,39 @@ void main() {
         'PASS',
         'blocked',
       ]);
+    });
+
+    test('drops an unavailable proxy untested unless it is selected', () {
+      final groups = [
+        group.copyWith(
+          all: [
+            ...group.all,
+            const Proxy(name: 'bad', type: 'ss', unavailable: 'why'),
+          ],
+        ),
+      ];
+      for (final delayMap in <DelayMap>[
+        {},
+        {
+          defaultTestUrl: {'fast': 120, 'bad': 5},
+        },
+      ]) {
+        List<String> shown(Map<String, String> selectedMap) => [
+          for (final proxy in hide(
+            groups: groups,
+            delayMap: delayMap,
+            selectedMap: selectedMap,
+          ).single.all)
+            proxy.name,
+        ];
+        expect(shown(const {}), ['fast', 'slow', 'untested']);
+        expect(shown(const {'sel': 'bad'}), [
+          'fast',
+          'slow',
+          'untested',
+          'bad',
+        ]);
+      }
     });
 
     test("reads a group's own test url", () {

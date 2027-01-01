@@ -16,6 +16,11 @@ List<Group> computeSort({
     required Map<String, String> selectedMap,
     required String testUrl,
   }) {
+    final unavailable = {
+      for (final group in groups)
+        for (final proxy in group.all)
+          if (proxy.unavailable != null) proxy.name,
+    };
     final delayStates = {
       for (final proxy in proxies)
         proxy.name: computeProxyDelayState(
@@ -24,6 +29,7 @@ List<Group> computeSort({
           groups: groups,
           selectedMap: selectedMap,
           delayMap: delayMap,
+          unavailable: unavailable,
         ),
     };
     return List.of(proxies)
@@ -86,6 +92,10 @@ List<Group> computeHideTimeout({
       if (proxy.name == selectedName ||
           allGroups.getGroup(proxy.name) != null) {
         return true;
+      }
+      // It cannot be used at all, tested or not.
+      if (proxy.unavailable != null) {
+        return false;
       }
       final state = realStates.putIfAbsent(
         proxy.name,
@@ -150,6 +160,7 @@ DelayState computeProxyDelayState({
   required List<Group> groups,
   required Map<String, String> selectedMap,
   required DelayMap delayMap,
+  Set<String> unavailable = const {},
 }) {
   final state = computeRealSelectedProxyState(
     proxyName,
@@ -158,6 +169,8 @@ DelayState computeProxyDelayState({
   );
   final currentDelayMap =
       delayMap[state.testUrl.takeFirstValid([testUrl])] ?? {};
-  final delay = currentDelayMap[state.proxyName];
+  final delay = unavailable.contains(state.proxyName)
+      ? delayTimedOutValue
+      : currentDelayMap[state.proxyName];
   return DelayState(delay: delay ?? 0, group: state.group);
 }

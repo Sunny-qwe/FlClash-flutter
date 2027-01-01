@@ -94,6 +94,7 @@ void stubModuleReads(
       arguments: any(named: 'arguments'),
       attachments: any(named: 'attachments'),
       language: any(named: 'language'),
+      systemVersion: any(named: 'systemVersion'),
       read: any(named: 'read'),
     ),
   ).thenAnswer((invocation) {

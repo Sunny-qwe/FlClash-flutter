@@ -827,12 +827,21 @@ class NodeInfo {
   final String type;
   final String? provider;
 
-  const NodeInfo({required this.name, required this.type, this.provider});
+  /// Why it cannot be used, in the Core's words.
+  final String? unavailable;
+
+  const NodeInfo({
+    required this.name,
+    required this.type,
+    this.provider,
+    this.unavailable,
+  });
 
   factory NodeInfo.fromJson(JsonMap json) => NodeInfo(
     name: json['name'] as String,
     type: json['type'] as String,
     provider: json['provider'] as String?,
+    unavailable: json['unavailable'] as String?,
   );
 }
 

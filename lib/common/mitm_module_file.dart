@@ -32,6 +32,18 @@ String mitmResourceName(String source, List<int> bytes) {
 /// What a module's `LANGUAGE` requirement reads, as Surge gives it.
 String get mitmModuleLanguage => Platform.localeName.replaceAll('_', '-');
 
+/// What a module's `SYSTEM_VERSION` requirement reads.
+String get mitmModuleSystemVersion => Platform.isMacOS || Platform.isIOS
+    ? surgeSystemVersion(Platform.operatingSystemVersion)
+    : '';
+
+/// As `Version 17.4.1 (Build 21E236)`, Surge's form: Apple words [reported] in
+/// the app's language.
+String surgeSystemVersion(String reported) {
+  final match = RegExp(r'(\d[\d.]*)\D+(\w+)').firstMatch(reported);
+  return match == null ? '' : 'Version ${match[1]} (Build ${match[2]})';
+}
+
 const maxMitmResourceSize = 16 << 20;
 
 bool isMitmResourceUrl(String text) =>

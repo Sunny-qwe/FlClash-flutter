@@ -2533,6 +2533,92 @@ final class DelayFamily extends $Family
   String toString() => r'delayProvider';
 }
 
+/// The node [proxyName] leads to if it cannot be used, null for one that can.
+
+@ProviderFor(unavailableNode)
+final unavailableNodeProvider = UnavailableNodeFamily._();
+
+/// The node [proxyName] leads to if it cannot be used, null for one that can.
+
+final class UnavailableNodeProvider
+    extends $FunctionalProvider<Proxy?, Proxy?, Proxy?>
+    with $Provider<Proxy?> {
+  /// The node [proxyName] leads to if it cannot be used, null for one that can.
+  UnavailableNodeProvider._({
+    required UnavailableNodeFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'unavailableNodeProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$unavailableNodeHash();
+
+  @override
+  String toString() {
+    return r'unavailableNodeProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<Proxy?> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  Proxy? create(Ref ref) {
+    final argument = this.argument as String;
+    return unavailableNode(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(Proxy? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<Proxy?>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is UnavailableNodeProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$unavailableNodeHash() => r'bd119ff1fd0be878241531f5a7294b5d8533c778';
+
+/// The node [proxyName] leads to if it cannot be used, null for one that can.
+
+final class UnavailableNodeFamily extends $Family
+    with $FunctionalFamilyOverride<Proxy?, String> {
+  UnavailableNodeFamily._()
+    : super(
+        retry: null,
+        name: r'unavailableNodeProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The node [proxyName] leads to if it cannot be used, null for one that can.
+
+  UnavailableNodeProvider call(String proxyName) =>
+      UnavailableNodeProvider._(argument: proxyName, from: this);
+
+  @override
+  String toString() => r'unavailableNodeProvider';
+}
+
 @ProviderFor(delayTestPhase)
 final delayTestPhaseProvider = DelayTestPhaseFamily._();
 
@@ -3848,7 +3934,7 @@ final class SetupStateProvider
   }
 }
 
-String _$setupStateHash() => r'b07d474cde7488ad1f80bc1a58b222902bd8822d';
+String _$setupStateHash() => r'd452c675ace31a680612051e71e155d6c2c59e13';
 
 final class SetupStateFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<SetupState>, int?> {

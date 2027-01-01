@@ -831,8 +831,8 @@ class _Metadata implements Metadata {
 @override@JsonKey() final  String specialRules;
 @override@JsonKey() final  String specialProxy;
 @override@JsonKey() final  bool mitm;
-@override@JsonKey() final  String? decryptionOutcome;
-@override@JsonKey() final  String? decryptionReason;
+@override final  String? decryptionOutcome;
+@override final  String? decryptionReason;
 
 /// Create a copy of Metadata
 /// with the given fields replaced by the non-null parameter values.

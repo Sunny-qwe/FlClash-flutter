@@ -78,12 +78,14 @@ extension ModelApi on CoreApi {
     Map<String, String> arguments = const {},
     Map<String, String> attachments = const {},
     String language = '',
+    String systemVersion = '',
     required T Function(MitmModuleRead read, MitmCheck check) map,
   }) => readMitmModule(
     text,
     arguments: arguments,
     attachments: attachments,
     language: language,
+    systemVersion: systemVersion,
     read: _moduleReader(map),
   );
 

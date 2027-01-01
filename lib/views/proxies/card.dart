@@ -303,6 +303,29 @@ class _DelayTextState extends ConsumerState<_DelayText> {
         .proxyDelayTest(widget.proxy, widget.testUrl);
   }
 
+  ({int? delay, DelayTestPhase? phase, Proxy? unavailable}) _watchState() {
+    final proxyName = widget.proxy.name;
+    final testUrl = widget.testUrl;
+    final unavailable = ref.watch(unavailableNodeProvider(proxyName));
+    if (unavailable != null) {
+      return (delay: delayTimedOutValue, phase: null, unavailable: unavailable);
+    }
+    return (
+      delay: ref.watch(delayProvider(proxyName: proxyName, testUrl: testUrl)),
+      phase: ref.watch(
+        delayTestPhaseProvider(proxyName: proxyName, testUrl: testUrl),
+      ),
+      unavailable: null,
+    );
+  }
+
+  void _explainUnavailable(Proxy node) {
+    dialogs.showAlert(
+      title: node.name,
+      message: TextSpan(text: node.unavailable),
+    );
+  }
+
   Widget _withFocusRing(BuildContext context, Widget child) {
     if (!_isFocused) {
       return child;
@@ -333,20 +356,16 @@ class _DelayTextState extends ConsumerState<_DelayText> {
   @override
   Widget build(BuildContext context) {
     final measure = globalState.measure;
-    final delay = ref.watch(
-      delayProvider(proxyName: widget.proxy.name, testUrl: widget.testUrl),
-    );
-    final phase = ref.watch(
-      delayTestPhaseProvider(
-        proxyName: widget.proxy.name,
-        testUrl: widget.testUrl,
-      ),
-    );
+    final (:delay, :phase, :unavailable) = _watchState();
+    // An unavailable node is explained, never delay-tested.
+    final onTap = unavailable != null
+        ? () => _explainUnavailable(unavailable)
+        : _handleTestCurrentDelay;
     return Actions(
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
-            _handleTestCurrentDelay();
+            onTap();
             return null;
           },
         ),
@@ -357,7 +376,29 @@ class _DelayTextState extends ConsumerState<_DelayText> {
           height: measure.textHeight(AppTextStyle.caption2),
           child: FadeBox(
             alignment: widget.alignment,
-            child: phase != null || delay == null
+            child: unavailable != null
+                ? SizedBox(
+                    height: measure.textHeight(AppTextStyle.caption2),
+                    width: measure.textHeight(AppTextStyle.caption2),
+                    child: _withFocusRing(
+                      context,
+                      HoverTooltip(
+                        message: context.appLocalizations.serviceUnavailable,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onTap,
+                          child: GlyphIcon(
+                            AppGlyphs.error,
+                            size: measure.textHeight(AppTextStyle.caption2),
+                            color: context.colorScheme.delayColor(
+                              delayTimedOutValue,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : phase != null || delay == null
                 ? SizedBox(
                     height: measure.textHeight(AppTextStyle.caption2),
                     width: measure.textHeight(AppTextStyle.caption2),
@@ -374,7 +415,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
                         message: context.appLocalizations.delayTest,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: _handleTestCurrentDelay,
+                          onTap: onTap,
                           child: GlyphIcon(
                             AppGlyphs.bolt,
                             size: measure.textHeight(AppTextStyle.caption2),
@@ -384,7 +425,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
                     }),
                   )
                 : GestureDetector(
-                    onTap: _handleTestCurrentDelay,
+                    onTap: onTap,
                     child: _withFocusRing(
                       context,
                       Text(
