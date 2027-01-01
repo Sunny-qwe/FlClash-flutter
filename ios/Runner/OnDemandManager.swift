@@ -11,13 +11,17 @@ import NetworkExtension
 /// preferences, so iOS itself auto-starts the VPN on the user's chosen
 /// networks even when the app is closed.
 ///
-/// Rule construction mirrors the Swift app exactly
+/// Rule construction starts from the Swift app's
 /// (`TunnelManager.updateOnDemandRules`, concord-ios-245,
 /// `Models/TunnelManager.swift:1359-1389`): one
 /// `NEOnDemandRuleDisconnect` per excluded SSID (`ssidMatch = [ssid]`,
-/// disconnect rules first), then a single trailing
-/// `NEOnDemandRuleConnect` for every other network. Disabled clears the
-/// rules (`onDemandRules = []`, `isOnDemandEnabled = false`) and saves.
+/// disconnect rules first), then upstream FlClash v0.9.8's
+/// per-interface rules — a Wi-Fi rule and a cellular rule
+/// (`interfaceTypeMatch` `.wiFi` / `.cellular`, disconnect when that
+/// interface is paused, connect otherwise) — then a trailing
+/// any-interface `NEOnDemandRuleConnect` for every other network.
+/// Disabled clears the rules (`onDemandRules = []`,
+/// `isOnDemandEnabled = false`) and saves.
 /// The manager must be saved for the rules to take effect; a failure
 /// surfaces to the caller as a FlutterError instead of being swallowed.
 ///
@@ -46,8 +50,10 @@ enum OnDemandManager {
 
   /// Handles `setOnDemand` on the `com.follow.clash/service` channel.
   /// Arguments: `{"enabled": Bool, "rules": [{"kind": "disconnect" |
-  /// "connect", "ssidMatch": [String]}]}`. Result: `true` when the
-  /// rules were saved, a FlutterError otherwise.
+  /// "connect", "interfaceType": "any" | "wifi" | "cellular",
+  /// "ssidMatch": [String]}]}` (`ssidMatch` only on excluded-SSID
+  /// rules). Result: `true` when the rules were saved, a FlutterError
+  /// otherwise.
   static func handleSetOnDemand(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
@@ -65,21 +71,36 @@ enum OnDemandManager {
       return
     }
     // Translate the Dart rule model into NEOnDemandRules, in order:
-    // disconnect rules first, the trailing connect rule last. An
-    // unknown kind is skipped rather than failing the whole call.
+    // excluded-SSID disconnects first, the per-interface rules next,
+    // the trailing any-interface connect last. An unknown kind is
+    // skipped rather than failing the whole call.
     var rules: [NEOnDemandRule] = []
     for spec in rawRules {
       guard let kind = spec["kind"] as? String else { continue }
+      let rule: NEOnDemandRule
       switch kind {
       case "disconnect":
-        let rule = NEOnDemandRuleDisconnect()
-        rule.ssidMatch = spec["ssidMatch"] as? [String] ?? []
-        rules.append(rule)
+        rule = NEOnDemandRuleDisconnect()
       case "connect":
-        rules.append(NEOnDemandRuleConnect())
+        rule = NEOnDemandRuleConnect()
       default:
         continue
       }
+      switch spec["interfaceType"] as? String {
+      case "wifi":
+        rule.interfaceTypeMatch = .wiFi
+      case "cellular":
+        rule.interfaceTypeMatch = .cellular
+      default:
+        rule.interfaceTypeMatch = .any
+      }
+      // Only excluded-SSID rules carry ssidMatch; leaving it nil on
+      // the interface rules matches every SSID (an empty array would
+      // match none).
+      if let ssidMatch = spec["ssidMatch"] as? [String], !ssidMatch.isEmpty {
+        rule.ssidMatch = ssidMatch
+      }
+      rules.append(rule)
     }
     loadManager { managerResult in
       switch managerResult {

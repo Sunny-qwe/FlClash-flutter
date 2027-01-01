@@ -323,6 +323,13 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
   /// `NEOnDemandRule`s for the exclude list, OFF clears them. Default
   /// OFF. No new l10n string exists for the toggle label, so it reuses
   /// the page title (`onDemand`, "按需运行").
+  ///
+  /// Below it, upstream FlClash v0.9.8's per-interface pause switches:
+  /// pause on other Wi-Fi networks (excluded SSIDs always pause), pause
+  /// on cellular. Both default OFF; changing one re-installs the rules
+  /// while On-Demand is on. No l10n strings exist for these either, so
+  /// the labels are hardcoded Chinese like the rest of this section's
+  /// fallback wording.
   Widget _buildOnDemandSwitch() {
     return generateSection(
       items: [
@@ -332,6 +339,26 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
           onChanged: (ref, value) {
             unawaited(
               ref.read(onDemandEnabledProvider.notifier).setEnabled(value),
+            );
+          },
+        ),
+        ConfigToggleItem(
+          title: (_) => '其他 Wi-Fi 暂停',
+          selector: onDemandPauseProvider.select((state) => state.wifiPause),
+          onChanged: (ref, value) {
+            unawaited(
+              ref.read(onDemandPauseProvider.notifier).setWifiPause(value),
+            );
+          },
+        ),
+        ConfigToggleItem(
+          title: (_) => '蜂窝网络暂停',
+          selector: onDemandPauseProvider.select(
+            (state) => state.cellularPause,
+          ),
+          onChanged: (ref, value) {
+            unawaited(
+              ref.read(onDemandPauseProvider.notifier).setCellularPause(value),
             );
           },
         ),

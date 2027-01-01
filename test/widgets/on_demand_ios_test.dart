@@ -71,9 +71,7 @@ void main() {
 
       container = ProviderContainer(
         overrides: [
-          excludeSSIDsProvider.overrideWith(
-            () => _TestExcludeSSIDs(ssids),
-          ),
+          excludeSSIDsProvider.overrideWith(() => _TestExcludeSSIDs(ssids)),
           locationPermissionsProvider.overrideWith(
             () => _TestLocationPermissions(permission),
           ),
@@ -89,9 +87,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: TestApp(
-            child: OnDemandView(isIOS: isIOS),
-          ),
+          child: TestApp(child: OnDemandView(isIOS: isIOS)),
         ),
       );
       await tester.pumpAndSettle();
@@ -114,18 +110,24 @@ void main() {
       messenger.setMockMethodCallHandler(appChannel, null);
     });
 
-    testWidgets('shows the enable switch only on iOS', (tester) async {
+    testWidgets('shows the enable and pause switches only on iOS', (
+      tester,
+    ) async {
       await mockPreferences({});
       await pumpView(tester, isIOS: true);
 
-      expect(find.byType(Switch), findsOneWidget);
+      expect(find.byType(Switch), findsNWidgets(3));
+      expect(find.text('其他 Wi-Fi 暂停'), findsOneWidget);
+      expect(find.text('蜂窝网络暂停'), findsOneWidget);
     });
 
-    testWidgets('no enable switch off iOS', (tester) async {
+    testWidgets('no enable or pause switches off iOS', (tester) async {
       await mockPreferences({});
       await pumpView(tester, isIOS: false);
 
       expect(find.byType(Switch), findsNothing);
+      expect(find.text('其他 Wi-Fi 暂停'), findsNothing);
+      expect(find.text('蜂窝网络暂停'), findsNothing);
     });
 
     testWidgets('the switch restores on from the persisted flag', (
@@ -134,7 +136,7 @@ void main() {
       await mockPreferences({'onDemandEnabled': true});
       await pumpView(tester);
 
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
     });
 
     testWidgets('toggling the switch installs the system rules', (
@@ -143,12 +145,12 @@ void main() {
       await mockPreferences({});
       await pumpView(tester, ssids: ['Home']);
 
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
 
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
 
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
       expect(calls, hasLength(1));
       expect(calls.single.method, 'setOnDemand');
       expect(calls.single.arguments, {
@@ -156,9 +158,41 @@ void main() {
         'rules': [
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Home'],
           },
-          {'kind': 'connect'},
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
+        ],
+      });
+    });
+
+    testWidgets('toggling a pause switch while enabled re-installs', (
+      tester,
+    ) async {
+      await mockPreferences({'onDemandEnabled': true});
+      await pumpView(tester, ssids: ['Home']);
+      calls.clear();
+
+      // Second switch is 其他 Wi-Fi 暂停.
+      await tester.tap(find.byType(Switch).at(1));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Switch>(find.byType(Switch).at(1)).value, isTrue);
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'setOnDemand');
+      expect(calls.single.arguments, {
+        'enabled': true,
+        'rules': [
+          {
+            'kind': 'disconnect',
+            'interfaceType': 'wifi',
+            'ssidMatch': ['Home'],
+          },
+          {'kind': 'disconnect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
         ],
       });
     });

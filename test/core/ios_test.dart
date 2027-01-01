@@ -301,8 +301,14 @@ void main() {
         expect(calls.single.method, 'setOnDemand');
         expect(calls.single.arguments['enabled'], isTrue);
         expect(calls.single.arguments['rules'], [
-          {'kind': 'disconnect', 'ssidMatch': ['HomeWifi']},
-          {'kind': 'connect'},
+          {
+            'kind': 'disconnect',
+            'interfaceType': 'wifi',
+            'ssidMatch': ['HomeWifi'],
+          },
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
         ]);
       });
 

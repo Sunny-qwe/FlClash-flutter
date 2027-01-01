@@ -306,9 +306,12 @@ class CoreIos extends CoreBackend {
     if (!container.read(onDemandEnabledProvider)) {
       return;
     }
+    final pause = container.read(onDemandPauseProvider);
     final rules = buildOnDemandRules(
       enabled: true,
       excludeSSIDs: container.read(excludeSSIDsProvider),
+      wifiPause: pause.wifiPause,
+      cellularPause: pause.cellularPause,
     );
     final applied = await const OnDemandRuleChannel().apply(
       enabled: true,

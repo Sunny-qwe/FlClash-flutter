@@ -23,50 +23,155 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   group('buildOnDemandRules', () {
-    test('disabled means no rules at all', () {
+    test('disabled means no rules at all, pauses or not', () {
       expect(
         buildOnDemandRules(enabled: false, excludeSSIDs: const ['Home']),
         isEmpty,
       );
-    });
-
-    test('enabled with no exclusions is a single connect rule', () {
       expect(
-        buildOnDemandRules(enabled: true, excludeSSIDs: const []),
-        [const OnDemandRuleSpec.connect()],
+        buildOnDemandRules(
+          enabled: false,
+          excludeSSIDs: const ['Home'],
+          wifiPause: true,
+          cellularPause: true,
+        ),
+        isEmpty,
       );
     });
 
     test(
-      'enabled with exclusions is one disconnect rule per SSID, then connect',
+      'enabled with no exclusions connects on Wi-Fi, cellular, then any',
       () {
-        expect(
-          buildOnDemandRules(
-            enabled: true,
-            excludeSSIDs: const ['Home', 'Office Wi-Fi'],
+        expect(buildOnDemandRules(enabled: true, excludeSSIDs: const []), [
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.wifi,
           ),
-          [
-            const OnDemandRuleSpec.disconnect(['Home']),
-            const OnDemandRuleSpec.disconnect(['Office Wi-Fi']),
-            const OnDemandRuleSpec.connect(),
-          ],
-        );
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.cellular,
+          ),
+          const OnDemandRuleSpec.connect(),
+        ]);
       },
     );
+
+    test('enabled with exclusions is one Wi-Fi disconnect per SSID first', () {
+      expect(
+        buildOnDemandRules(
+          enabled: true,
+          excludeSSIDs: const ['Home', 'Office Wi-Fi'],
+        ),
+        [
+          const OnDemandRuleSpec.disconnect(['Home']),
+          const OnDemandRuleSpec.disconnect(['Office Wi-Fi']),
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.wifi,
+          ),
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.cellular,
+          ),
+          const OnDemandRuleSpec.connect(),
+        ],
+      );
+    });
+
+    test('wifiPause disconnects other Wi-Fi, cellular still connects', () {
+      expect(
+        buildOnDemandRules(
+          enabled: true,
+          excludeSSIDs: const ['Home'],
+          wifiPause: true,
+        ),
+        [
+          const OnDemandRuleSpec.disconnect(['Home']),
+          const OnDemandRuleSpec.disconnect(
+            [],
+            interfaceType: OnDemandInterfaceType.wifi,
+          ),
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.cellular,
+          ),
+          const OnDemandRuleSpec.connect(),
+        ],
+      );
+    });
+
+    test('cellularPause disconnects cellular, Wi-Fi still connects', () {
+      expect(
+        buildOnDemandRules(
+          enabled: true,
+          excludeSSIDs: const [],
+          cellularPause: true,
+        ),
+        [
+          const OnDemandRuleSpec.connect(
+            interfaceType: OnDemandInterfaceType.wifi,
+          ),
+          const OnDemandRuleSpec.disconnect(
+            [],
+            interfaceType: OnDemandInterfaceType.cellular,
+          ),
+          const OnDemandRuleSpec.connect(),
+        ],
+      );
+    });
+
+    test('both pauses disconnect both interfaces, fallback stays', () {
+      expect(
+        buildOnDemandRules(
+          enabled: true,
+          excludeSSIDs: const ['Home'],
+          wifiPause: true,
+          cellularPause: true,
+        ),
+        [
+          const OnDemandRuleSpec.disconnect(['Home']),
+          const OnDemandRuleSpec.disconnect(
+            [],
+            interfaceType: OnDemandInterfaceType.wifi,
+          ),
+          const OnDemandRuleSpec.disconnect(
+            [],
+            interfaceType: OnDemandInterfaceType.cellular,
+          ),
+          const OnDemandRuleSpec.connect(),
+        ],
+      );
+    });
 
     test('rule specs serialize to the Runner payload', () {
       expect(
         buildOnDemandRules(
           enabled: true,
           excludeSSIDs: const ['Home'],
+          cellularPause: true,
         ).map((rule) => rule.toJson()).toList(),
         [
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Home'],
           },
-          {'kind': 'connect'},
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          // No ssidMatch key: nil matches every SSID on the Runner.
+          {'kind': 'disconnect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
         ],
+      );
+    });
+
+    test('interfaceType takes part in equality', () {
+      expect(
+        const OnDemandRuleSpec.connect(
+          interfaceType: OnDemandInterfaceType.wifi,
+        ),
+        isNot(const OnDemandRuleSpec.connect()),
+      );
+      expect(
+        const OnDemandRuleSpec.disconnect(
+          [],
+          interfaceType: OnDemandInterfaceType.cellular,
+        ).hashCode,
+        isNot(const OnDemandRuleSpec.disconnect([]).hashCode),
       );
     });
   });
@@ -80,9 +185,7 @@ void main() {
     ProviderContainer createContainer(List<String> ssids) {
       return ProviderContainer(
         overrides: [
-          excludeSSIDsProvider.overrideWith(
-            () => _TestExcludeSSIDs(ssids),
-          ),
+          excludeSSIDsProvider.overrideWith(() => _TestExcludeSSIDs(ssids)),
         ],
       );
     }
@@ -151,13 +254,17 @@ void main() {
         'rules': [
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Home'],
           },
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Office'],
           },
-          {'kind': 'connect'},
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
         ],
       });
     });
@@ -199,13 +306,17 @@ void main() {
         'rules': [
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Home'],
           },
           {
             'kind': 'disconnect',
+            'interfaceType': 'wifi',
             'ssidMatch': ['Office'],
           },
-          {'kind': 'connect'},
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
         ],
       });
     });
@@ -222,6 +333,106 @@ void main() {
           .update((_) => ['Home', 'Office']);
       await waitForCalls();
 
+      expect(calls, isEmpty);
+    });
+
+    test('restores the persisted pause switches without applying', () async {
+      await mockPreferences({
+        'onDemandEnabled': true,
+        'onDemandWifiPause': true,
+        'onDemandCellularPause': true,
+      });
+      container = createContainer(const ['Home']);
+      final notifier = container.read(onDemandEnabledProvider.notifier);
+      await notifier.restoreFuture;
+      await container.read(onDemandPauseProvider.notifier).restoreFuture;
+
+      expect(container.read(onDemandEnabledProvider), isTrue);
+      expect(container.read(onDemandPauseProvider), (
+        wifiPause: true,
+        cellularPause: true,
+      ));
+      // Restoring never (re-)applies, pause switches included: an
+      // explicit stop may have suspended the rules on purpose.
+      expect(calls, isEmpty);
+    });
+
+    test('enabling installs the persisted pause rules', () async {
+      await mockPreferences({'onDemandCellularPause': true});
+      container = createContainer(const ['Home']);
+      final notifier = container.read(onDemandEnabledProvider.notifier);
+      await notifier.restoreFuture;
+
+      await notifier.setEnabled(true);
+
+      expect(calls, hasLength(1));
+      expect(calls.single.arguments, {
+        'enabled': true,
+        'rules': [
+          {
+            'kind': 'disconnect',
+            'interfaceType': 'wifi',
+            'ssidMatch': ['Home'],
+          },
+          {'kind': 'connect', 'interfaceType': 'wifi'},
+          {'kind': 'disconnect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
+        ],
+      });
+    });
+
+    test('changing a pause switch while enabled re-applies', () async {
+      await mockPreferences({'onDemandEnabled': true});
+      container = createContainer(const ['Home']);
+      final notifier = container.read(onDemandEnabledProvider.notifier);
+      await notifier.restoreFuture;
+      expect(calls, isEmpty);
+
+      await container.read(onDemandPauseProvider.notifier).setWifiPause(true);
+      await waitForCalls();
+
+      expect(
+        (await SharedPreferences.getInstance()).getBool('onDemandWifiPause'),
+        isTrue,
+      );
+      expect(calls, hasLength(1));
+      expect(calls.single.arguments, {
+        'enabled': true,
+        'rules': [
+          {
+            'kind': 'disconnect',
+            'interfaceType': 'wifi',
+            'ssidMatch': ['Home'],
+          },
+          {'kind': 'disconnect', 'interfaceType': 'wifi'},
+          {'kind': 'connect', 'interfaceType': 'cellular'},
+          {'kind': 'connect', 'interfaceType': 'any'},
+        ],
+      });
+    });
+
+    test('changing a pause switch while disabled only persists', () async {
+      await mockPreferences({});
+      container = createContainer(const ['Home']);
+      final notifier = container.read(onDemandEnabledProvider.notifier);
+      await notifier.restoreFuture;
+      expect(container.read(onDemandEnabledProvider), isFalse);
+
+      await container
+          .read(onDemandPauseProvider.notifier)
+          .setCellularPause(true);
+      await waitForCalls();
+
+      expect(container.read(onDemandPauseProvider), (
+        wifiPause: false,
+        cellularPause: true,
+      ));
+      expect(
+        (await SharedPreferences.getInstance()).getBool(
+          'onDemandCellularPause',
+        ),
+        isTrue,
+      );
       expect(calls, isEmpty);
     });
 

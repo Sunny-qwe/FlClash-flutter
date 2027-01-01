@@ -108,6 +108,58 @@ abstract class _$BatteryOptimizationIgnored extends $StreamNotifier<bool> {
   }
 }
 
+@ProviderFor(OnDemandPause)
+final onDemandPauseProvider = OnDemandPauseProvider._();
+
+final class OnDemandPauseProvider
+    extends $NotifierProvider<OnDemandPause, OnDemandPauseState> {
+  OnDemandPauseProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'onDemandPauseProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$onDemandPauseHash();
+
+  @$internal
+  @override
+  OnDemandPause create() => OnDemandPause();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(OnDemandPauseState value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<OnDemandPauseState>(value),
+    );
+  }
+}
+
+String _$onDemandPauseHash() => r'2063afbb23c0ec34d8c817d245db6fe65ed11d1d';
+
+abstract class _$OnDemandPause extends $Notifier<OnDemandPauseState> {
+  OnDemandPauseState build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<OnDemandPauseState, OnDemandPauseState>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<OnDemandPauseState, OnDemandPauseState>,
+              OnDemandPauseState,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// The persisted On-Demand enable switch (iOS only; the switch is
 /// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
 /// (`OnDemandStore.enabled`, concord-ios-245): a fresh install never
@@ -117,7 +169,8 @@ abstract class _$BatteryOptimizationIgnored extends $StreamNotifier<bool> {
 /// below), so it is never carried by a backup and never touches the
 /// core config. The system rules themselves persist on the saved
 /// `NETunnelProviderManager`, so enabling only (re-)applies them when
-/// the switch toggles or the SSID lists change — never on launch.
+/// the switch toggles, the SSID lists change, or a pause switch
+/// changes — never on launch.
 
 @ProviderFor(OnDemandEnabled)
 final onDemandEnabledProvider = OnDemandEnabledProvider._();
@@ -131,7 +184,8 @@ final onDemandEnabledProvider = OnDemandEnabledProvider._();
 /// below), so it is never carried by a backup and never touches the
 /// core config. The system rules themselves persist on the saved
 /// `NETunnelProviderManager`, so enabling only (re-)applies them when
-/// the switch toggles or the SSID lists change — never on launch.
+/// the switch toggles, the SSID lists change, or a pause switch
+/// changes — never on launch.
 final class OnDemandEnabledProvider
     extends $NotifierProvider<OnDemandEnabled, bool> {
   /// The persisted On-Demand enable switch (iOS only; the switch is
@@ -143,7 +197,8 @@ final class OnDemandEnabledProvider
   /// below), so it is never carried by a backup and never touches the
   /// core config. The system rules themselves persist on the saved
   /// `NETunnelProviderManager`, so enabling only (re-)applies them when
-  /// the switch toggles or the SSID lists change — never on launch.
+  /// the switch toggles, the SSID lists change, or a pause switch
+  /// changes — never on launch.
   OnDemandEnabledProvider._()
     : super(
         from: null,
@@ -171,7 +226,7 @@ final class OnDemandEnabledProvider
   }
 }
 
-String _$onDemandEnabledHash() => r'f29b4fe2bbe2cc170bbff44cf1d2d197c5d5bfaa';
+String _$onDemandEnabledHash() => r'53bfb939e48dc5629c3b5f3b84d2c2b1f587947d';
 
 /// The persisted On-Demand enable switch (iOS only; the switch is
 /// rendered by `OnDemandView` on iOS). Default OFF, like the Swift app
@@ -182,7 +237,8 @@ String _$onDemandEnabledHash() => r'f29b4fe2bbe2cc170bbff44cf1d2d197c5d5bfaa';
 /// below), so it is never carried by a backup and never touches the
 /// core config. The system rules themselves persist on the saved
 /// `NETunnelProviderManager`, so enabling only (re-)applies them when
-/// the switch toggles or the SSID lists change — never on launch.
+/// the switch toggles, the SSID lists change, or a pause switch
+/// changes — never on launch.
 
 abstract class _$OnDemandEnabled extends $Notifier<bool> {
   bool build();
