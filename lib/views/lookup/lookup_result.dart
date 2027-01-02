@@ -348,16 +348,21 @@ class _UnknownRulesSheetState extends State<_UnknownRulesSheet> {
         builder: (context) => CustomScrollView(
           controller: _controller,
           slivers: [
-            SliverSections(
-              bottom: 16,
-              slivers: [
-                generateSliverSection(
-                  footer: appLocalizations.lookupUnknownTip,
-                  last: true,
-                  items: widget.rules,
-                  itemBuilder: (rule) => _buildRule(context, rule),
-                ),
-              ],
+            SliverPadding(
+              padding: context.listInsets.page(
+                top: context.sectionsTopPadding,
+                bottom: 16 + context.bottomInset,
+              ),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  generateSliverSection(
+                    footer: appLocalizations.lookupUnknownTip,
+                    last: true,
+                    items: widget.rules,
+                    itemBuilder: (rule) => _buildRule(context, rule),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

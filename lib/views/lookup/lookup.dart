@@ -326,8 +326,12 @@ class _LookupViewState extends ConsumerState<LookupView> {
         child: Builder(
           builder: (context) =>
               _statusOf(context, canLookUp) ??
-              SectionsView(
+              ListView(
                 controller: _scroll,
+                padding: context.listInsets.page(
+                  top: context.sectionsTopPadding,
+                  bottom: context.listInsets.margin + context.bottomInset,
+                ),
                 children: [
                   if (answered == null)
                     _buildRecent(context)
