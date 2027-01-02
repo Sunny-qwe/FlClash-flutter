@@ -199,7 +199,7 @@ index b2c8930c..fe3218b5 100644
  pub(super) fn certificates(f: &mut Fields<'_>) -> R<TlsOpts> {
      Ok(TlsOpts {
          skip_cert_verify: f.boolean("skip-cert-verify")?,
-@@ -184,3 +213,60 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
+@@ -184,3 +213,52 @@ pub(super) fn plain_tls(f: &mut Fields<'_>) -> R<TlsOpts> {
          ..certificates(f)?
      })
  }
@@ -208,7 +208,7 @@ index b2c8930c..fe3218b5 100644
 +mod reality_compat_tests {
 +    use serde_json::json;
 +
-+    use crate::proxy::{Capabilities, ProxyKind, ProxyParse, parse_proxy};
++    use crate::proxy::{Capabilities, ProxyKind, parse_proxy};
 +
 +    #[test]
 +    fn vless_reality_infers_tls_and_utls_fingerprint() {
@@ -226,11 +226,7 @@ index b2c8930c..fe3218b5 100644
 +            },
 +            "flow": "xtls-rprx-vision",
 +        });
-+        let ProxyParse::Ok(def) =
-+            parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap()
-+        else {
-+            panic!("expected parsed vless proxy");
-+        };
++        let def = parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap();
 +        let ProxyKind::Vless(vless) = def.kind else {
 +            panic!("expected vless kind");
 +        };
@@ -249,11 +245,7 @@ index b2c8930c..fe3218b5 100644
 +                "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 +            },
 +        });
-+        let ProxyParse::Ok(def) =
-+            parse_proxy(explicit_false.as_object().unwrap(), &Capabilities::full()).unwrap()
-+        else {
-+            panic!("expected parsed vless proxy");
-+        };
++        let def = parse_proxy(explicit_false.as_object().unwrap(), &Capabilities::full()).unwrap();
 +        let ProxyKind::Vless(vless) = def.kind else {
 +            panic!("expected vless kind");
 +        };
