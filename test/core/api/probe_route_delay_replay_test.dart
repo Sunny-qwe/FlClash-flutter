@@ -104,38 +104,6 @@ void main() {
     probe.unwatch(routedOutbound);
   });
 
-  test('delay.run without snapshot waits for data and closes on done', () async {
-    var credited = false;
-    channel.sentListener = (message) {
-      switch (message['method']) {
-        case 'core.hello':
-          channel.answerHello();
-        case 'delay.run':
-          reply('delay.open', message['id']);
-        case r'$/credit':
-          if (!credited) {
-            credited = true;
-            expect(message['params'], {'sub': 8, 'n': 4});
-            reply('delay.event');
-          }
-      }
-    };
-    final events = await api.runDelays(
-      ['node-a', 'node-b'],
-      url: 'https://www.gstatic.com/generate_204',
-      timeout: 8000,
-      concurrency: 2,
-    ).toList();
-    expect(events, hasLength(3));
-    expect((events[0] as DelayRunResult).result.value, 126);
-    expect((events[1] as DelayRunResult).result.value, -1);
-    expect(events.last, isA<DelayRunDone>());
-    expect(client.watchCount, 0);
-    expect(channel.lastCall(r'$/cancel')['params'], {
-      'id': channel.lastCall('delay.run')['id'],
-    });
-  });
-
   test('RPC error stays an error instead of decoding into an empty IP', () async {
     channel.sentListener = (message) {
       if (message['method'] == 'core.hello') channel.answerHello();

@@ -34,46 +34,18 @@ enum MitmKind {
   static MitmKind parse(Object? name) => _enum(values, name, MitmKind.other);
 }
 
-/// An empty list or an absent field lets every exchange through; a list keeps
-/// the exchanges matching any of its items. Times are Unix milliseconds.
+/// An empty `hosts` or an absent `text` only leaves its own part open: with
+/// both given, an exchange has to match both.
 @immutable
 class MitmFilter {
-  final List<MitmStatus> statuses;
-  final List<String> methods;
-  final List<MitmKind> kinds;
   final List<String> hosts;
-  final List<String> apps;
-  final bool? rewritten;
-  final int? slowMs;
   final String? text;
-  final int? from;
-  final int? to;
 
-  const MitmFilter({
-    this.statuses = const [],
-    this.methods = const [],
-    this.kinds = const [],
-    this.hosts = const [],
-    this.apps = const [],
-    this.rewritten,
-    this.slowMs,
-    this.text,
-    this.from,
-    this.to,
-  });
+  const MitmFilter({this.hosts = const [], this.text});
 
   JsonMap toJson() => {
-    if (statuses.isNotEmpty)
-      'statuses': [for (final status in statuses) status.wire],
-    if (methods.isNotEmpty) 'methods': methods,
-    if (kinds.isNotEmpty) 'kinds': [for (final kind in kinds) kind.name],
     if (hosts.isNotEmpty) 'hosts': hosts,
-    if (apps.isNotEmpty) 'apps': apps,
-    'rewritten': ?rewritten,
-    'slowMs': ?slowMs,
     'text': ?text,
-    'from': ?from,
-    'to': ?to,
   };
 }
 
@@ -168,55 +140,6 @@ class MitmExchangeSummaryDto {
       );
 }
 
-Map<K, int> _counts<K>(Object? value, K Function(String key) keyOf) => {
-  for (final MapEntry(:key, :value) in _map(value).entries)
-    keyOf(key): value as int,
-};
-
-/// Each dimension counts the matches of the rest of the filter.
-@immutable
-class MitmFacets {
-  final Map<MitmStatus, int> status;
-  final Map<String, int> method;
-  final Map<MitmKind, int> kind;
-
-  /// Keyed by process; `''` counts the exchanges of no known app.
-  final Map<String, int> app;
-
-  const MitmFacets({
-    required this.status,
-    required this.method,
-    required this.kind,
-    required this.app,
-  });
-
-  factory MitmFacets.fromJson(JsonMap json) => MitmFacets(
-    status: _counts(json['status'], MitmStatus.parse),
-    method: _counts(json['method'], (key) => key),
-    kind: _counts(json['kind'], MitmKind.parse),
-    app: _counts(json['app'], (key) => key),
-  );
-}
-
-@immutable
-class MitmRateBucket {
-  final int time;
-  final int requests;
-  final int errors;
-
-  const MitmRateBucket({
-    required this.time,
-    required this.requests,
-    required this.errors,
-  });
-
-  factory MitmRateBucket.fromJson(JsonMap json) => MitmRateBucket(
-    time: json['t'] as int,
-    requests: json['requests'] as int,
-    errors: json['errors'] as int,
-  );
-}
-
 /// One page of `mitm.query`, newest first.
 @immutable
 class MitmQueryAnswer {
@@ -240,9 +163,6 @@ class MitmQueryAnswer {
 
   /// Changed since `since` and no longer matching.
   final List<int> unmatched;
-  final MitmFacets? facets;
-  final List<MitmRateBucket>? rate;
-  final int? medianDuration;
 
   const MitmQueryAnswer({
     required this.capturing,
@@ -254,9 +174,6 @@ class MitmQueryAnswer {
     required this.exchanges,
     this.next,
     this.unmatched = const [],
-    this.facets,
-    this.rate,
-    this.medianDuration,
   });
 
   factory MitmQueryAnswer.fromJson(JsonMap json) => MitmQueryAnswer(
@@ -271,13 +188,5 @@ class MitmQueryAnswer {
     unmatched: [
       for (final id in json['unmatched'] as List? ?? const []) id as int,
     ],
-    facets: switch (_optionalMap(json['facets'])) {
-      final facets? => MitmFacets.fromJson(facets),
-      null => null,
-    },
-    rate: json['rate'] == null
-        ? null
-        : _list(json['rate'], MitmRateBucket.fromJson),
-    medianDuration: json['median-duration'] as int?,
   );
 }

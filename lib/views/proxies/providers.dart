@@ -156,19 +156,6 @@ class _ProviderItemState extends ConsumerState<ProviderItem> {
     );
   }
 
-  Future<void> _handleHealthCheckProvider(bool isZh) async {
-    await globalState.safeRun(() async {
-      await ref.read(coreHandlerProvider).api.healthCheckProvider(provider.name);
-      if (!mounted) return;
-      dialogs.showBanner(
-        isZh
-            ? '${provider.name} 健康检查已完成'
-            : '${provider.name} health check completed',
-        level: BannerLevel.success,
-      );
-    }, silence: false);
-  }
-
   Future<void> _handleInspectRuleSet(bool isZh) async {
     await globalState.safeRun(() async {
       final info = await ref
@@ -283,20 +270,6 @@ class _ProviderItemState extends ConsumerState<ProviderItem> {
           label: appLocalizations.sync,
           onPressed: () {
             _handleUpdateProvider();
-          },
-        ),
-      if (provider.type == 'Proxy')
-        PopupMenuItem(
-          glyph: AppGlyphs.speed,
-          label: Localizations.localeOf(context).languageCode == 'zh'
-              ? '健康检查测速'
-              : 'Health check',
-          onPressed: () {
-            unawaited(
-              _handleHealthCheckProvider(
-                Localizations.localeOf(context).languageCode == 'zh',
-              ),
-            );
           },
         ),
       if (provider.type == 'Rule')

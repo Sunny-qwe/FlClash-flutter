@@ -1,5 +1,7 @@
+import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter/foundation.dart';
 
+part 'lookup_dto.dart';
 part 'mesh_dto.dart';
 part 'mitm_query_dto.dart';
 part 'module_dto.dart';
@@ -427,20 +429,6 @@ class CoreRuleStats {
 }
 
 @immutable
-class CoreTailscaleStats {
-  final int goBytes;
-
-  const CoreTailscaleStats({required this.goBytes});
-
-  static CoreTailscaleStats? tryFromJson(Object? raw) {
-    final map = _optMap(raw);
-    if (map == null) return null;
-    final goBytes = _optNonNegInt(map['goBytes']);
-    return goBytes == null ? null : CoreTailscaleStats(goBytes: goBytes);
-  }
-}
-
-@immutable
 class CoreTunStats {
   final int rxPackets;
   final int rxDropped;
@@ -525,7 +513,6 @@ class CoreStats {
   final CoreDnsStats? dns;
   final CoreRuleStats? rules;
   final int? sharedIdleBytes;
-  final CoreTailscaleStats? tailscale;
   final CoreTunStats? tun;
   final CoreRuntimeStats? runtime;
 
@@ -540,7 +527,6 @@ class CoreStats {
     this.dns,
     this.rules,
     this.sharedIdleBytes,
-    this.tailscale,
     this.tun,
     this.runtime,
   });
@@ -554,7 +540,6 @@ class CoreStats {
       dns != null ||
       rules != null ||
       sharedIdleBytes != null ||
-      tailscale != null ||
       tun != null ||
       runtime != null;
 
@@ -580,7 +565,6 @@ class CoreStats {
       dns: CoreDnsStats.tryFromJson(json['dns']),
       rules: CoreRuleStats.tryFromJson(json['rules']),
       sharedIdleBytes: _optNonNegInt(json['sharedIdleBytes']),
-      tailscale: CoreTailscaleStats.tryFromJson(json['tailscale']),
       tun: CoreTunStats.tryFromJson(json['tun']),
       runtime: CoreRuntimeStats.tryFromJson(json['runtime']),
     );
@@ -844,13 +828,23 @@ class NodeInfo {
   final String name;
   final String type;
   final String? provider;
+  final String? dialerProxy;
+  final String? unavailable;
 
-  const NodeInfo({required this.name, required this.type, this.provider});
+  const NodeInfo({
+    required this.name,
+    required this.type,
+    this.provider,
+    this.dialerProxy,
+    this.unavailable,
+  });
 
   factory NodeInfo.fromJson(JsonMap json) => NodeInfo(
     name: json['name'] as String,
     type: json['type'] as String,
     provider: json['provider'] as String?,
+    dialerProxy: json['dialerProxy'] as String?,
+    unavailable: json['unavailable'] as String?,
   );
 }
 
@@ -1015,6 +1009,8 @@ class ProviderInfo {
   final String path;
   final int? updatedAt;
   final SubscriptionInfoDto? subscriptionInfo;
+  final String? loadError;
+  final bool fromModule;
 
   const ProviderInfo({
     required this.name,
@@ -1024,6 +1020,8 @@ class ProviderInfo {
     required this.path,
     this.updatedAt,
     this.subscriptionInfo,
+    this.loadError,
+    this.fromModule = false,
   });
 
   factory ProviderInfo.fromJson(JsonMap json) => ProviderInfo(
@@ -1036,6 +1034,8 @@ class ProviderInfo {
     subscriptionInfo: json['subscriptionInfo'] == null
         ? null
         : SubscriptionInfoDto.fromJson(_map(json['subscriptionInfo'])),
+    loadError: json['loadError'] as String?,
+    fromModule: json['fromModule'] as bool? ?? false,
   );
 }
 
@@ -1212,6 +1212,20 @@ class ConnectionFailureDto {
 }
 
 @immutable
+class ConnectionDecryptionDto {
+  final String outcome;
+  final String? reason;
+
+  const ConnectionDecryptionDto({required this.outcome, this.reason});
+
+  factory ConnectionDecryptionDto.fromJson(JsonMap json) =>
+      ConnectionDecryptionDto(
+        outcome: json['outcome'] as String,
+        reason: json['reason'] as String?,
+      );
+}
+
+@immutable
 class ConnectionInfo {
   final int id;
   final int start;
@@ -1239,6 +1253,7 @@ class ConnectionInfo {
   final String? specialRules;
   final String? specialProxy;
   final bool mitm;
+  final ConnectionDecryptionDto? decryption;
   final bool mitmRefused;
   final List<String> chains;
   final List<String> providerChains;
@@ -1278,6 +1293,7 @@ class ConnectionInfo {
     this.specialRules,
     this.specialProxy,
     this.mitm = false,
+    this.decryption,
     this.mitmRefused = false,
     required this.chains,
     this.providerChains = const [],
@@ -1291,57 +1307,68 @@ class ConnectionInfo {
     this.dnsQueries = const [],
   });
 
-  factory ConnectionInfo.fromJson(JsonMap json) => ConnectionInfo(
-    id: json['id'] as int,
-    start: json['start'] as int,
-    network: json['network'] as String,
-    sourceIp: json['sourceIp'] as String,
-    sourcePort: json['sourcePort'] as int,
-    destinationIp: json['destinationIp'] as String?,
-    destinationPort: json['destinationPort'] as int,
-    host: json['host'] as String?,
-    sniffHost: json['sniffHost'] as String?,
-    inboundType: json['inboundType'] as String,
-    inboundIp: json['inboundIp'] as String?,
-    inboundPort: json['inboundPort'] as int?,
-    inboundName: json['inboundName'] as String?,
-    inboundUser: json['inboundUser'] as String?,
-    dnsMode: json['dnsMode'] as String?,
-    uid: json['uid'] as int?,
-    process: json['process'] as String?,
-    processPath: json['processPath'] as String?,
-    remoteDestination: json['remoteDestination'] as String?,
-    sourceGeoIp: json['sourceGeoIp'] == null
-        ? null
-        : _strings(json['sourceGeoIp']),
-    destinationGeoIp: json['destinationGeoIp'] == null
-        ? null
-        : _strings(json['destinationGeoIp']),
-    sourceAsn: json['sourceAsn'] as String?,
-    destinationAsn: json['destinationAsn'] as String?,
-    specialRules: json['specialRules'] as String?,
-    specialProxy: json['specialProxy'] as String?,
-    mitm: json['mitm'] as bool? ?? false,
-    mitmRefused: json['mitmRefused'] as bool? ?? false,
-    chains: _strings(json['chains']),
-    providerChains: _strings(json['providerChains']),
-    rule: json['rule'] as String,
-    rulePayload: json['rulePayload'] as String? ?? '',
-    ruleIndex: json['ruleIndex'] as int?,
-    upload: json['upload'] as int,
-    download: json['download'] as int,
-    failure: switch (_optionalMap(json['failure'])) {
-      final failure? => ConnectionFailureDto.fromJson(failure),
+  factory ConnectionInfo.fromJson(JsonMap json) {
+    final decryption = switch (_optionalMap(json['decryption'])) {
+      final map? => ConnectionDecryptionDto.fromJson(map),
       null => null,
-    },
-    timing: switch (_optionalMap(json['timing'])) {
-      final timing? => ConnectionTimingDto.fromJson(timing),
-      null => null,
-    },
-    dnsQueries: [
-      for (final id in json['dnsQueries'] as List? ?? const []) id as int,
-    ],
-  );
+    };
+    return ConnectionInfo(
+      id: json['id'] as int,
+      start: json['start'] as int,
+      network: json['network'] as String,
+      sourceIp: json['sourceIp'] as String,
+      sourcePort: json['sourcePort'] as int,
+      destinationIp: json['destinationIp'] as String?,
+      destinationPort: json['destinationPort'] as int,
+      host: json['host'] as String?,
+      sniffHost: json['sniffHost'] as String?,
+      inboundType: json['inboundType'] as String,
+      inboundIp: json['inboundIp'] as String?,
+      inboundPort: json['inboundPort'] as int?,
+      inboundName: json['inboundName'] as String?,
+      inboundUser: json['inboundUser'] as String?,
+      dnsMode: json['dnsMode'] as String?,
+      uid: json['uid'] as int?,
+      process: json['process'] as String?,
+      processPath: json['processPath'] as String?,
+      remoteDestination: json['remoteDestination'] as String?,
+      sourceGeoIp: json['sourceGeoIp'] == null
+          ? null
+          : _strings(json['sourceGeoIp']),
+      destinationGeoIp: json['destinationGeoIp'] == null
+          ? null
+          : _strings(json['destinationGeoIp']),
+      sourceAsn: json['sourceAsn'] as String?,
+      destinationAsn: json['destinationAsn'] as String?,
+      specialRules: json['specialRules'] as String?,
+      specialProxy: json['specialProxy'] as String?,
+      mitm:
+          (json['mitm'] as bool? ?? false) ||
+          decryption?.outcome == 'decrypted',
+      decryption: decryption,
+      mitmRefused:
+          (json['mitmRefused'] as bool? ?? false) ||
+          decryption?.outcome == 'failed',
+      chains: _strings(json['chains']),
+      providerChains: _strings(json['providerChains']),
+      rule: json['rule'] as String,
+      rulePayload: json['rulePayload'] as String? ?? '',
+      ruleIndex: json['ruleIndex'] as int?,
+      upload: json['upload'] as int,
+      download: json['download'] as int,
+      failure: switch (_optionalMap(json['failure'])) {
+        final failure? => ConnectionFailureDto.fromJson(failure),
+        null => null,
+      },
+      timing: switch (_optionalMap(json['timing'])) {
+        final timing? => ConnectionTimingDto.fromJson(timing),
+        null => null,
+      },
+      dnsQueries: [
+        for (final id in json['dnsQueries'] as List? ?? const []) id as int,
+      ],
+    );
+  }
 }
 
 /// [accepted] is Unix milliseconds; each step is microseconds after it.

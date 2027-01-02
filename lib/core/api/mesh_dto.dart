@@ -1,5 +1,10 @@
 part of 'dto.dart';
 
+enum MeshLoginBy {
+  link,
+  authKey;
+}
+
 enum MeshState {
   starting,
   needsLogin,
@@ -14,8 +19,7 @@ enum MeshState {
 
 enum MeshPath {
   direct,
-  relay,
-  peer;
+  relay;
 
   static MeshPath parse(Object? name) => _enum(values, name, MeshPath.relay);
 }

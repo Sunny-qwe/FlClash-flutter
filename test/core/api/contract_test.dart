@@ -19,7 +19,6 @@ const _notCalledByDart = {
   'tun.stop',
   'dns.flushFakeIp',
   'dns.query',
-  'provider.healthCheck',
   'proxy.states',
   'engine.shutdown',
 };
@@ -93,21 +92,15 @@ final Map<String, _Call> _calls = {
   ),
   'config.general': (api) => api.general(),
   'config.validate': (api) => api.validateConfig('/p.yaml'),
-  'config.decrypt': (api) => api.decryptConfig('/p.yaml', 'key'),
-  'profile.inspect': (api) => api.inspectProfile('/p.yaml'),
   'proxy.groups': (api) => api.proxyGroups(),
   'proxy.watch': (api) => _first(api.watchProxies()),
   'proxy.select': (api) => api.selectProxy('g', 'p'),
   'proxy.definition': (api) => api.proxyDefinition('p'),
   'delay.test': (api) => api.testDelay('p', url: 'http://u', timeout: 1000),
-  'delay.run': (api) => api
-      .runDelays(['a', 'b'], url: 'http://u', timeout: 1000, concurrency: 4)
-      .toList(),
   'validate.proxies': (api) => api.validateProxies([
     {'name': 'a'},
   ]),
   'validate.filters': (api) => api.validateFilters(['x']),
-  'convert.subscription': (api) => api.convertSubscription('/p.yaml'),
   'convert.encodeLinks': (api) => api.encodeLinks([
     {'name': 'a'},
   ]),
@@ -118,13 +111,15 @@ final Map<String, _Call> _calls = {
   'provider.sideLoad': (api) => api.sideLoadProvider('p', 'data'),
   'ruleSet.dump': (api) => api.dumpRuleSet('/p.yaml', outputFile: '/out'),
   'rule.list': (api) => api.ruleList(),
-  'ruleSet.compile': (api) => api.compileRuleSet('r', url: 'http://u'),
+  'rule.match': (api) => api.matchRule('a.test', port: 443, network: 'tcp'),
   'ruleSet.inspect': (api) => api.inspectRuleSet('r', url: 'http://u'),
   'mesh.status': (api) => api.tailnetStatus(),
   'mesh.watch': (api) => _first(api.watchTailnet()),
-  'mesh.setExitNode': (api) => api.setExitNode('100.64.0.1'),
   'mesh.logout': (api) => api.logoutTailnet(),
-  'mesh.login': (api) => api.loginTailnet(),
+  'mesh.login': (api) async {
+    await api.loginTailnet();
+    return api.loginTailnet(by: MeshLoginBy.authKey);
+  },
   'mesh.ping': (api) =>
       api.pingPeer('100.64.0.1', timeout: const Duration(seconds: 5)),
   'usage.take': (api) => api.takeUsage(),
@@ -143,6 +138,7 @@ final Map<String, _Call> _calls = {
   'network.reset': (api) => api.resetNetwork(),
   'network.update': (api) =>
       api.updateNetwork(dnsServers: ['1.1.1.1'], interfaceChanged: true),
+  'network.closeIdle': (api) => api.closeIdleConnections(),
   'dns.clearCache': (api) => api.clearDnsCache(),
   'log.watch': (api) => _first(api.watchLogs(level: LogLevel.info)),
   'dns.watch': (api) => _first(api.watchDns()),
@@ -171,23 +167,10 @@ final Map<String, _Call> _calls = {
       api.runMitmScript('s', guard: const Duration(seconds: 5)),
   'mitm.exchanges': (api) => api.mitmExchanges(1),
   'mitm.query': (api) => api.mitmQuery(
-    filter: const MitmFilter(
-      statuses: [MitmStatus.clientError, MitmStatus.failed],
-      methods: ['GET'],
-      kinds: [MitmKind.json],
-      hosts: ['example.com'],
-      apps: [''],
-      rewritten: true,
-      slowMs: 1,
-      text: 'a',
-      from: 1,
-      to: 2,
-    ),
+    filter: const MitmFilter(hosts: ['example.com'], text: 'a'),
     before: 1,
     limit: 1,
     since: 1,
-    facets: true,
-    rateFrom: 1,
   ),
   'mitm.exchange': (api) => api.mitmExchange(1),
   'mitm.body': (api) async {

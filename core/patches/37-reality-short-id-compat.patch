@@ -1,31 +1,8 @@
-From f6eff14fe4c9597bea901e8d7a3905532de7631d Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:20 +0000
-Subject: [PATCH] patch 37-reality-short-id-compat.patch
-
----
- crates/api/src/control.rs            |  2 +-
- crates/config/src/proxy/parse/tls.rs | 59 +++++++++++++++++++++++++++-
- 2 files changed, 59 insertions(+), 2 deletions(-)
-
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 10b73d54..8879cad7 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-36";
-+const PATCHES: &str = "01-37";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/config/src/proxy/parse/tls.rs b/crates/config/src/proxy/parse/tls.rs
-index 735c6243..14c323eb 100644
+index fe3218b5..db1cc495 100644
 --- a/crates/config/src/proxy/parse/tls.rs
 +++ b/crates/config/src/proxy/parse/tls.rs
-@@ -41,7 +41,7 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+@@ -42,7 +42,7 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
      let Some(mut r) = f.sub("reality-opts")? else {
          return Ok(None);
      };
@@ -34,7 +11,7 @@ index 735c6243..14c323eb 100644
          public_key: r.req_string("public-key")?,
          short_id: r.string("short-id")?,
          support_x25519_mlkem768: r.boolean("support-x25519mlkem768")?,
-@@ -52,6 +52,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
+@@ -53,6 +53,23 @@ pub(super) fn reality_opts(f: &mut Fields<'_>) -> R<Option<RealityOpts>> {
          if key.map(|k| k.len()) != Ok(32) {
              return Err(Fail::Hard(ConfigError::new("invalid REALITY public key")));
          }
@@ -58,51 +35,3 @@ index 735c6243..14c323eb 100644
          let hex_ok = out.short_id.len().is_multiple_of(2)
              && out.short_id.len() <= 16
              && out.short_id.bytes().all(|b| b.is_ascii_hexdigit());
-@@ -268,4 +285,44 @@ mod reality_compat_tests {
-         };
-         assert!(!vless.tls.enabled);
-     }
-+
-+    #[test]
-+    fn reality_short_id_normalizes_whitespace_prefix_and_odd_hex() {
-+        for (raw_sid, expected) in [
-+            (" 0123abcd ", "0123abcd"),
-+            ("0x0123abcd", "0123abcd"),
-+            ("0Xab", "ab"),
-+            ("1234567", "01234567"),
-+            ("0", "00"),
-+            ("abc", "0abc"),
-+            ("", ""),
-+        ] {
-+            let raw = json!({
-+                "name": "sid-compat",
-+                "type": "vless",
-+                "server": "198.51.100.1",
-+                "port": 443,
-+                "uuid": "11111111-2222-3333-4444-555555555555",
-+                "servername": "dl.google.com",
-+                "client-fingerprint": "chrome",
-+                "reality-opts": {
-+                    "public-key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-+                    "short-id": raw_sid,
-+                },
-+            });
-+            let ProxyParse::Ok(def) =
-+                parse_proxy(raw.as_object().unwrap(), &Capabilities::full()).unwrap()
-+            else {
-+                panic!("expected parsed vless proxy for {raw_sid:?}");
-+            };
-+            let ProxyKind::Vless(vless) = def.kind else {
-+                panic!("expected vless kind");
-+            };
-+            assert_eq!(
-+                vless.tls.reality.unwrap().short_id,
-+                expected,
-+                "raw_sid={raw_sid:?}"
-+            );
-+        }
-+    }
- }
--- 
-2.43.0
-

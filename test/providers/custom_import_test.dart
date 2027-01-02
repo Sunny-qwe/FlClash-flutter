@@ -801,7 +801,7 @@ tun:
         () => mocks.api.readConfig(any()),
       ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
       when(
-        () => mocks.api.compileRuleSet(any(), url: any(named: 'url')),
+        () => mocks.api.inspectRuleSet(any(), url: any(named: 'url')),
       ).thenAnswer((invocation) async {
         compiledUrls.add(invocation.namedArguments[#url] as String? ?? '');
         return const RuleSetInfoDto(behavior: 'classical', format: 'text');

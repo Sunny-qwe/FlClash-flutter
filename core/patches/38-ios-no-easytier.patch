@@ -11,21 +11,8 @@ index 36810e8f..6fd815c2 100644
  concord-ffi = { workspace = true }
  concord-platform = { workspace = true }
  async-trait = { workspace = true }
-diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 8879cad7..edc696c8 100644
---- a/crates/api/src/control.rs
-+++ b/crates/api/src/control.rs
-@@ -36,7 +36,7 @@ pub use config::Reload;
- /// Update both on every core rebase or patch-set change; the pin must match
- /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
- const CORE_PIN: &str = "7305c410";
--const PATCHES: &str = "01-37";
-+const PATCHES: &str = "01-38";
- 
- /// What the process that embeds the core knows and the core cannot find out.
- #[derive(Clone, Debug, Default)]
 diff --git a/crates/engine/Cargo.toml b/crates/engine/Cargo.toml
-index 1846f00c..a38441d6 100644
+index 619210bd..7b3aed5f 100644
 --- a/crates/engine/Cargo.toml
 +++ b/crates/engine/Cargo.toml
 @@ -13,6 +13,7 @@ doctest = false
@@ -46,7 +33,7 @@ index 1846f00c..a38441d6 100644
  concord-tls = { workspace = true }
  concord-tun = { workspace = true }
 diff --git a/crates/proxy/Cargo.toml b/crates/proxy/Cargo.toml
-index 0b5fca3c..2a8d9d4b 100644
+index fe5ef2e0..dacd865d 100644
 --- a/crates/proxy/Cargo.toml
 +++ b/crates/proxy/Cargo.toml
 @@ -9,6 +9,9 @@ description = "Outbound proxy protocols for Concord"
@@ -71,10 +58,10 @@ index 0b5fca3c..2a8d9d4b 100644
  url = { workspace = true }
  serde = { workspace = true, optional = true }
 diff --git a/crates/proxy/src/build.rs b/crates/proxy/src/build.rs
-index e9e98c15..701f9598 100644
+index 4d1bdf84..c7f320fb 100644
 --- a/crates/proxy/src/build.rs
 +++ b/crates/proxy/src/build.rs
-@@ -59,6 +59,11 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
+@@ -76,7 +76,12 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
          ProxyKind::Ssh(opts) => crate::ssh::build(def, opts, ctx),
          ProxyKind::ShadowQuic(opts) => crate::shadowquic::build(def, opts, ctx),
          ProxyKind::Mieru(opts) => crate::mieru::build(def, opts, ctx),
@@ -84,13 +71,14 @@ index e9e98c15..701f9598 100644
 +        ProxyKind::EasyTier(_) => Err(BuildError::unsupported(
 +            "EasyTier nodes are not built into this core",
 +        )),
+         ProxyKind::Unavailable(why) => Ok(unavailable(&def.name, why.clone())),
      }
  }
 diff --git a/crates/proxy/src/lib.rs b/crates/proxy/src/lib.rs
-index 72910fe7..41cc6fb2 100644
+index 68ff7a61..b7e5276e 100644
 --- a/crates/proxy/src/lib.rs
 +++ b/crates/proxy/src/lib.rs
-@@ -10,6 +10,7 @@ mod ctx;
+@@ -15,6 +15,7 @@ mod ctx;
  mod dgram;
  mod direct;
  mod dns;

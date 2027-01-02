@@ -125,11 +125,10 @@ class TailnetExit extends Notifier<String?> {
     if (state != null) return;
     state = address;
     try {
-      await ref.read(coreHandlerProvider).api.setExitNode(address);
       ref
           .read(tailscaleSettingProvider.notifier)
           .update((s) => s.copyWith(exitNode: address));
-      unawaited(ref.read(setupActionProvider.notifier).updateConfigDebounce());
+      await ref.read(setupActionProvider.notifier).updateConfigDebounce();
     } catch (error) {
       dialogs.showBanner(compactError(error), level: BannerLevel.error);
     } finally {

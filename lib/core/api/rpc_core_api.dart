@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -257,14 +259,11 @@ final class RpcCoreApi implements CoreApi {
   }
 
   @override
-  Future<void> setExitNode(String exitNode) =>
-      _command('mesh.setExitNode', params: {..._tailnet, 'exitNode': exitNode});
-
-  @override
   Future<void> logoutTailnet() => _command('mesh.logout', params: _tailnet);
 
   @override
-  Future<void> loginTailnet() => _command('mesh.login', params: _tailnet);
+  Future<void> loginTailnet({MeshLoginBy by = MeshLoginBy.link}) =>
+      _command('mesh.login', params: {..._tailnet, 'by': by.name});
 
   @override
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout}) =>
@@ -380,15 +379,13 @@ final class RpcCoreApi implements CoreApi {
     String profilePath,
     String key, {
     String? outputFile,
-  }) => _call(
-    'config.decrypt',
-    (r) => TextOutput.fromJson(_object(r)),
-    params: {
-      'profile': _profile(profilePath),
-      'key': key,
-      ..._output(outputFile),
-    },
-  );
+  }) async {
+    throw const CoreMethodException(
+      code: 'unsupported',
+      message: 'config.decrypt is not supported by this core build',
+      details: {'kind': 'unsupported'},
+    );
+  }
 
   /// What [overlay] over the profile would make, assembled locally:
   /// concord 7305c410 removed `profile.preview`, so the host makes
@@ -448,11 +445,48 @@ final class RpcCoreApi implements CoreApi {
   }
 
   @override
-  Future<ProfileInspect> inspectProfile(String profilePath) => _call(
-    'profile.inspect',
-    (r) => ProfileInspect.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath)},
-  );
+  Future<ProfileInspect> inspectProfile(String profilePath) async {
+    final List<int> bytes;
+    try {
+      bytes = await File(profilePath).readAsBytes();
+    } on FileSystemException catch (error) {
+      throw CoreMethodException(
+        code: 'rejected',
+        message: 'profile cannot be read: $profilePath ($error)',
+        details: const {'kind': 'rejected'},
+      );
+    }
+    final digest = sha256.convert(bytes).toString();
+    final profile = await readProfileMap(profilePath);
+    if (profile == null) {
+      throw CoreMethodException(
+        code: 'rejected',
+        message: 'profile cannot be read: $profilePath',
+        details: const {'kind': 'rejected'},
+      );
+    }
+    final proxies = profile['proxies'];
+    final groups = profile['proxy-groups'];
+    final rules = profile['rules'] ?? profile['rule'];
+    final light = Map<String, Object?>.from(profile)
+      ..remove('proxies')
+      ..remove('proxy-groups')
+      ..remove('rules')
+      ..remove('rule')
+      ..remove('sub-rules');
+    return ProfileInspect(
+      config: light,
+      digest: digest,
+      matchRules: [
+        if (rules is List)
+          for (final rule in rules)
+            if (rule is String && rule.startsWith('MATCH,')) rule,
+      ],
+      proxies: proxies is List ? proxies.length : 0,
+      proxyGroups: groups is List ? groups.length : 0,
+      rules: rules is List ? rules.length : 0,
+    );
+  }
 
   @override
   Future<ProfileOutbounds> profileOutbounds(String profilePath) async {
@@ -538,29 +572,6 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
-  Stream<DelayRunEvent> runDelays(
-    List<String> proxies, {
-    String? url,
-    int? timeout,
-    int? concurrency,
-  }) {
-    return client
-        .watch<Object?, DelayRunEvent>(
-          'delay.run',
-          params: {
-            'proxies': proxies,
-            'url': ?url,
-            'timeout': ?timeout,
-            'concurrency': ?concurrency,
-          },
-          decodeEvent: DelayRunEvent.fromJson,
-          isLast: (event) => event is DelayRunDone,
-          maxBatchMs: 100,
-        )
-        .expand((frame) => frame.events);
-  }
-
-  @override
   Future<Map<int, String>> validateProxies(List<JsonMap> proxies) => _call(
     'validate.proxies',
     (r) => indexedIssuesOf(_object(r)),
@@ -575,11 +586,26 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
-  Future<List<JsonMap>> convertSubscription(String profilePath) => _call(
-    'convert.subscription',
-    (r) => [for (final item in _object(r)['proxies'] as List) _object(item)],
-    params: {'profile': _profile(profilePath)},
-  );
+  Future<List<JsonMap>> convertSubscription(String profilePath) async {
+    var raw = (await File(profilePath).readAsString()).trim();
+    if (raw.isEmpty) return const [];
+    if (!raw.contains('://')) {
+      try {
+        final compact = raw.replaceAll(RegExp(r'\s+'), '');
+        raw = utf8.decode(base64.decode(base64.normalize(compact)));
+      } on FormatException {
+        // Not base64; fall through and let decodeLinks inspect raw lines.
+      }
+    }
+    final lines = [
+      for (final line in LineSplitter.split(raw))
+        if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
+          line.trim(),
+    ];
+    if (lines.isEmpty) return const [];
+    final decoded = await decodeLinks(lines);
+    return [for (final batch in decoded) ...batch];
+  }
 
   @override
   Future<List<String>> encodeLinks(List<JsonMap> proxies) => _call(
@@ -619,10 +645,6 @@ final class RpcCoreApi implements CoreApi {
       _command('provider.update', params: {'name': name});
 
   @override
-  Future<void> healthCheckProvider(String name) =>
-      _command('provider.healthCheck', params: {'name': name});
-
-  @override
   Future<void> sideLoadProvider(String name, String data) =>
       _command('provider.sideLoad', params: {'name': name, 'data': data});
 
@@ -638,11 +660,12 @@ final class RpcCoreApi implements CoreApi {
   Future<Object?> ruleList() => _call('rule.list', (r) => _object(r));
 
   @override
-  Future<RuleSetInfoDto> compileRuleSet(String name, {String? url}) => _call(
-    'ruleSet.compile',
-    (r) => RuleSetInfoDto.fromJson(_object(r)),
-    params: {'name': name, 'url': ?url},
-  );
+  Future<RuleMatch> matchRule(String host, {int? port, String? network}) =>
+      _call(
+        'rule.match',
+        (r) => RuleMatch.fromJson(_object(r)),
+        params: {'host': host, 'port': ?port, 'network': ?network},
+      );
 
   @override
   Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url}) => _call(
@@ -727,6 +750,9 @@ final class RpcCoreApi implements CoreApi {
     'network.update',
     params: {'dnsServers': ?dnsServers, 'interfaceChanged': interfaceChanged},
   );
+
+  @override
+  Future<void> closeIdleConnections() => _command('network.closeIdle');
 
   @override
   Future<void> clearDnsCache() => _command('dns.clearCache');
@@ -883,8 +909,6 @@ final class RpcCoreApi implements CoreApi {
     int? before,
     int? limit,
     int? since,
-    bool facets = false,
-    int? rateFrom,
   }) => _call(
     'mitm.query',
     (r) => MitmQueryAnswer.fromJson(_object(r)),
@@ -893,8 +917,6 @@ final class RpcCoreApi implements CoreApi {
       'before': ?before,
       'limit': ?limit,
       'since': ?since,
-      if (facets) 'facets': true,
-      'rateFrom': ?rateFrom,
     },
   );
 

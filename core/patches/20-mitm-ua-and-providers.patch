@@ -1,32 +1,19 @@
-From 3c608597854acb2dc8a49a4b7e9393da6b31c94b Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:17 +0000
-Subject: [PATCH] patch 20-mitm-ua-and-providers.patch
-
----
- crates/engine/src/engine/mitm/fetch.rs        | 42 ++++++++++++--
- crates/engine/src/resources/rule_providers.rs | 57 ++++++++++++++++---
- 2 files changed, 85 insertions(+), 14 deletions(-)
-
 diff --git a/crates/engine/src/engine/mitm/fetch.rs b/crates/engine/src/engine/mitm/fetch.rs
-index 74cf9bdb..358f0009 100644
+index a75133a0..0a53df2e 100644
 --- a/crates/engine/src/engine/mitm/fetch.rs
 +++ b/crates/engine/src/engine/mitm/fetch.rs
 @@ -11,7 +11,7 @@ use concord_common::sync::lock;
  use concord_common::{ResourceKind, ResourcePhase, ResourceUpdate};
  use concord_config::mitm::modules::stored_name_of;
  use concord_config::mitm::text::shown_start;
--use concord_download::Spilled;
-+use concord_download::{FetchRequest, Spilled};
+-use concord_download::{Spilled, digest_open_stream, download_spilled};
++use concord_download::{FetchRequest, Spilled, digest_open_stream, download_spilled};
+ use concord_group::{Response, ask_unless, read_response};
  use concord_mitm::{Mitm, SectionError};
  use tokio_util::sync::CancellationToken;
- 
-@@ -19,8 +19,21 @@ use super::super::disk;
- use super::super::index::{FetchFailure, Index, managed_path, staging_dir};
- use super::{Applied, ModuleRefresh, Profile, Refetch, ResourceStore, StoreState};
- use crate::error::Failure;
-+
- use crate::resources::{digest_open_stream, download_spilled_ok, rule_set_request};
+@@ -22,6 +22,18 @@ use super::{Applied, ModuleRefresh, Refetch, ResourceStore, StoreState};
+ use crate::error::{Failure, ResourceError};
+ use crate::resources::rule_set_request;
  
 +/// Rewrite/script mirrors often return an HTML landing page to Clash User-Agents.
 +const MITM_RESOURCE_USER_AGENT: &str = "Quantumult%20X/1.4.0";
@@ -40,38 +27,29 @@ index 74cf9bdb..358f0009 100644
 +    req
 +}
 +
- type Fetched = Result<Spilled, FetchFailure>;
- 
- /// One URL's answer, numbered as its request was sent.
-@@ -219,10 +232,14 @@ impl ResourceStore {
-                 state.next_request += 1;
-                 state.next_request
-             };
--            let fetched =
--                download_spilled_ok(&*self.fetcher, rule_set_request(&url), &self.home, &staging)
--                    .await
--                    .map_err(FetchFailure::of);
-+            let fetched = download_spilled_ok(
-+                &*self.fetcher,
-+                mitm_resource_request(&url),
-+                &self.home,
-+                &staging,
-+            )
-+            .await
-+            .map_err(FetchFailure::of);
-             downloads.push(Download {
-                 url,
-                 request,
-@@ -352,6 +369,8 @@ impl ResourceStore {
-         }
-         if installed {
-             self.table.set_closed_capacity(job.mitm.capture_entries());
-+            #[cfg(target_os = "ios")]
-+            concord_platform::release_free_memory();
-         }
-         Ok(phase)
+ /// The file a URL has now.
+ struct Answer {
+     name: String,
+@@ -275,10 +287,14 @@ impl ResourceStore {
      }
-@@ -410,3 +429,16 @@ impl ResourceStore {
+ 
+     async fn download(&self, job: &RefreshJob, url: &str, held: Option<Answer>) -> Fetched {
+-        let mut request = rule_set_request(url);
+-        let agent = job.user_agent.clone();
+-        let agent = agent.map(|agent| ("User-Agent".to_owned(), agent));
+-        request.headers.extend(agent);
++        let mut request = match &job.user_agent {
++            Some(agent) => {
++                let mut req = rule_set_request(url);
++                req.headers.push(("User-Agent".to_owned(), agent.clone()));
++                req
++            }
++            None => mitm_resource_request(url),
++        };
+         if let Some(etag) = held.as_ref().and_then(|held| held.etag.as_deref()) {
+             ask_unless(etag, &mut request.headers);
+         }
+@@ -482,3 +498,16 @@ impl ResourceStore {
          });
      }
  }
@@ -89,30 +67,15 @@ index 74cf9bdb..358f0009 100644
 +    }
 +}
 diff --git a/crates/engine/src/resources/rule_providers.rs b/crates/engine/src/resources/rule_providers.rs
-index 92b819d3..649e6524 100644
+index 1e98a894..6bf63702 100644
 --- a/crates/engine/src/resources/rule_providers.rs
 +++ b/crates/engine/src/resources/rule_providers.rs
-@@ -30,8 +30,14 @@ use super::rule_cache;
- use crate::error::{ResourceError, RuleLoadError};
- use crate::route::RouteCounters;
- 
-+#[cfg(target_os = "ios")]
-+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(60);
-+#[cfg(not(target_os = "ios"))]
- const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
- 
-+#[cfg(target_os = "ios")]
-+const IOS_INITIAL_PROVIDER_CONCURRENCY: usize = 2;
-+
- type Hash = [u8; 16];
- 
- pub(crate) fn rule_set_request(url: &str) -> FetchRequest {
-@@ -293,13 +299,23 @@ impl RuleProviders {
+@@ -277,13 +277,23 @@ impl RuleProviders {
          source: Arc<Payload>,
          compiled: Option<String>,
      ) -> Result<ParsedRuleSet, RuleLoadError> {
 +        #[cfg(target_os = "ios")]
-+        let _parse_permit = {
++        let _parse_guard = {
 +            static PARSE_GATE: std::sync::OnceLock<tokio::sync::Semaphore> =
 +                std::sync::OnceLock::new();
 +            PARSE_GATE
@@ -121,9 +84,9 @@ index 92b819d3..649e6524 100644
 +                .await
 +                .ok()
 +        };
-         let behavior = provider.def.behavior.map(behavior_of);
-         let format: Option<RuleFormat> = provider.def.format;
-         let read_limit = provider.limit();
+         let behavior = provider.def.behavior;
+         let format = provider.def.format;
+         let read_limit = provider.resource.limit;
          let mrs_limit = provider.mrs_inflate_limit();
          let (env, home) = (self.env.clone(), self.home.clone());
          tokio::task::spawn_blocking(move || {
@@ -132,7 +95,7 @@ index 92b819d3..649e6524 100644
                  .with_bytes(read_limit, |bytes| {
                      let cached = compiled
                          .as_deref()
-@@ -316,7 +332,10 @@ impl RuleProviders {
+@@ -294,7 +304,10 @@ impl RuleProviders {
                      }
                  })
                  .map_err(RuleLoadError::from_io)?
@@ -144,71 +107,3 @@ index 92b819d3..649e6524 100644
          })
          .await?
      }
-@@ -611,6 +630,10 @@ impl RuleProviders {
-         tasks: &TaskTracker,
-     ) {
-         let loading = Arc::new(AtomicUsize::new(self.list.len()));
-+        #[cfg(target_os = "ios")]
-+        let initial_slots = Arc::new(tokio::sync::Semaphore::new(
-+            IOS_INITIAL_PROVIDER_CONCURRENCY,
-+        ));
-         if self.list.is_empty() {
-             self.prune_compiled();
-         }
-@@ -619,10 +642,19 @@ impl RuleProviders {
-             let stop = stop.clone();
-             let answered = answered.clone();
-             let loading = loading.clone();
-+            #[cfg(target_os = "ios")]
-+            let initial_slots = initial_slots.clone();
-             tasks.spawn(async move {
-                 tokio::select! {
-                     () = stop.cancelled() => {}
--                    () = providers.run(&provider, &answered, &loading, &stop) => {}
-+                    () = providers.run(
-+                        &provider,
-+                        &answered,
-+                        &loading,
-+                        &stop,
-+                        #[cfg(target_os = "ios")]
-+                        &initial_slots,
-+                    ) => {}
-                 }
-             });
-         }
-@@ -634,6 +666,7 @@ impl RuleProviders {
-         answered: &CancellationToken,
-         loading: &AtomicUsize,
-         stop: &CancellationToken,
-+        #[cfg(target_os = "ios")] initial_slots: &tokio::sync::Semaphore,
-     ) {
-         let watch = match (&provider.def.source, &provider.path) {
-             (RuleSource::File { .. }, Some(path)) => {
-@@ -642,12 +675,18 @@ impl RuleProviders {
-             _ => None,
-         };
-         let report = |phase| self.report(provider, phase);
--        let (stale, retry) = match first_load(self.initial(provider), answered, report).await {
--            Ok(stale) => (stale, false),
--            Err(err) => {
--                tracing::error!("initial rule provider {} error: {err}", provider.def.name);
--                let remote = matches!(provider.def.source, RuleSource::Http(_));
--                (false, remote && provider.def.interval > 0)
-+        let (stale, retry) = {
-+            // iOS: bound concurrent first loads (parse + compile) inside
-+            // the extension memory cap; the permit is held only here.
-+            #[cfg(target_os = "ios")]
-+            let _initial_permit = initial_slots.acquire().await.ok();
-+            match first_load(self.initial(provider), answered, report).await {
-+                Ok(stale) => (stale, false),
-+                Err(err) => {
-+                    tracing::error!("initial rule provider {} error: {err}", provider.def.name);
-+                    let remote = matches!(provider.def.source, RuleSource::Http(_));
-+                    (false, remote && provider.def.interval > 0)
-+                }
-             }
-         };
-         // mihomo collects garbage once every provider it waits for has tried to load.
--- 
-2.43.0
-

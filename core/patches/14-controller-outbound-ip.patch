@@ -1,39 +1,8 @@
-From 0ef356c2bdc5763bd294e9c7973d484a6d96cc79 Mon Sep 17 00:00:00 2001
-From: rebase <a@b.c>
-Date: Fri, 25 Dec 2026 03:07:16 +0000
-Subject: [PATCH] patch 14-controller-outbound-ip.patch
-
----
- Cargo.lock                        |   3 +
- crates/controller/Cargo.toml      |   3 +
- crates/controller/src/routes.rs   |  40 +++++-
- crates/controller/tests/routes.rs | 227 ++++++++++++++++++++++++++++++
- 4 files changed, 271 insertions(+), 2 deletions(-)
-
-diff --git a/Cargo.lock b/Cargo.lock
-index 42805093..abf689d8 100644
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -1092,11 +1092,14 @@ dependencies = [
-  "hyper",
-  "hyper-util",
-  "percent-encoding",
-+ "rcgen",
-+ "rustls",
-  "serde",
-  "serde_json",
-  "tempfile",
-  "time",
-  "tokio",
-+ "tokio-rustls",
-  "tokio-tungstenite",
-  "tokio-util",
-  "tracing",
 diff --git a/crates/controller/Cargo.toml b/crates/controller/Cargo.toml
-index 1468cb10..b21c75e8 100644
+index 1426d0f3..8207fdc9 100644
 --- a/crates/controller/Cargo.toml
 +++ b/crates/controller/Cargo.toml
-@@ -35,6 +35,9 @@ tracing = { workspace = true }
+@@ -36,6 +36,9 @@ tracing = { workspace = true }
  [dev-dependencies]
  concord-engine = { workspace = true }
  concord-test-support = { workspace = true }
@@ -44,17 +13,17 @@ index 1468cb10..b21c75e8 100644
  tokio = { workspace = true, features = ["full", "test-util"] }
  tokio-tungstenite = { workspace = true, features = ["connect"] }
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 6d318651..f109d821 100644
+index 1e6c73d0..6523d8b3 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -5,8 +5,8 @@ use std::time::Duration;
- use concord_api::{Control, ControlService, DelayTarget, Delivery, Origin, Reload};
+ use concord_api::{Control, ControlService, DelayTarget, Origin, Reload};
  use concord_common::Tasks;
  use concord_proto::types::{
--    ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, ProviderKind, ProxySelectParams,
--    ProxyStatesParams, ServicesParams,
-+    ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, OutboundIpParams, ProviderKind,
-+    ProxySelectParams, ProxyStatesParams, ServicesParams,
+-    ConnectionCloseParams, DnsQueryParams, Empty, ProviderKind, ProxyGroupsParams,
+-    ProxySelectParams, ProxyStatesParams, ServicesParams,
++    ConnectionCloseParams, DnsQueryParams, Empty, OutboundIpParams, ProviderKind,
++    ProxyGroupsParams, ProxySelectParams, ProxyStatesParams, ServicesParams,
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
@@ -75,7 +44,7 @@ index 6d318651..f109d821 100644
                  | ["cache", "fakeip" | "dns", "flush"]
                  | ["dns", "query"],
              ) => method_not_allowed(),
-@@ -142,6 +145,39 @@ impl Routes {
+@@ -142,6 +145,38 @@ impl Routes {
          }
      }
  
@@ -111,15 +80,14 @@ index 6d318651..f109d821 100644
 +        }
 +    }
 +
-+
      async fn catalog(&self) -> Option<Catalog> {
-         let groups = self.control.proxy_groups(Empty {}).await.ok()?;
-         let states = self
+         let groups = self
+             .control
 diff --git a/crates/controller/tests/routes.rs b/crates/controller/tests/routes.rs
-index 1b4a12a6..29c08149 100644
+index aa7084b5..365012f3 100644
 --- a/crates/controller/tests/routes.rs
 +++ b/crates/controller/tests/routes.rs
-@@ -2125,6 +2125,233 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
+@@ -2144,6 +2144,233 @@ async fn a_dashboard_reload_beside_a_profile_load_leaves_the_controller_to_the_l
      rig.served.await.unwrap();
  }
  
@@ -353,6 +321,3 @@ index 1b4a12a6..29c08149 100644
  /// Holds every request until `release` is cancelled, then answers it with what no database is.
  async fn held_server() -> (
      SocketAddr,
--- 
-2.43.0
-

@@ -106,7 +106,7 @@ void main() {
       if (reloadError case final error?) throw error;
     });
     when(
-      () => mocks.api.compileRuleSet(any(), url: any(named: 'url')),
+      () => mocks.api.inspectRuleSet(any(), url: any(named: 'url')),
     ).thenAnswer((invocation) async {
       final name = invocation.positionalArguments.single as String;
       final url = invocation.namedArguments[#url] as String? ?? '';

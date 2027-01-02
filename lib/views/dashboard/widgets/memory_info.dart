@@ -775,14 +775,6 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
         ),
       );
     }
-    if (stats.tailscale != null) {
-      componentRows.add(
-        _DetailRow(
-          label: 'Tailscale (Go)',
-          value: stats.tailscale!.goBytes.traffic.show,
-        ),
-      );
-    }
     if (componentRows.isNotEmpty) {
       sections.add(
         _DetailSection(
