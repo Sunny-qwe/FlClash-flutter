@@ -629,6 +629,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return UInt64(info.resident_size)
     }
 
+    /// Physical memory footprint (`task_vm_info.phys_footprint`), the metric
+    /// iOS Jetsam actually enforces against the ~50 MiB NetworkExtension cap
+    /// (excludes clean file-backed mmaps like GEOIP.metadb / GEOSITE.dat).
+    private func physicalFootprintBytes() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return UInt64(info.phys_footprint)
+    }
+
     /// v0.2.174 (D3): this process's CPU% over the interval
     /// since the last call (task_info user+system time delta /
     /// wall time). Nil on the first call (no baseline yet) or
@@ -2171,6 +2186,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                    method == "config.apply" || method == "config.patch" {
                     await self.maybeRestartChannelTun(after: request, mailboxNonce: mailboxNonce,
                         mailboxGeneration: mailboxGeneration, mailboxDeadline: mailboxDeadline)
+                    if method == "config.apply" {
+                        // A live config reload (e.g. module auto-update) spikes RSS while old
+                        // and new rule/MITM graphs overlap. Purge free pages right away so the
+                        // spike does not linger and trip iOS memory pressure when the user
+                        // opens an MITM-targeted app.
+                        Task { [weak self] in
+                            guard let self, self.session != 0, !self.isStopping else { return }
+                            _ = try? await self.sendCoreRequest(method: "core.releaseMemory", params: [:])
+                        }
+                    }
                 }
                 try await self.mailboxWork(mailboxNonce, mailboxGeneration, mailboxDeadline) { () }
                 completionHandler?(response)
@@ -3083,21 +3108,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         source.setEventHandler { [weak self, weak source] in
             guard let self, let source else { return }
             let event = source.data
-            let level: Int
-            if event.contains(.critical) {
-                level = 3
-            } else if event.contains(.warning) {
-                level = 2
-            } else {
-                level = 0
-            }
-            if level > 0 {
-                Self.log.error("memory pressure event (level \(level), data \(event.rawValue)); notifying core.setPressure, releasing memory, and dropping buffers")
+            let isCritical = event.contains(.critical)
+            let isWarning = event.contains(.warning)
+            if isCritical || isWarning {
                 self.logBuffer.removeAll()
                 self.dnsBuffer.removeAll()
                 self.eventBuffer.removeAll()
-                if level >= 3 {
-                    let mb = self.residentMemoryBytes().map { $0 / 1_048_576 } ?? 0
+            }
+            let footprintBefore = self.physicalFootprintBytes()
+            if isCritical || isWarning {
+                let fpMB = footprintBefore.map { $0 / 1_048_576 } ?? 0
+                Self.log.error("memory pressure event (critical=\(isCritical), warning=\(isWarning), footprintMB=\(fpMB), data=\(event.rawValue)); releasing memory and dropping buffers")
+                if isCritical {
+                    let mb = (footprintBefore ?? self.residentMemoryBytes()).map { $0 / 1_048_576 } ?? 0
                     let detail = mb > 0
                         ? "当前扩展内存约 \(mb) MB（接近 iOS 50 MB 上限），核心已自动降载保护。"
                         : "扩展内存接近 iOS 50 MB 上限，核心已自动降载保护。"
@@ -3114,20 +3137,61 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             Task { [weak self] in
                 guard let self else { return }
+                if isCritical {
+                    do {
+                        _ = try await self.sendCoreRequest(
+                            method: "core.setPressure",
+                            params: ["level": 3]
+                        )
+                    } catch {
+                        Self.log.error("core.setPressure(3) failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    do {
+                        _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:])
+                        Self.log.info("core.releaseMemory done after critical memory pressure")
+                    } catch {
+                        Self.log.error("core.releaseMemory failed after critical memory pressure: \(error.localizedDescription, privacy: .public)")
+                    }
+                    return
+                }
+                if isWarning {
+                    do {
+                        _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:])
+                        Self.log.info("core.releaseMemory done after warning memory pressure")
+                    } catch {
+                        Self.log.error("core.releaseMemory failed after warning memory pressure: \(error.localizedDescription, privacy: .public)")
+                    }
+                    // Re-check our own physical footprint after shedding caches:
+                    // only pause MITM scripts/bodies if we are still near the
+                    // ~50 MiB extension cap.
+                    let fpAfter = self.physicalFootprintBytes()
+                    let stillHigh: Bool = {
+                        if let fp = fpAfter {
+                            return fp >= 42 * 1_048_576
+                        }
+                        if let rss = self.residentMemoryBytes() {
+                            return rss >= 50 * 1_048_576
+                        }
+                        return false
+                    }()
+                    let level = stillHigh ? 2 : 0
+                    do {
+                        _ = try await self.sendCoreRequest(
+                            method: "core.setPressure",
+                            params: ["level": level]
+                        )
+                    } catch {
+                        Self.log.error("core.setPressure(\(level)) failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    return
+                }
                 do {
                     _ = try await self.sendCoreRequest(
                         method: "core.setPressure",
-                        params: ["level": level]
+                        params: ["level": 0]
                     )
                 } catch {
-                    Self.log.error("core.setPressure(\(level)) failed: \(error.localizedDescription, privacy: .public)")
-                }
-                guard level > 0 else { return }
-                do {
-                    _ = try await self.sendCoreRequest(method: "core.releaseMemory", params: [:])
-                    Self.log.info("core.releaseMemory done after memory pressure")
-                } catch {
-                    Self.log.error("core.releaseMemory failed after memory pressure: \(error.localizedDescription, privacy: .public)")
+                    Self.log.error("core.setPressure(0) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }

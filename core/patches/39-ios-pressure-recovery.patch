@@ -1,0 +1,74 @@
+diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
+index edc696c8..d345df9d 100644
+--- a/crates/api/src/control.rs
++++ b/crates/api/src/control.rs
+@@ -36,7 +36,7 @@ pub use config::Reload;
+ /// Update both on every core rebase or patch-set change; the pin must match
+ /// `core/UPSTREAM_REF` and the range the patch files in `core/patches/`.
+ const CORE_PIN: &str = "7305c410";
+-const PATCHES: &str = "01-38";
++const PATCHES: &str = "01-39";
+ 
+ /// What the process that embeds the core knows and the core cannot find out.
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/engine/src/host.rs b/crates/engine/src/host.rs
+index c93a3e21..dd813f2f 100644
+--- a/crates/engine/src/host.rs
++++ b/crates/engine/src/host.rs
+@@ -51,8 +51,12 @@ pub struct MemoryBudget {
+     pub safety_margin: NonZeroU64,
+ }
+ 
+-const IOS_MEMORY_LIMIT: NonZeroU64 = NonZeroU64::new(44 * 1024 * 1024).unwrap();
+-const IOS_SAFETY_MARGIN: NonZeroU64 = NonZeroU64::new(6 * 1024 * 1024).unwrap();
++// iOS NetworkExtension budget: 48 MiB limit with 4 MiB safety margin keeps
++// armed/mitm_memory at 40 MiB (trigger 44 MiB), giving QuickJS + burst MITM
++// scripts enough headroom without tripping false "memory is short" pauses at
++// 32 MiB while still staying below the ~50 MiB Jetsam ceiling.
++const IOS_MEMORY_LIMIT: NonZeroU64 = NonZeroU64::new(48 * 1024 * 1024).unwrap();
++const IOS_SAFETY_MARGIN: NonZeroU64 = NonZeroU64::new(4 * 1024 * 1024).unwrap();
+ const IOS_TCP_FLOWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+ const IOS_UDP_FLOWS: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
+ const IOS_TCP_RECEIVE_BUFFER: NonZeroU32 = NonZeroU32::new(256 << 10).unwrap();
+@@ -251,10 +255,10 @@ mod tests {
+         assert!(resources.memory.is_some());
+         assert_eq!(resources.mitm, ios_mitm());
+         assert!(resources.mitm.is_some());
+-        assert_eq!(resources.mitm_memory(), Some(32 << 20));
++        assert_eq!(resources.mitm_memory(), Some(40 << 20));
+         let mut smaller = resources.clone();
+         smaller.memory.as_mut().unwrap().limit = NonZeroU64::new(30 << 20).unwrap();
+-        assert_eq!(smaller.mitm_memory(), Some(18 << 20));
++        assert_eq!(smaller.mitm_memory(), Some(22 << 20));
+         let leaves = ResourceProfile {
+             tcp_flows: None,
+             udp_flows: None,
+diff --git a/crates/engine/src/oom/arbiter.rs b/crates/engine/src/oom/arbiter.rs
+index 214a23b5..acac1609 100644
+--- a/crates/engine/src/oom/arbiter.rs
++++ b/crates/engine/src/oom/arbiter.rs
+@@ -13,7 +13,12 @@ use tokio_util::sync::CancellationToken;
+ 
+ use crate::engine::{Claim, Lifecycle, MitmService};
+ 
++#[cfg(not(target_os = "ios"))]
+ const PRESSURE_HOLD: Duration = Duration::from_secs(60);
++/// iOS: system-wide memory pressure spikes when launching foreground apps; a
++/// 60 s hold starves MITM scripts for the entire app startup window.
++#[cfg(target_os = "ios")]
++const PRESSURE_HOLD: Duration = Duration::from_secs(15);
+ 
+ fn host_to_pool_pressure(level: u8) -> MemoryPressure {
+     match level {
+@@ -56,6 +61,11 @@ impl Levels {
+     /// Holds `level` until its timer, which the returned token stops, lets it go; a signal below
+     /// the level held changes nothing.
+     fn hold_host(&mut self, level: u8) -> Option<CancellationToken> {
++        #[cfg(target_os = "ios")]
++        if level == 0 {
++            self.host = None;
++            return None;
++        }
+         let level = NonZeroU8::new(level).filter(|level| level.get() >= self.host_level())?;
+         let timer = CancellationToken::new();
+         self.host = Some(HostHold {
