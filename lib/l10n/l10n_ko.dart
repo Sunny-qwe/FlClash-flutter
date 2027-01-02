@@ -4580,4 +4580,93 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => '위험';
+
+  @override
+  String get lookup => '조회';
+
+  @override
+  String get lookupHint => '도메인, IP 또는 URL';
+
+  @override
+  String get lookupIdle => '도메인 또는 IP 조회';
+
+  @override
+  String get lookupIdleTip => '일치하는 규칙, 거치는 노드, 확인된 주소를 볼 수 있습니다';
+
+  @override
+  String get lookupInvalid => '조회할 수 없음';
+
+  @override
+  String get lookupInvalidTip => '도메인, IP 또는 URL을 입력하세요';
+
+  @override
+  String get lookupJudgedBy => '판단에 사용한 주소';
+
+  @override
+  String get lookupNeedHttp => '요청 내용';
+
+  @override
+  String get lookupNeedInbound => '인바운드';
+
+  @override
+  String get lookupNeedProcess => '앱';
+
+  @override
+  String get lookupNeedScript => '스크립트 결과';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNeedSource => '출발지 기기';
+
+  @override
+  String get lookupNoAddress => '주소 없음';
+
+  @override
+  String get lookupNoRecent => '일치하는 최근 요청 없음';
+
+  @override
+  String get lookupNoRecentTip => '그대로 조회할 수 있습니다';
+
+  @override
+  String get lookupNoRule => '일치하는 규칙 없음';
+
+  @override
+  String get lookupPaste => '붙여넣고 조회';
+
+  @override
+  String get lookupPending => '조회 중';
+
+  @override
+  String get lookupRejected => '거부';
+
+  @override
+  String get lookupRuleFailed => '규칙 조회 실패';
+
+  @override
+  String get lookupRulePosition => '위치';
+
+  @override
+  String get lookupStoppedTip => '시작하면 조회할 수 있습니다';
+
+  @override
+  String lookupUnknown(num count) {
+    return '규칙 $count개가 먼저 일치할 수 있음';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return '$needs에 따라 다름';
+  }
+
+  @override
+  String get lookupUnknownRules => '먼저 일치할 수 있는 규칙';
+
+  @override
+  String get lookupUnknownTip =>
+      '이 규칙들은 앞에 있지만 실제 연결이 있어야 판단할 수 있습니다. 결과는 모두 일치하지 않는다고 보고 계산했습니다.';
+
+  @override
+  String get mitmModuleFileMissing => '모듈 파일을 찾을 수 없음';
 }

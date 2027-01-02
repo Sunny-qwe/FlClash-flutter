@@ -4769,4 +4769,100 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => 'À risque';
+
+  @override
+  String get lookup => 'Recherche';
+
+  @override
+  String get lookupHint => 'Domaine, IP ou URL';
+
+  @override
+  String get lookupIdle => 'Rechercher un domaine ou une IP';
+
+  @override
+  String get lookupIdleTip =>
+      'Voyez la règle appliquée, le proxy emprunté et les adresses obtenues';
+
+  @override
+  String get lookupInvalid => 'Recherche impossible';
+
+  @override
+  String get lookupInvalidTip => 'Saisissez un domaine, une IP ou une URL';
+
+  @override
+  String get lookupJudgedBy => 'Adresse utilisée pour décider';
+
+  @override
+  String get lookupNeedHttp => 'le contenu de la requête';
+
+  @override
+  String get lookupNeedInbound => 'l’entrée';
+
+  @override
+  String get lookupNeedProcess => 'l’application';
+
+  @override
+  String get lookupNeedScript => 'le résultat du script';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNeedSource => 'l’appareil source';
+
+  @override
+  String get lookupNoAddress => 'Aucune adresse';
+
+  @override
+  String get lookupNoRecent => 'Aucune requête récente correspondante';
+
+  @override
+  String get lookupNoRecentTip => 'Vous pouvez quand même lancer la recherche';
+
+  @override
+  String get lookupNoRule => 'Aucune règle ne correspond';
+
+  @override
+  String get lookupPaste => 'Coller et rechercher';
+
+  @override
+  String get lookupPending => 'Recherche en cours';
+
+  @override
+  String get lookupRejected => 'Rejeté';
+
+  @override
+  String get lookupRuleFailed => 'Échec de la recherche de règle';
+
+  @override
+  String get lookupRulePosition => 'Position';
+
+  @override
+  String get lookupStoppedTip => 'Démarrez-le pour lancer une recherche';
+
+  @override
+  String lookupUnknown(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count règles peuvent s’appliquer avant',
+      one: '1 règle peut s’appliquer avant',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return 'Dépend de : $needs';
+  }
+
+  @override
+  String get lookupUnknownRules => 'Règles pouvant s’appliquer avant';
+
+  @override
+  String get lookupUnknownTip =>
+      'Ces règles sont placées avant, mais seule une vraie connexion permet de les évaluer. Le résultat suppose qu’aucune ne correspond.';
+
+  @override
+  String get mitmModuleFileMissing => 'Fichier du module introuvable';
 }

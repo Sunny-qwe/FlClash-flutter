@@ -55,6 +55,9 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
     final phase = ref.watch(tailnetPhaseProvider);
     final status = ref.watch(tailnetStatusProvider).current;
     final signingIn = ref.watch(tailnetSignInProvider);
+    final hasAuthKey = ref.watch(
+      tailscaleSettingProvider.select((s) => s.authKey.isNotEmpty),
+    );
     final exitBusy = ref.watch(tailnetExitProvider);
     final configuredExit = ref.watch(
       tailscaleSettingProvider.select((s) => s.exitNode),
@@ -87,17 +90,41 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
                   ].join('\n'),
                 ),
               ),
-              if (phase == TailnetPhase.needsLogin)
+              if (phase == TailnetPhase.needsLogin) ...[
+                if (hasAuthKey)
+                  ListItem(
+                    title: Text(
+                      signingIn == MeshLoginBy.authKey
+                          ? l.tailnetSignInPending
+                          : (isZh ? '使用已保存密钥登录' : 'Sign in with auth key'),
+                    ),
+                    trailing: signingIn == MeshLoginBy.authKey
+                        ? const ActivityIndicator(size: 18)
+                        : null,
+                    onTap: signingIn != null
+                        ? null
+                        : () => unawaited(
+                            ref
+                                .read(tailnetSignInProvider.notifier)
+                                .signIn(MeshLoginBy.authKey),
+                          ),
+                  ),
                 ListItem(
                   title: Text(
-                    signingIn ? l.tailnetSignInPending : l.tailnetLogin,
+                    signingIn == MeshLoginBy.link
+                        ? l.tailnetSignInPending
+                        : l.tailnetLogin,
                   ),
-                  onTap: signingIn
+                  trailing: signingIn == MeshLoginBy.link
+                      ? const ActivityIndicator(size: 18)
+                      : null,
+                  onTap: signingIn != null
                       ? null
                       : () => unawaited(
                           ref.read(tailnetSignInProvider.notifier).signIn(),
                         ),
                 ),
+              ],
               if (status != null &&
                   status.state == MeshState.running &&
                   exitPeers.isNotEmpty)

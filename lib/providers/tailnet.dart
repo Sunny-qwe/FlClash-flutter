@@ -34,17 +34,17 @@ final tailnetStatusProvider = StreamProvider.autoDispose<MeshStatus?>((ref) {
 
 const _linkTimeout = Duration(seconds: 30);
 
-class TailnetSignIn extends Notifier<bool> {
+class TailnetSignIn extends Notifier<MeshLoginBy?> {
   @override
-  bool build() => false;
+  MeshLoginBy? build() => null;
 
-  Future<void> signIn() async {
-    if (state ||
+  Future<void> signIn([MeshLoginBy by = MeshLoginBy.link]) async {
+    if (state != null ||
         ref.read(tailnetStatusProvider).current?.state !=
             MeshState.needsLogin) {
       return;
     }
-    state = true;
+    state = by;
     final ready = Completer<String?>();
     late final ProviderSubscription<AsyncValue<MeshStatus?>> watch;
     late final Timer timeout;
@@ -53,13 +53,16 @@ class TailnetSignIn extends Notifier<bool> {
       if (watch.closed) return;
       watch.close();
       if (!ready.isCompleted) ready.complete(null);
-      if (ref.mounted) state = false;
+      if (ref.mounted) state = null;
     }
 
     watch = ref.listen(tailnetStatusProvider, (previous, next) {
       final status = next.current;
       if (status == null || status.state != MeshState.needsLogin) {
         stop();
+      } else if (by == MeshLoginBy.authKey) {
+        final error = status.loginError;
+        if (error.isNotEmpty && previous?.current?.loginError != error) stop();
       } else if (!ready.isCompleted &&
           status.login is MeshLoginReady &&
           previous?.current?.loginUrl != status.loginUrl) {
@@ -72,7 +75,7 @@ class TailnetSignIn extends Notifier<bool> {
       if (!ready.isCompleted) ready.complete(null);
     });
     try {
-      await ref.read(coreHandlerProvider).api.loginTailnet();
+      await ref.read(coreHandlerProvider).api.loginTailnet(by: by);
       final url = await ready.future;
       timeout.cancel();
       if (watch.closed ||
@@ -110,7 +113,7 @@ class TailnetSignIn extends Notifier<bool> {
   }
 }
 
-final tailnetSignInProvider = NotifierProvider<TailnetSignIn, bool>(
+final tailnetSignInProvider = NotifierProvider<TailnetSignIn, MeshLoginBy?>(
   TailnetSignIn.new,
 );
 

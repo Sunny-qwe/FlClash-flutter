@@ -4767,4 +4767,100 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => 'Riesgo';
+
+  @override
+  String get lookup => 'Consulta';
+
+  @override
+  String get lookupHint => 'Dominio, IP o URL';
+
+  @override
+  String get lookupIdle => 'Consulta un dominio o una IP';
+
+  @override
+  String get lookupIdleTip =>
+      'Mira qué regla coincide, por qué proxy pasa y qué direcciones se obtienen';
+
+  @override
+  String get lookupInvalid => 'No se puede consultar';
+
+  @override
+  String get lookupInvalidTip => 'Introduce un dominio, una IP o una URL';
+
+  @override
+  String get lookupJudgedBy => 'Dirección usada para decidir';
+
+  @override
+  String get lookupNeedHttp => 'el contenido de la solicitud';
+
+  @override
+  String get lookupNeedInbound => 'la entrada';
+
+  @override
+  String get lookupNeedProcess => 'la aplicación';
+
+  @override
+  String get lookupNeedScript => 'el resultado del script';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNeedSource => 'el dispositivo de origen';
+
+  @override
+  String get lookupNoAddress => 'Sin direcciones';
+
+  @override
+  String get lookupNoRecent => 'Ninguna solicitud reciente coincide';
+
+  @override
+  String get lookupNoRecentTip => 'Puedes consultarlo igualmente';
+
+  @override
+  String get lookupNoRule => 'Ninguna regla coincide';
+
+  @override
+  String get lookupPaste => 'Pegar y consultar';
+
+  @override
+  String get lookupPending => 'Consultando';
+
+  @override
+  String get lookupRejected => 'Rechazado';
+
+  @override
+  String get lookupRuleFailed => 'Error al consultar las reglas';
+
+  @override
+  String get lookupRulePosition => 'Posición';
+
+  @override
+  String get lookupStoppedTip => 'Inícialo para poder consultar';
+
+  @override
+  String lookupUnknown(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reglas pueden coincidir antes',
+      one: '1 regla puede coincidir antes',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return 'Depende de: $needs';
+  }
+
+  @override
+  String get lookupUnknownRules => 'Reglas que pueden coincidir antes';
+
+  @override
+  String get lookupUnknownTip =>
+      'Estas reglas están antes, pero solo una conexión real permite evaluarlas. El resultado supone que ninguna coincide.';
+
+  @override
+  String get mitmModuleFileMissing => 'No se encontró el archivo del módulo';
 }

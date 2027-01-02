@@ -207,6 +207,11 @@ class _MitmModuleRow extends ConsumerWidget {
             : [
                 if (module.isRemote) ...[
                   PopupMenuItem(
+                    glyph: AppGlyphs.eye,
+                    label: appLocalizations.preview,
+                    onPressed: () => openMitmModulePreview(context, module),
+                  ),
+                  PopupMenuItem(
                     glyph: AppGlyphs.sync,
                     label: appLocalizations.update,
                     onPressed: () => updateMitmModule(ref, module),

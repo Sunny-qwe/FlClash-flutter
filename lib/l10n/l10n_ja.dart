@@ -4502,4 +4502,93 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => '危険';
+
+  @override
+  String get lookup => '照会';
+
+  @override
+  String get lookupHint => 'ドメイン、IP または URL';
+
+  @override
+  String get lookupIdle => 'ドメインまたは IP を照会';
+
+  @override
+  String get lookupIdleTip => '一致するルール、経由するノード、解決されたアドレスを確認できます';
+
+  @override
+  String get lookupInvalid => '照会できません';
+
+  @override
+  String get lookupInvalidTip => 'ドメイン、IP または URL を入力してください';
+
+  @override
+  String get lookupJudgedBy => '判定に使ったアドレス';
+
+  @override
+  String get lookupNeedHttp => 'リクエストの内容';
+
+  @override
+  String get lookupNeedInbound => 'インバウンド';
+
+  @override
+  String get lookupNeedProcess => 'アプリ';
+
+  @override
+  String get lookupNeedScript => 'スクリプトの結果';
+
+  @override
+  String get lookupNeedSeparator => '、';
+
+  @override
+  String get lookupNeedSource => '接続元のデバイス';
+
+  @override
+  String get lookupNoAddress => 'アドレスなし';
+
+  @override
+  String get lookupNoRecent => '一致する最近のリクエストはありません';
+
+  @override
+  String get lookupNoRecentTip => 'そのまま照会できます';
+
+  @override
+  String get lookupNoRule => '一致するルールなし';
+
+  @override
+  String get lookupPaste => '貼り付けて照会';
+
+  @override
+  String get lookupPending => '照会中';
+
+  @override
+  String get lookupRejected => '拒否';
+
+  @override
+  String get lookupRuleFailed => 'ルールの照会に失敗';
+
+  @override
+  String get lookupRulePosition => '位置';
+
+  @override
+  String get lookupStoppedTip => '起動すると照会できます';
+
+  @override
+  String lookupUnknown(num count) {
+    return '$count 件のルールが先に一致する可能性があります';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return '$needsによって決まります';
+  }
+
+  @override
+  String get lookupUnknownRules => '先に一致する可能性があるルール';
+
+  @override
+  String get lookupUnknownTip =>
+      'これらのルールは前にありますが、実際の接続がないと判定できません。結果はどれも一致しないものとしています。';
+
+  @override
+  String get mitmModuleFileMissing => 'モジュールファイルが見つかりません';
 }

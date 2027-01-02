@@ -105,11 +105,6 @@ class TailscaleView extends StatelessWidget {
                 select: (s) => s.acceptRoutes,
                 update: (s, value) => s.copyWith(acceptRoutes: value),
               ),
-              _tailscaleToggle(
-                title: (l) => l.exitNodeLanAccess,
-                select: (s) => s.exitNodeAllowLanAccess,
-                update: (s, value) => s.copyWith(exitNodeAllowLanAccess: value),
-              ),
             ],
           ),
           generateSection(

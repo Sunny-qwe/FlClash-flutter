@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show File, FileSystemException;
+import 'dart:io' show File, FileSystemException, PathNotFoundException;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mitm_network.dart';
@@ -211,6 +211,28 @@ Future<void> openMitmModuleEditor(
         }
         return res == false;
       },
+    ),
+  );
+}
+
+/// Shows the text of [module] as last stored, read-only.
+void openMitmModulePreview(BuildContext context, MitmModule module) {
+  final missing = context.appLocalizations.mitmModuleFileMissing;
+  unawaited(
+    BaseNavigator.push(
+      context,
+      EditorPage(
+        title: module.name,
+        language: Language.ini,
+        load: () async {
+          try {
+            final path = join(await appPath.mitmModulesDirPath, module.fileName);
+            return await openEditorFile(path);
+          } on PathNotFoundException {
+            throw MessageException(missing);
+          }
+        },
+      ),
     ),
   );
 }

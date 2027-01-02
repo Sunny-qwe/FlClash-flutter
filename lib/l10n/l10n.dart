@@ -8297,6 +8297,174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Risky'**
   String get ipQualityRiskyShort;
+
+  /// No description provided for @lookup.
+  ///
+  /// In en, this message translates to:
+  /// **'Lookup'**
+  String get lookup;
+
+  /// No description provided for @lookupHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Domain, IP or URL'**
+  String get lookupHint;
+
+  /// No description provided for @lookupIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Look up a domain or IP'**
+  String get lookupIdle;
+
+  /// No description provided for @lookupIdleTip.
+  ///
+  /// In en, this message translates to:
+  /// **'See the rule it matches, the proxy it goes through and the addresses it resolves to'**
+  String get lookupIdleTip;
+
+  /// No description provided for @lookupInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot look this up'**
+  String get lookupInvalid;
+
+  /// No description provided for @lookupInvalidTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a domain, IP or URL'**
+  String get lookupInvalidTip;
+
+  /// No description provided for @lookupJudgedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Address judged by'**
+  String get lookupJudgedBy;
+
+  /// No description provided for @lookupNeedHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'the request content'**
+  String get lookupNeedHttp;
+
+  /// No description provided for @lookupNeedInbound.
+  ///
+  /// In en, this message translates to:
+  /// **'the inbound'**
+  String get lookupNeedInbound;
+
+  /// No description provided for @lookupNeedProcess.
+  ///
+  /// In en, this message translates to:
+  /// **'the app'**
+  String get lookupNeedProcess;
+
+  /// No description provided for @lookupNeedScript.
+  ///
+  /// In en, this message translates to:
+  /// **'the script result'**
+  String get lookupNeedScript;
+
+  /// No description provided for @lookupNeedSeparator.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get lookupNeedSeparator;
+
+  /// No description provided for @lookupNeedSource.
+  ///
+  /// In en, this message translates to:
+  /// **'the source device'**
+  String get lookupNeedSource;
+
+  /// No description provided for @lookupNoAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'No addresses'**
+  String get lookupNoAddress;
+
+  /// No description provided for @lookupNoRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching recent requests'**
+  String get lookupNoRecent;
+
+  /// No description provided for @lookupNoRecentTip.
+  ///
+  /// In en, this message translates to:
+  /// **'You can still look it up'**
+  String get lookupNoRecentTip;
+
+  /// No description provided for @lookupNoRule.
+  ///
+  /// In en, this message translates to:
+  /// **'No rule matched'**
+  String get lookupNoRule;
+
+  /// No description provided for @lookupPaste.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste and look up'**
+  String get lookupPaste;
+
+  /// No description provided for @lookupPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking up'**
+  String get lookupPending;
+
+  /// No description provided for @lookupRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Rejected'**
+  String get lookupRejected;
+
+  /// No description provided for @lookupRuleFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule lookup failed'**
+  String get lookupRuleFailed;
+
+  /// No description provided for @lookupRulePosition.
+  ///
+  /// In en, this message translates to:
+  /// **'Position'**
+  String get lookupRulePosition;
+
+  /// No description provided for @lookupStoppedTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Start it to look things up'**
+  String get lookupStoppedTip;
+
+  /// No description provided for @lookupUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 rule may match first} other{{count} rules may match first}}'**
+  String lookupUnknown(num count);
+
+  /// No description provided for @lookupUnknownNeeds.
+  ///
+  /// In en, this message translates to:
+  /// **'Depends on {needs}'**
+  String lookupUnknownNeeds(Object needs);
+
+  /// No description provided for @lookupUnknownRules.
+  ///
+  /// In en, this message translates to:
+  /// **'Rules that may match first'**
+  String get lookupUnknownRules;
+
+  /// No description provided for @lookupUnknownTip.
+  ///
+  /// In en, this message translates to:
+  /// **'These rules come earlier, but only a real connection can decide them. The result assumes none of them matches.'**
+  String get lookupUnknownTip;
+
+  /// No description provided for @mitmModuleFileMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Module file not found'**
+  String get mitmModuleFileMissing;
 }
 
 class _AppLocalizationsDelegate

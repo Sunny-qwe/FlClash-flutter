@@ -4715,4 +4715,101 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => 'Риск';
+
+  @override
+  String get lookup => 'Проверка';
+
+  @override
+  String get lookupHint => 'Домен, IP или URL';
+
+  @override
+  String get lookupIdle => 'Проверьте домен или IP';
+
+  @override
+  String get lookupIdleTip =>
+      'Узнайте, какое правило сработает, через какой прокси пойдёт соединение и какие адреса будут получены';
+
+  @override
+  String get lookupInvalid => 'Не удаётся проверить';
+
+  @override
+  String get lookupInvalidTip => 'Введите домен, IP или URL';
+
+  @override
+  String get lookupJudgedBy => 'Адрес для проверки правил';
+
+  @override
+  String get lookupNeedHttp => 'содержимое запроса';
+
+  @override
+  String get lookupNeedInbound => 'входящее подключение';
+
+  @override
+  String get lookupNeedProcess => 'приложение';
+
+  @override
+  String get lookupNeedScript => 'результат скрипта';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNeedSource => 'устройство-источник';
+
+  @override
+  String get lookupNoAddress => 'Нет адресов';
+
+  @override
+  String get lookupNoRecent => 'Нет подходящих недавних запросов';
+
+  @override
+  String get lookupNoRecentTip => 'Проверить всё равно можно';
+
+  @override
+  String get lookupNoRule => 'Ни одно правило не сработало';
+
+  @override
+  String get lookupPaste => 'Вставить и проверить';
+
+  @override
+  String get lookupPending => 'Проверка';
+
+  @override
+  String get lookupRejected => 'Отклонено';
+
+  @override
+  String get lookupRuleFailed => 'Не удалось проверить правила';
+
+  @override
+  String get lookupRulePosition => 'Позиция';
+
+  @override
+  String get lookupStoppedTip => 'Проверка доступна после запуска';
+
+  @override
+  String lookupUnknown(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count правил могут сработать раньше',
+      few: '$count правила могут сработать раньше',
+      one: '$count правило может сработать раньше',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return 'Зависит от: $needs';
+  }
+
+  @override
+  String get lookupUnknownRules => 'Правила, которые могут сработать раньше';
+
+  @override
+  String get lookupUnknownTip =>
+      'Эти правила стоят раньше, но проверить их можно только на реальном соединении. Результат предполагает, что ни одно из них не сработало.';
+
+  @override
+  String get mitmModuleFileMissing => 'Файл модуля не найден';
 }

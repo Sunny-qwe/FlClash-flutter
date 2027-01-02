@@ -554,6 +554,7 @@ enum PageLabel {
   requests,
   resources,
   dns,
+  lookup,
 }
 
 enum RuleAction {
@@ -840,6 +841,9 @@ enum RuleTarget {
   ]);
 
   static final Set<String> ruleTargets = Set.unmodifiable(ruleTargetNames);
+
+  static bool rejects(String name) =>
+      name == REJECT.value || name == REJECT_DROP.value;
 }
 
 enum ProviderKind { proxy, rule }

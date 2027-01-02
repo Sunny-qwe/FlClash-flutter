@@ -22,12 +22,33 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.flclash.ios.sunny</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>clash</string>
+				<string>clashmeta</string>
+				<string>flclash</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>FlClash 需要使用相机扫描订阅二维码。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>FlClash 需要连接您指定的局域网地址，例如局域网订阅链接、代理节点或 WebDAV 服务。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>按需连接需要读取当前 Wi-Fi 名称（SSID），以便在指定 Wi-Fi 下切换直连或断开 VPN；仅用于识别 Wi-Fi，不会上传位置信息。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>FlClash 需要读取您选择的图片以识别其中的订阅二维码。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

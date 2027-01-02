@@ -4452,4 +4452,92 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => '风险';
+
+  @override
+  String get lookup => '查询';
+
+  @override
+  String get lookupHint => '域名、IP 或网址';
+
+  @override
+  String get lookupIdle => '查询域名或 IP';
+
+  @override
+  String get lookupIdleTip => '查看它命中的规则、经过的节点和解析出的地址';
+
+  @override
+  String get lookupInvalid => '无法查询';
+
+  @override
+  String get lookupInvalidTip => '请输入域名、IP 或网址';
+
+  @override
+  String get lookupJudgedBy => '判断用的地址';
+
+  @override
+  String get lookupNeedHttp => '请求的内容';
+
+  @override
+  String get lookupNeedInbound => '从哪个入站进来';
+
+  @override
+  String get lookupNeedProcess => '是哪个应用';
+
+  @override
+  String get lookupNeedScript => '脚本的结果';
+
+  @override
+  String get lookupNeedSeparator => '、';
+
+  @override
+  String get lookupNeedSource => '来自哪台设备';
+
+  @override
+  String get lookupNoAddress => '没有地址';
+
+  @override
+  String get lookupNoRecent => '最近请求中没有匹配项';
+
+  @override
+  String get lookupNoRecentTip => '仍可直接查询';
+
+  @override
+  String get lookupNoRule => '没有命中规则';
+
+  @override
+  String get lookupPaste => '粘贴并查询';
+
+  @override
+  String get lookupPending => '正在查询';
+
+  @override
+  String get lookupRejected => '拒绝';
+
+  @override
+  String get lookupRuleFailed => '规则查询失败';
+
+  @override
+  String get lookupRulePosition => '位置';
+
+  @override
+  String get lookupStoppedTip => '启动后可以查询';
+
+  @override
+  String lookupUnknown(num count) {
+    return '$count 条规则可能先命中';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return '取决于$needs';
+  }
+
+  @override
+  String get lookupUnknownRules => '可能先命中的规则';
+
+  @override
+  String get lookupUnknownTip => '这些规则排在前面，要有真实连接才能判断。结果按都没有命中得出。';
+
+  @override
+  String get mitmModuleFileMissing => '找不到模块文件';
 }

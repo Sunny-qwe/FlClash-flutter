@@ -4718,4 +4718,100 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ipQualityRiskyShort => 'Risky';
+
+  @override
+  String get lookup => 'Lookup';
+
+  @override
+  String get lookupHint => 'Domain, IP or URL';
+
+  @override
+  String get lookupIdle => 'Look up a domain or IP';
+
+  @override
+  String get lookupIdleTip =>
+      'See the rule it matches, the proxy it goes through and the addresses it resolves to';
+
+  @override
+  String get lookupInvalid => 'Cannot look this up';
+
+  @override
+  String get lookupInvalidTip => 'Enter a domain, IP or URL';
+
+  @override
+  String get lookupJudgedBy => 'Address judged by';
+
+  @override
+  String get lookupNeedHttp => 'the request content';
+
+  @override
+  String get lookupNeedInbound => 'the inbound';
+
+  @override
+  String get lookupNeedProcess => 'the app';
+
+  @override
+  String get lookupNeedScript => 'the script result';
+
+  @override
+  String get lookupNeedSeparator => ', ';
+
+  @override
+  String get lookupNeedSource => 'the source device';
+
+  @override
+  String get lookupNoAddress => 'No addresses';
+
+  @override
+  String get lookupNoRecent => 'No matching recent requests';
+
+  @override
+  String get lookupNoRecentTip => 'You can still look it up';
+
+  @override
+  String get lookupNoRule => 'No rule matched';
+
+  @override
+  String get lookupPaste => 'Paste and look up';
+
+  @override
+  String get lookupPending => 'Looking up';
+
+  @override
+  String get lookupRejected => 'Rejected';
+
+  @override
+  String get lookupRuleFailed => 'Rule lookup failed';
+
+  @override
+  String get lookupRulePosition => 'Position';
+
+  @override
+  String get lookupStoppedTip => 'Start it to look things up';
+
+  @override
+  String lookupUnknown(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rules may match first',
+      one: '1 rule may match first',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String lookupUnknownNeeds(Object needs) {
+    return 'Depends on $needs';
+  }
+
+  @override
+  String get lookupUnknownRules => 'Rules that may match first';
+
+  @override
+  String get lookupUnknownTip =>
+      'These rules come earlier, but only a real connection can decide them. The result assumes none of them matches.';
+
+  @override
+  String get mitmModuleFileMissing => 'Module file not found';
 }

@@ -78,7 +78,7 @@ final class TailnetLiveStatus extends LiveStatus {
     final appLocalizations = context.appLocalizations;
     final action = switch (phase) {
       TailnetPhase.needsLogin => (
-        label: ref.watch(tailnetSignInProvider)
+        label: ref.watch(tailnetSignInProvider) != null
             ? appLocalizations.tailnetSignInPending
             : appLocalizations.tailnetLogin,
         onPressed: scope.effect(

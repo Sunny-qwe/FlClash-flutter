@@ -69,6 +69,7 @@ class MitmModuleView extends ConsumerWidget {
   /// A module written for Apple systems still applies, so this only warns.
   String? _systemTip(AppLocalizations appLocalizations, String? target) {
     final current = switch (true) {
+      _ when system.isIOS => 'ios',
       _ when system.isMacOS => 'mac',
       _ when system.isAndroid => 'android',
       _ when system.isWindows => 'windows',
@@ -152,7 +153,11 @@ class MitmModuleView extends ConsumerWidget {
           title: Text(appLocalizations.edit),
           onTap: () => openMitmModuleEditor(context, ref, module: module),
         ),
-      if (url != null)
+      if (url != null) ...[
+        ListItem(
+          title: Text(appLocalizations.preview),
+          onTap: () => openMitmModulePreview(context, module),
+        ),
         Consumer(
           builder: (_, ref, _) {
             final isUpdating = ref.watch(
@@ -165,6 +170,7 @@ class MitmModuleView extends ConsumerWidget {
             );
           },
         ),
+      ],
     ];
   }
 

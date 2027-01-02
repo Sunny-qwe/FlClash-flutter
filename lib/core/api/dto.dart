@@ -598,6 +598,7 @@ class DnsRecordDto {
 @immutable
 class DnsQueryResultDto {
   final int rcode;
+  final String rcodeName;
   final bool truncated;
   final List<DnsRecordDto> answers;
   final List<DnsRecordDto> authorities;
@@ -605,11 +606,22 @@ class DnsQueryResultDto {
 
   const DnsQueryResultDto({
     required this.rcode,
+    this.rcodeName = 'NOERROR',
     required this.truncated,
     required this.answers,
     required this.authorities,
     required this.additionals,
   });
+
+  static String _rcodeNameOf(int code) => switch (code) {
+    0 => 'NOERROR',
+    1 => 'FORMERR',
+    2 => 'SERVFAIL',
+    3 => 'NXDOMAIN',
+    4 => 'NOTIMP',
+    5 => 'REFUSED',
+    _ => 'RCODE$code',
+  };
 
   static List<DnsRecordDto> _records(Object? raw) {
     if (raw is! List) return const [];
@@ -620,8 +632,10 @@ class DnsQueryResultDto {
   }
 
   factory DnsQueryResultDto.fromJson(JsonMap json) {
+    final code = _optNonNegInt(json['rcode']) ?? 0;
     return DnsQueryResultDto(
-      rcode: _optNonNegInt(json['rcode']) ?? 0,
+      rcode: code,
+      rcodeName: json['rcodeName'] as String? ?? _rcodeNameOf(code),
       truncated: json['truncated'] as bool? ?? false,
       answers: _records(json['answers']),
       authorities: _records(json['authorities']),

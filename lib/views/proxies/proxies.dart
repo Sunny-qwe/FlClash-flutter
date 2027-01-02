@@ -37,10 +37,19 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
 
   List<PopupMenuItem> _buildMenuItems(
     BuildContext context,
-    ProxiesStyleProps style,
-  ) {
+    ProxiesStyleProps style, {
+    required bool mobile,
+  }) {
     final appLocalizations = context.appLocalizations;
     return [
+      if (_isTab && mobile)
+        PopupMenuItem(
+          glyph: AppGlyphs.bolt,
+          label: appLocalizations.delayTest,
+          onPressed: () {
+            _proxiesTabKey.currentState?.delayTestCurrentGroup();
+          },
+        ),
       _optionsMenuItem(
         glyph: AppGlyphs.appsList,
         label: appLocalizations.style,
@@ -166,7 +175,9 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       resizeToAvoidBottomInset: false,
       searchActions: [if (_isTab) delay ?? locate],
       iconActions: [?delay, if (_isTab && !picker) locate],
-      menuItems: picker ? const [] : _buildMenuItems(context, style),
+      menuItems: picker
+          ? const []
+          : _buildMenuItems(context, style, mobile: mobile),
       title: context.appLocalizations.proxies,
       searchState: AppBarSearchState(onSearch: _onSearch),
       body: switch (style.type) {

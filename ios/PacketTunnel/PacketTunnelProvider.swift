@@ -1994,6 +1994,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
+        if session != 0 && !isStopping {
+            Task { [weak self] in
+                if let self, self.session != 0, !self.isStopping {
+                    _ = try? await self.sendCoreRequest(
+                        method: "network.closeIdle",
+                        params: [:],
+                        timeoutSeconds: 2)
+                }
+                completionHandler()
+            }
+            return
+        }
         completionHandler()
     }
 
