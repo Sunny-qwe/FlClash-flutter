@@ -9,7 +9,7 @@ extension CodeForgeControllerEditing on CodeForgeController {
   void moveLineUp() {
     if (readOnly) return;
     final selection = this.selection;
-    final (first, last) = selectedLines;
+    final (first, last) = _selectedLines(selection);
     if (first == 0) return;
 
     final prevLine = getLineText(first - 1);
@@ -35,7 +35,7 @@ extension CodeForgeControllerEditing on CodeForgeController {
   void moveLineDown() {
     if (readOnly) return;
     final selection = this.selection;
-    final (first, last) = selectedLines;
+    final (first, last) = _selectedLines(selection);
     if (last + 1 >= lineCount) return;
 
     final nextLine = getLineText(last + 1);
@@ -159,15 +159,8 @@ extension CodeForgeControllerEditing on CodeForgeController {
     _replaceRange(sel.start, sel.end, pasted);
   }
 
-  /// The first and the last line of the selection, or the caret's. A selection
-  /// that ends at the start of a line leaves that line out.
-  (int, int) get selectedLines {
-    final TextSelection(:start, :end, :isCollapsed) = selection;
-    return (
-      getLineAtOffset(start),
-      getLineAtOffset(isCollapsed ? end : end - 1),
-    );
-  }
+  (int, int) _selectedLines(TextSelection selection) =>
+      (getLineAtOffset(selection.start), getLineAtOffset(selection.end));
 
   int _lineEndOffset(int line) =>
       line + 1 < lineCount ? getLineStartOffset(line + 1) - 1 : length;
@@ -249,12 +242,12 @@ extension CodeForgeControllerEditing on CodeForgeController {
     if (readOnly) return;
     final selection = this.selection;
     if (selection.baseOffset != selection.extentOffset) {
-      final (first, last) = selectedLines;
+      final (first, last) = _selectedLines(selection);
       final lines = getLinesRange(first, last + 1);
       final newSelection = _withEnds(
         selection,
-        selection.start + CodeForgeController.tabSize,
-        selection.end + CodeForgeController.tabSize * lines.length,
+        selection.start + tabSize,
+        selection.end + tabSize * lines.length,
       );
 
       replaceRange(
@@ -271,7 +264,7 @@ extension CodeForgeControllerEditing on CodeForgeController {
   void unindent() {
     if (readOnly) return;
     final selection = this.selection;
-    final (first, last) = selectedLines;
+    final (first, last) = _selectedLines(selection);
     final lines = getLinesRange(first, last + 1);
     final removed = [for (final line in lines) _outdentWidth(line)];
     final lineStart = getLineStartOffset(first);
@@ -303,7 +296,7 @@ extension CodeForgeControllerEditing on CodeForgeController {
   }
 
   int _outdentWidth(String line) => line.startsWith(tabSpace)
-      ? CodeForgeController.tabSize
+      ? tabSize
       : RegExp(r'^ +').stringMatch(line)?.length ?? 0;
 
   TextSelection _withEnds(TextSelection selection, int start, int end) =>

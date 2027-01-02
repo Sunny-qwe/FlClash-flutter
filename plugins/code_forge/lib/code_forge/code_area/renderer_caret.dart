@@ -3,12 +3,12 @@ part of '../code_area.dart';
 extension _RendererCaret on _CodeFieldRenderer {
   void _publishCaretRect() {
     if (!vscrollController.hasClients || !hscrollController.hasClients) return;
-    final caret = getCaretOffset();
+    final caret = _getCaretInfo();
     final rect = Rect.fromLTWH(
-      caret.dx + _textLeft,
-      caret.dy + (innerPadding?.top ?? 0) - vscrollController.offset,
+      caret.offset.dx + _textLeft,
+      caret.offset.dy + (innerPadding?.top ?? 0) - vscrollController.offset,
       0,
-      _lineHeight,
+      caret.height,
     );
     final visible =
         rect.left >= _gutterWidth &&
@@ -21,10 +21,10 @@ extension _RendererCaret on _CodeFieldRenderer {
   void _ensureCaretVisible() {
     if (!vscrollController.hasClients || !hscrollController.hasClients) return;
 
-    final caret = getCaretOffset();
-    final caretX = caret.dx + _textLeft;
-    final caretY = caret.dy + (innerPadding?.top ?? 0);
-    final caretHeight = _lineHeight;
+    final caretInfo = _getCaretInfo();
+    final caretX = caretInfo.offset.dx + _textLeft;
+    final caretY = caretInfo.offset.dy + (innerPadding?.top ?? 0);
+    final caretHeight = caretInfo.height;
     final vScrollOffset = vscrollController.offset;
     final hScrollOffset = hscrollController.offset;
     final viewportHeight =
@@ -116,26 +116,27 @@ extension _RendererCaret on _CodeFieldRenderer {
     if (conn == null || !conn.attached) return;
     if (!vscrollController.hasClients || !hscrollController.hasClients) return;
 
-    final caret = getCaretOffset();
+    final caretInfo = _getCaretInfo();
     final vScroll = vscrollController.offset;
     final composing = controller.imeComposition != null;
 
-    final caretY = caret.dy + (innerPadding?.top ?? 0);
+    final caretY = caretInfo.offset.dy + (innerPadding?.top ?? 0);
 
-    final caretInLine = caret.dx + (composing ? _imeComposingCaretDx : 0.0);
+    final caretInLine =
+        caretInfo.offset.dx + (composing ? _imeComposingCaretDx : 0.0);
     final caretRect = Rect.fromLTWH(
       caretInLine + _textLeft,
       caretY - vScroll,
       2.0,
-      _lineHeight,
+      caretInfo.height,
     );
 
     final composingRect = composing
         ? Rect.fromLTWH(
-            caret.dx + _textLeft,
+            caretInfo.offset.dx + _textLeft,
             caretY - vScroll,
             _imeComposingWidth > 0 ? _imeComposingWidth : 2.0,
-            _lineHeight,
+            caretInfo.height,
           )
         : caretRect;
 
@@ -155,7 +156,7 @@ extension _RendererCaret on _CodeFieldRenderer {
     conn.setComposingRect(composingRect);
   }
 
-  void _drawImeComposition(Canvas canvas, Offset offset) {
+  void _drawImeComposition(Canvas canvas, Offset offset, bool hasActiveFolds) {
     _imeComposingCaretDx = 0.0;
     _imeComposingWidth = 0.0;
 
@@ -163,26 +164,36 @@ extension _RendererCaret on _CodeFieldRenderer {
     if (comp == null || comp.displayText.isEmpty) return;
 
     final anchorLine = controller.getLineAtOffset(comp.anchor);
-    if (_isLineFolded(anchorLine)) return;
+    if (hasActiveFolds && _isLineFolded(anchorLine)) return;
 
     final viewportHeight = vscrollController.position.viewportDimension;
     final viewportWidth = hscrollController.position.viewportDimension;
+    final screenYBase = _screenY(offset, _lineTop(anchorLine));
+    if (screenYBase + _lineHeight < offset.dy ||
+        screenYBase > offset.dy + viewportHeight) {
+      return;
+    }
+
     final lineStartOffset = controller.getLineStartOffset(anchorLine);
     final lineText = _lineText(anchorLine);
     final anchorCol = lineText.toUtf16Offset(comp.anchor - lineStartOffset);
     final linePara = _paragraphFor(anchorLine);
 
-    final anchorBox = _boxBefore(anchorLine, lineText, anchorCol);
-    final anchorX = anchorBox?.right ?? 0;
-    final screenX = _screenX(offset, anchorX);
-    final screenY = _screenY(
-      offset,
-      _lineTop(anchorLine) + _rowTopForBox(anchorBox),
+    double anchorX = 0;
+    double rowTop = 0;
+    final anchorBox = _boxBefore(
+      anchorLine,
+      lineText,
+      anchorCol,
+      boxHeightStyle: ui.BoxHeightStyle.max,
     );
-    if (screenY + _lineHeight < offset.dy ||
-        screenY > offset.dy + viewportHeight) {
-      return;
+    if (anchorBox != null) {
+      anchorX = anchorBox.right;
+      rowTop = _rowTopForBox(anchorBox);
     }
+
+    final screenX = _screenX(offset, anchorX);
+    final screenY = screenYBase + rowTop;
 
     final baseColor =
         textStyle?.color ??
@@ -316,11 +327,11 @@ extension _RendererCaret on _CodeFieldRenderer {
     _normalHandle = null;
     if (selection.isCollapsed) {
       if (!_readOnly && (_showBubble || _selectionActive)) {
-        final caret = getCaretOffset();
-        final handleSize = _lineHeight;
+        final caretInfo = _getCaretInfo();
+        final handleSize = caretInfo.height;
 
-        final handleX = _screenX(offset, caret.dx);
-        final handleY = _screenY(offset, caret.dy + _lineHeight);
+        final handleX = _screenX(offset, caretInfo.offset.dx);
+        final handleY = _screenY(offset, caretInfo.offset.dy + _lineHeight);
 
         canvas.save();
         canvas.translate(handleX, handleY);

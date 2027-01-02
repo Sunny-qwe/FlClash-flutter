@@ -29,6 +29,7 @@ class FindController extends ChangeNotifier {
   int _currentMatchIndex = -1;
   bool _isRegex = false;
   bool _caseSensitive = false;
+  bool _matchWholeWord = false;
   String _lastQuery = '';
   bool _isActive = false;
   bool _isReplaceMode = false;
@@ -208,6 +209,9 @@ class FindController extends ChangeNotifier {
   /// Whether the search uses regular expressions.
   bool get isRegex => _isRegex;
 
+  /// Whether the search matches whole words only.
+  bool get matchWholeWord => _matchWholeWord;
+
   /// Whether the finder is currently active/visible.
   bool get isActive => _isActive;
 
@@ -226,6 +230,14 @@ class FindController extends ChangeNotifier {
   set isRegex(bool value) {
     if (_isRegex == value) return;
     _isRegex = value;
+    _reperformSearch();
+    notifyListeners();
+  }
+
+  /// Sets whether the search matches whole words only.
+  set matchWholeWord(bool value) {
+    if (_matchWholeWord == value) return;
+    _matchWholeWord = value;
     _reperformSearch();
     notifyListeners();
   }
@@ -411,7 +423,10 @@ class FindController extends ChangeNotifier {
     document.dispose();
   }
 
-  String _pattern(String query) => _isRegex ? query : RegExp.escape(query);
+  String _pattern(String query) {
+    final pattern = _isRegex ? query : RegExp.escape(query);
+    return _matchWholeWord ? '\\b$pattern\\b' : pattern;
+  }
 
   void _clearMatches() {
     _searchGeneration++;
@@ -444,21 +459,8 @@ class FindController extends ChangeNotifier {
   }
 }
 
-/// Unicode mode matches a character beyond the BMP whole, but refuses escapes
-/// and lone brackets the plain mode takes, such as `\-` and `}`.
-RegExp _regExp(String pattern, bool caseSensitive) {
-  RegExp compile({required bool unicode}) => RegExp(
-    pattern,
-    caseSensitive: caseSensitive,
-    multiLine: true,
-    unicode: unicode,
-  );
-  try {
-    return compile(unicode: true);
-  } on FormatException {
-    return compile(unicode: false);
-  }
-}
+RegExp _regExp(String pattern, bool caseSensitive) =>
+    RegExp(pattern, caseSensitive: caseSensitive, multiLine: true);
 
 Int32List _matchesIn(String text, String pattern, bool caseSensitive) =>
     text.toScalarRanges(

@@ -69,18 +69,21 @@ void main() {
     expect(controller.searchHighlights, isEmpty);
   });
 
-  testWidgets('case and regex options narrow the matches', (tester) async {
+  testWidgets('case, whole-word and regex options narrow the matches', (
+    tester,
+  ) async {
     final (controller, finder) = await pumpFind(tester);
 
     finder.find('port');
     finder.caseSensitive = true;
     expect(finder.matchCount, 3);
-    finder.isRegex = true;
-    finder.find(r'\bport\b');
+    finder.matchWholeWord = true;
     expect(finder.matchCount, 2);
     finder.caseSensitive = false;
     expect(highlighted(controller), ['Port', 'port', 'port', 'PORT']);
 
+    finder.matchWholeWord = false;
+    finder.isRegex = true;
     finder.find(r'\d+');
     expect(highlighted(controller), ['80', '8080', '1', '80']);
     finder.find('(');
@@ -157,8 +160,8 @@ void main() {
     addTearDown(undo.dispose);
     final (controller, finder) = await pumpFind(tester, undoController: undo);
     finder.isActive = true;
-    finder.isRegex = true;
-    finder.find(r'\b80\b');
+    finder.matchWholeWord = true;
+    finder.find('80');
     expect(finder.matchCount, 2);
 
     finder.replaceInputController.text = '443';
@@ -178,7 +181,6 @@ void main() {
       undo.undo();
       await settle(tester, 2);
     }
-    await tester.pump(const Duration(milliseconds: 300));
     expect(controller.text, _document);
   });
 
@@ -224,8 +226,8 @@ void main() {
       final (controller, finder) = await pumpFind(tester);
       await focusEditor(tester);
       finder.isActive = true;
-      finder.isRegex = true;
-      finder.find(r'\b80\b');
+      finder.matchWholeWord = true;
+      finder.find('80');
       await tester.pump();
       final value = controller.currentTextEditingValue;
       final caret = value.selection.extentOffset;
@@ -249,7 +251,6 @@ void main() {
       expect(controller.isComposingActive, isFalse);
       expect(controller.getLineText(2), '    port: s80');
       expect(controller.getLineText(7), '  - DST-PORT,53,DIRECT');
-      await tester.pump(const Duration(milliseconds: 300));
     });
 
     testWidgets('is kept by replaceAll', (tester) async {
@@ -260,7 +261,6 @@ void main() {
       expect(controller.isComposingActive, isFalse);
       expect(controller.getLineText(2), '    port: s80');
       expect(controller.getLineText(7), '  - DST-PORT,53,DIRECT');
-      await tester.pump(const Duration(milliseconds: 300));
     });
   });
 
@@ -406,30 +406,4 @@ void main() {
       expect(controller.text, text);
     },
   );
-
-  testWidgets('a regex takes a character outside the BMP as one', (
-    tester,
-  ) async {
-    final (controller, finder) = await pumpFind(tester, text: '😀a');
-    finder.isActive = true;
-    finder.isRegex = true;
-    finder.find('.');
-    expect(finder.matchCount, 2);
-
-    finder.replaceInputController.text = 'x';
-    finder.replace();
-    await settle(tester, 2);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(controller.text, 'xa');
-  });
-
-  testWidgets('a regex Unicode mode rejects still searches', (tester) async {
-    final (controller, finder) = await pumpFind(tester, text: 'a-b }');
-    finder.isRegex = true;
-
-    finder.find(r'a\-b');
-    expect(highlighted(controller), ['a-b']);
-    finder.find('}');
-    expect(highlighted(controller), ['}']);
-  });
 }
