@@ -68,7 +68,7 @@ index 4d1bdf84..c7f320fb 100644
 +        #[cfg(feature = "easytier")]
          ProxyKind::EasyTier(opts) => crate::easytier::build(def, opts, ctx),
 +        #[cfg(not(feature = "easytier"))]
-+        ProxyKind::EasyTier(_) => Err(BuildError::unsupported(
++        ProxyKind::EasyTier(_) => Err(BuildError::unavailable(
 +            "EasyTier nodes are not built into this core",
 +        )),
          ProxyKind::Unavailable(why) => Ok(unavailable(&def.name, why.clone())),

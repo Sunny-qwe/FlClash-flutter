@@ -521,6 +521,7 @@ final class RpcCoreApi implements CoreApi {
   @override
   Future<void> clearEffect(int profileId) async {}
 
+  @override
   Future<ProxyGroupsDto> proxyGroups() =>
       _call('proxy.groups', (r) => ProxyGroupsDto.fromJson(_object(r)));
 

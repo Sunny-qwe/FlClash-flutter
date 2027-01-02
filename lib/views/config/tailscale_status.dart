@@ -44,7 +44,6 @@ class _TailnetStatusViewState extends ConsumerState<TailnetStatusView> {
     final path = switch (ping.path) {
       MeshPath.direct => isZh ? '直连' : 'Direct',
       MeshPath.relay => isZh ? '中继' : 'Relay',
-      MeshPath.peer => isZh ? '节点中继' : 'Peer',
     };
     return ping.via.isEmpty ? '$ms ms · $path' : '$ms ms · $path (${ping.via})';
   }
