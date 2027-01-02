@@ -349,7 +349,7 @@ index 40649c45..60546198 100644
 +        if intercept.domain().is_empty()
 +            && let Some(sni) = peek_initial_sni(payload)
 +        {
-+            intercept.name.sniff_unnamed(&sni);
++            intercept.name.sniff(&sni);
 +            if slot.0.drop_quic(&intercept) {
 +                return None;
 +            }
